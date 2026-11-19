@@ -295,3 +295,30 @@ test('getJournalImpactFactor and getAuthoritativeQuartile resolve authoritative 
   assert.equal(getAuthoritativeQuartile('Biomedical Materials'), 'Q2');
   assert.equal(getJournalImpactFactor('Biomedical Materials', 'Journal'), 3.7);
 });
+
+test('computeProfileStatistics ignores undated publications in yearlyTrend and never fabricates synthetic Q1/Q2/Conference counts', () => {
+  const basePub = PRESET_PROFILES[0].publications[0];
+  const pubs = [
+    { ...basePub, id: 'p-undated', year: 0, citations: 5, quartile: 'Q1' as const, type: 'Journal' as const },
+    { ...basePub, id: 'p-2023', year: 2023, citations: 40, quartile: 'Q1' as const, type: 'Journal' as const },
+    { ...basePub, id: 'p-2024', year: 2024, citations: 15, quartile: 'Unranked' as const, type: 'Conference' as const },
+  ];
+
+  const stats = computeProfileStatistics(pubs, 'Bangladesh', undefined, {
+    totalCitations: 120,
+    hIndex: 6,
+    i10Index: 3,
+    citationsByYear: { 2022: 10, 2023: 50, 2024: 60 },
+    papersByYear: { 2022: 5, 2023: 1, 2024: 1 },
+  });
+
+  // Undated year 0 must never appear in yearlyTrend
+  assert.equal(stats.yearlyTrend.some((row) => row.year < 1950), false);
+  // Year 2022 has no observed publications in pubs[], so q1Count/q2Count/conferenceCount must stay 0 (never fabricated)
+  const row2022 = stats.yearlyTrend.find((row) => row.year === 2022);
+  assert.ok(row2022);
+  assert.equal(row2022?.q1Count, 0);
+  assert.equal(row2022?.q2Count, 0);
+  assert.equal(row2022?.conferenceCount, 0);
+  assert.equal(row2022?.citations, 10);
+});

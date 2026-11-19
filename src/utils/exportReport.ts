@@ -1316,7 +1316,7 @@ export async function generateResearcherPdfReport(params: {
     // Year (Centered at margin + 162 with 7mm clear margin on both sides)
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
-    doc.text(String(pub.year), margin + 162, y + 4.4, { align: 'center' });
+    doc.text(pub.year > 0 ? String(pub.year) : '—', margin + 162, y + 4.4, { align: 'center' });
 
     // Citations (Right-aligned)
     doc.setFont('helvetica', 'bold');
@@ -1410,7 +1410,7 @@ export async function generateResearcherPdfReport(params: {
     // Year (Centered at margin + 162 with clear spacing)
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
-    doc.text(String(p.year), margin + 162, y + 4.3, { align: 'center' });
+    doc.text(p.year > 0 ? String(p.year) : '—', margin + 162, y + 4.3, { align: 'center' });
 
     // Citations (Right-aligned)
     doc.setFont('helvetica', 'bold');

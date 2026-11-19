@@ -802,7 +802,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                     </td>
 
                     <td className="py-3 px-3 align-top text-right whitespace-nowrap font-mono text-slate-700 tabular-nums">
-                      {pub.year}
+                      {pub.year > 0 ? pub.year : '—'}
                     </td>
 
                     <td className="py-3 pl-3 pr-4 sm:pr-6 align-top text-right whitespace-nowrap font-mono font-bold text-slate-900 text-sm tabular-nums">

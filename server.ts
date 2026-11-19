@@ -77,9 +77,16 @@ import {
   getCountryGeoInfo,
   inferCountryCodeFromAffiliationString,
 } from './src/server/affiliationParser';
-import verifiedScholarSnapshot from './src/data/verifiedScholarCache.json';
-import verifiedColleagueDirectory from './src/data/verifiedColleagueDirectory.json';
-import verifiedAvatarStore from './src/data/verifiedAvatarStore.json';
+import {
+  parseScholarCitationCount,
+  inferCountryCodeFromEmailDomain,
+  areInstitutionNamesEquivalent,
+  scoreInstitutionCandidate,
+  shouldExcludeNonPaperRecord,
+  matchGsTitleToOpenAlexWork,
+  detectFirstAuthorFromGsText,
+} from './src/server/scholarAccuracyHelpers';
+export { shouldExcludeNonPaperRecord };
 import {
   CoAuthorAffiliation,
   Publication,
@@ -217,189 +224,7 @@ export function cleanVenueName(rawVenue: string): string {
   return v;
 }
 
-/**
- * Automatically detects and excludes non-journal / non-conference items from Google Scholar & OpenAlex/Crossref:
- * - Open data & datasets (Mendeley Data, Harvard Dataverse, DANS, Zenodo, Figshare, Dryad, Data in Brief, Version V1/V2/V3)
- * - Code repositories (GitHub, GitLab, Code Ocean, SourceForge, Bitbucket)
- * - Preprints & working papers (arXiv, bioRxiv, medRxiv, TechRxiv, SSRN, Research Square, Preprints.org, HAL)
- * - Theses, dissertations, posters, patents, footnote strings, and corrupted ", 0" duplicate records
- */
-export function shouldExcludeNonPaperRecord(params: {
-  title: string;
-  venue: string;
-  workType?: string;
-  sourceType?: string;
-  citations?: number;
-}): boolean {
-  const title = (params.title || '').trim();
-  const rawVenue = (params.venue || '').trim();
-  const tLower = title.toLowerCase();
-  const vLower = rawVenue.toLowerCase();
-  const wType = (params.workType || '').toLowerCase();
-  const sType = (params.sourceType || '').toLowerCase();
-
-  if (!title || title.length < 10) return true;
-
-  // 1. Corrupted Google Scholar duplicate/footnote strings (e.g. ending with ", 0" in title or venue, or author lists/titles in venue)
-  if (/,\s*0(\s|$)/.test(title) || /,\s*0(\s|$)/.test(rawVenue)) return true;
-  if (
-    tLower.includes('the author (s)') ||
-    tLower.includes('the author(s)') ||
-    /^[a-z]{1,3}\d{4,}$/i.test(title) ||
-    /^[a-z]{1,3}\d{4,}\b/i.test(tLower) ||
-    /^[^\w]*\d+\s+[A-Z]/.test(title) ||
-    /\bpp\.\s*\d+/i.test(title) ||
-    /\bet\s+al\b/i.test(vLower) ||
-    // Venues that are actually author citation headers (e.g., "Surname, F, 2020", "Surname A, Surname B", etc.) without any publication venue keywords
-    (!/journal|conf|proc|trans|ieee|lett|rev|symp|ann|bull|arch|commun|adv|res|rep|chem|phys|eng|med|sci/i.test(
-      vLower
-    ) &&
-      (/^[a-z]+,\s*[a-z](\.[a-z])?/i.test(vLower) ||
-        /^[a-z\s]+,\s*(?:19|20)\d{2}\b/i.test(vLower))) ||
-    /^seta-d-\d+/i.test(vLower) ||
-    ((rawVenue.includes('…') || rawVenue.includes('...')) &&
-      !/conference|symposium|workshop|proceedings|journal|ieee|international|lecture|transactions/i.test(
-        vLower
-      ))
-  ) {
-    return true;
-  }
-
-  // 2. Official Crossref / OpenAlex non-article work types
-  const excludedTypes = [
-    'dataset',
-    'posted-content',
-    'preprint',
-    'dissertation',
-    'thesis',
-    'peer-review',
-    'component',
-    'grant',
-    'standard',
-    'report',
-    'paratext',
-    'erratum',
-    'corrigendum',
-    'retraction',
-    'letter',
-    'editorial',
-  ];
-  if (excludedTypes.some((et) => wType === et || wType.includes(et))) {
-    return true;
-  }
-  if (sType === 'repository') {
-    return true;
-  }
-
-  // 3. Open Data, Datasets, Code Repositories, Preprint Servers, Theses & Posters in Venue
-  const nonPaperVenuePatterns = [
-    'mendeley data',
-    'mendeley',
-    'dataverse',
-    'harvard dataverse',
-    'dans data station',
-    'data archiving and networked services',
-    '(dans)',
-    'dans ',
-    '[google scholar]',
-    'stays neutral with regard to jurisdictional claims',
-    'universidad de zaragoza',
-    'zenodo',
-    'figshare',
-    'dryad',
-    'kaggle',
-    'github',
-    'gitlab',
-    'bitbucket',
-    'sourceforge',
-    'code ocean',
-    'arxiv',
-    'biorxiv',
-    'medrxiv',
-    'techrxiv',
-    'chemrxiv',
-    'engrxiv',
-    'ssrn',
-    'research square',
-    'preprints',
-    'authorea',
-    'hal-',
-    'open science framework',
-    'osf.io',
-    'virological',
-    'thesis',
-    'dissertation',
-    'master thesis',
-    'phd thesis',
-    'bachelor thesis',
-    'technical report',
-    'working paper',
-    'white paper',
-    'poster',
-    'patent',
-    'us patent',
-  ];
-  if (nonPaperVenuePatterns.some((pat) => vLower.includes(pat))) {
-    return true;
-  }
-
-  // 4. Open data repositories, Zenodo, Dataverse, Figshare, Dryad, Replication Data in Title or Venue
-  const repositoryPatterns = [
-    'zenodo',
-    'dataverse',
-    'figshare',
-    'dryad',
-    'mendeley data',
-    'kaggle',
-    'github.com',
-    'code ocean',
-    '[data set]',
-    '[dataset]',
-    'replication data',
-    'open data repository',
-  ];
-  if (
-    repositoryPatterns.some(
-      (pat) => tLower.includes(pat) || vLower.includes(pat)
-    )
-  ) {
-    return true;
-  }
-
-  // 5. Dataset repository versions, supplementary files, theses & dissertations
-  if (
-    /\bversion\s+v?\d+/i.test(vLower) ||
-    /\bversion\s+v?\d+/i.test(tLower) ||
-    /\bv\d+\.\[google/i.test(vLower) ||
-    /^data\s+for:/i.test(tLower) ||
-    /^supplementary\s+(data|material|information)/i.test(tLower) ||
-    /\bcode\s+repository\b/i.test(tLower) ||
-    /\b(phd|master'?s|doctoral)\s+(thesis|dissertation)\b/i.test(tLower)
-  ) {
-    return true;
-  }
-
-  // 6. Unverified entries with no venue ("Academic Venue" or empty) that are not real papers
-  if (
-    (!vLower || vLower === 'academic venue') &&
-    (params.citations || 0) === 0
-  ) {
-    return true;
-  }
-
-  // 7. Malformed Google Scholar citation fragments where the title is just a truncated author list
-  if (
-    params.title.trim().length < 40 &&
-    (/,\s*[A-Z]\.?(\s*,\s*|\s+and\s*$|$)/.test(params.title.trim()) ||
-      /^(?:[A-Z]\.?\s+){2,}[A-Z][a-z]+(?:\s*,\s*|\s+and\b|$)/.test(
-        params.title.trim()
-      ))
-  ) {
-    return true;
-  }
-
-  return false;
-}
+// shouldExcludeNonPaperRecord is imported and re-exported from ./src/server/scholarAccuracyHelpers
 
 interface OpenAlexGeoRecord {
   id: string;
@@ -468,11 +293,12 @@ async function queryWikidataInstitutionCoords(
 
 const openAlexJsonCache = new Map<string, { ts: number; data: any }>();
 let nextOpenAlexDirectSlotAt = 0;
+let openAlexBudgetExhaustedUntil = 0;
 
 async function acquireOpenAlexDirectSlot(): Promise<void> {
   const now = Date.now();
   const waitMs = Math.max(0, nextOpenAlexDirectSlotAt - now);
-  nextOpenAlexDirectSlotAt = Math.max(now, nextOpenAlexDirectSlotAt) + 105;
+  nextOpenAlexDirectSlotAt = Math.max(now, nextOpenAlexDirectSlotAt) + 85;
   if (waitMs > 0) {
     await new Promise((r) => setTimeout(r, waitMs));
   }
@@ -596,14 +422,6 @@ async function fetchOpenAlexJson(
     }
   };
 
-  if (searchMatch) {
-    const zeroCredResult = await resolveSearchViaZeroCreditAutocomplete(
-      searchMatch[1].toLowerCase(),
-      searchMatch[2]
-    );
-    if (zeroCredResult) return zeroCredResult;
-  }
-
   const batchFilterMatch = canonicalUrl.match(
     /^https:\/\/api\.openalex\.org\/(institutions|authors|sources|works)\?filter=(?:ids\.)?openalex:([A-Za-z0-9|/https:._-]+?)(?:&|$)/i
   );
@@ -617,7 +435,7 @@ async function fetchOpenAlexJson(
       .filter(Boolean);
     if (ids.length === 0) return { results: [] };
     const items: any[] = [];
-    const chunkSize = 8;
+    const chunkSize = 10;
     for (let i = 0; i < ids.length; i += chunkSize) {
       const slice = ids.slice(i, i + chunkSize);
       const chunkItems = await Promise.all(
@@ -636,6 +454,57 @@ async function fetchOpenAlexJson(
     openAlexJsonCache.set(canonicalUrl, { ts: Date.now(), data: payload });
     return payload;
   };
+
+  // Preserve explicit OpenAlex `filter=` parameters (e.g. country/institution disambiguation) instead of dropping them via unfiltered autocomplete
+  if (searchMatch && !/[?&]filter=/i.test(canonicalUrl)) {
+    const zeroCredResult = await resolveSearchViaZeroCreditAutocomplete(
+      searchMatch[1].toLowerCase(),
+      searchMatch[2]
+    );
+    if (zeroCredResult) return zeroCredResult;
+  }
+
+  // If shared IP daily budget is already known exhausted (and no API key is configured),
+  // immediately route batch/search queries to 0-credit singletons or autocomplete without wasting time on guaranteed 429 retries.
+  const isBudgetExhausted =
+    !apiKey && Date.now() < openAlexBudgetExhaustedUntil;
+  const isZeroCreditEndpoint =
+    /^https:\/\/api\.openalex\.org\/(?:institutions|authors|sources|works)\/[A-Za-z0-9]+(?:\?|$)/i.test(
+      canonicalUrl
+    ) ||
+    /^https:\/\/api\.openalex\.org\/autocomplete\//i.test(canonicalUrl);
+
+  if (isBudgetExhausted && !isZeroCreditEndpoint) {
+    if (batchFilterMatch) {
+      const zeroCredBatch = await resolveBatchViaZeroCreditSingletons(
+        batchFilterMatch[1].toLowerCase(),
+        batchFilterMatch[2]
+      );
+      if (zeroCredBatch) return zeroCredBatch;
+    }
+    if (searchMatch) {
+      const zeroCredResult = await resolveSearchViaZeroCreditAutocomplete(
+        searchMatch[1].toLowerCase(),
+        searchMatch[2]
+      );
+      if (zeroCredResult) {
+        const ccFilterMatch = canonicalUrl.match(
+          /[?&]filter=[^&]*country_code:([A-Z]{2})/i
+        );
+        if (ccFilterMatch && Array.isArray(zeroCredResult.results)) {
+          const reqCc = ccFilterMatch[1].toUpperCase();
+          const filtered = zeroCredResult.results.filter(
+            (r: any) =>
+              String(r?.geo?.country_code || r?.country_code || '')
+                .trim()
+                .toUpperCase() === reqCc
+          );
+          return { results: filtered };
+        }
+        return zeroCredResult;
+      }
+    }
+  }
 
   // 1. Direct OpenAlex fetch with burst-pacing gate (prevents 10 req/s 429s)
   const maxAttempts = 2;
@@ -656,6 +525,19 @@ async function fetchOpenAlexJson(
         return data;
       }
       if (res.status === 429) {
+        let isDailyBudget = false;
+        try {
+          const errText = await res.text();
+          if (/daily_budget|creditsRemaining":\s*0|dailyRemainingUsd":\s*0/i.test(errText)) {
+            isDailyBudget = true;
+          }
+        } catch {
+          // Ignore body read errors
+        }
+        if (isDailyBudget && !apiKey) {
+          openAlexBudgetExhaustedUntil = Date.now() + 5 * 60 * 1000;
+          break;
+        }
         if (attempt + 1 < maxAttempts) {
           await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
           continue;
@@ -681,7 +563,22 @@ async function fetchOpenAlexJson(
       searchMatch[1].toLowerCase(),
       searchMatch[2]
     );
-    if (zeroCredResult) return zeroCredResult;
+    if (zeroCredResult) {
+      const ccFilterMatch = canonicalUrl.match(
+        /[?&]filter=[^&]*country_code:([A-Z]{2})/i
+      );
+      if (ccFilterMatch && Array.isArray(zeroCredResult.results)) {
+        const reqCc = ccFilterMatch[1].toUpperCase();
+        const filtered = zeroCredResult.results.filter(
+          (r: any) =>
+            String(r?.geo?.country_code || r?.country_code || '')
+              .trim()
+              .toUpperCase() === reqCc
+        );
+        return { results: filtered };
+      }
+      return zeroCredResult;
+    }
   }
   if (batchFilterMatch) {
     const zeroCredBatch = await resolveBatchViaZeroCreditSingletons(
@@ -884,102 +781,181 @@ async function resolveInstitutionFromOfficialSources(
 
   // 2. Query official ROR Registry (`https://api.ror.org/v2/organizations`) & OpenAlex Institution Search
   try {
+    const rorHeaders = {
+      'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
+      Accept: 'application/json',
+    };
     const [rorRes, oaData] = await Promise.all([
       fetch(
         `https://api.ror.org/v2/organizations?query=${encodeURIComponent(
           cleanName
-        )}`,
+        )}${
+          effectiveCountryHint
+            ? `&filter=locations.geonames_details.country_code:${encodeURIComponent(
+                effectiveCountryHint
+              )}`
+            : ''
+        }`,
         {
-          headers: {
-            'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
-          },
-          signal: AbortSignal.timeout(3000),
+          headers: rorHeaders,
+          signal: AbortSignal.timeout(3200),
         }
       ).catch(() => null),
       fetchOpenAlexJson(
         `https://api.openalex.org/institutions?search=${encodeURIComponent(
           cleanName
-        )}&per-page=10&select=id,display_name,ror,country_code,geo`,
-        3000
+        )}${
+          effectiveCountryHint
+            ? `&filter=country_code:${encodeURIComponent(effectiveCountryHint)}`
+            : ''
+        }&per-page=10&select=id,display_name,ror,country_code,geo`,
+        3200
       ),
     ]);
 
-    const genericWords = new Set([
-      'university',
-      'universitat',
-      'universite',
-      'universidad',
-      'universidade',
-      'universiti',
-      'institute',
-      'institut',
-      'institution',
-      'college',
-      'polytechnic',
-      'polytechnique',
-      'technology',
-      'science',
-      'sciences',
-      'research',
-      'national',
-      'international',
-      'center',
-      'centre',
-      'computing',
-      'engineering',
-      'department',
-      'school',
-      'academy',
-      'foundation',
-      'the',
-      'and',
-      'for',
-    ]);
-    const queryTokens = cleanName
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((t) => t.length >= 3 && !genericWords.has(t));
+    let oaResults: any[] = Array.isArray(oaData?.results) ? oaData.results : [];
+    let rorItems: any[] = [];
+    if (rorRes?.ok) {
+      const rorData = (await rorRes.json()) as any;
+      rorItems = Array.isArray(rorData?.items) ? rorData.items : [];
+    }
 
-    const oaResults: any[] = Array.isArray(oaData?.results) ? oaData.results : [];
+    // If country-filtered search returned nothing, fall back to global OpenAlex + ROR search
+    if (effectiveCountryHint && oaResults.length === 0 && rorItems.length === 0) {
+      const [globalRorRes, globalOaData] = await Promise.all([
+        fetch(
+          `https://api.ror.org/v2/organizations?query=${encodeURIComponent(
+            cleanName
+          )}`,
+          {
+            headers: rorHeaders,
+            signal: AbortSignal.timeout(3000),
+          }
+        ).catch(() => null),
+        fetchOpenAlexJson(
+          `https://api.openalex.org/institutions?search=${encodeURIComponent(
+            cleanName
+          )}&per-page=10&select=id,display_name,ror,country_code,geo`,
+          3000
+        ),
+      ]);
+      oaResults = Array.isArray(globalOaData?.results) ? globalOaData.results : [];
+      if (globalRorRes?.ok) {
+        const gRor = (await globalRorRes.json()) as any;
+        rorItems = Array.isArray(gRor?.items) ? gRor.items : [];
+      }
+    }
+
     const scoredOa = oaResults
       .map((cand: any) => {
-        const candName = String(cand?.display_name || '')
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9\s]/g, ' ');
         const candCc = String(
           cand?.geo?.country_code || cand?.country_code || ''
         )
           .trim()
           .toUpperCase();
-        const candShortId = String(cand?.id || '').split('/').pop() || '';
-        const tokenHits = queryTokens.filter((qt) => candName.includes(qt)).length;
-        let score = tokenHits * 20;
-        if (candName.trim() === cleanName.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim()) {
-          score += 40;
-        }
-        if (effectiveCountryHint) {
-          if (candCc === effectiveCountryHint) score += 60;
-          else if (candCc) score -= 40;
-        }
-        // Known East-West University homonym guard: prefer I885507782 (BD) over I4210135468 (US) for BD hints
-        if (effectiveCountryHint === 'BD' && candShortId === 'I4210135468') {
-          score -= 200;
-        }
-        return { cand, tokenHits, candCc, score };
+        const scored = scoreInstitutionCandidate({
+          queryName: cleanName,
+          candidateName: String(cand?.display_name || ''),
+          candidateCountryCode: candCc,
+          countryHint: effectiveCountryHint,
+        });
+        return { cand, candCc, ...scored };
       })
-      .filter((x) => {
-        if (queryTokens.length > 0 && x.tokenHits === 0) return false;
-        return true;
-      })
+      .filter((x) => x.tokenHits > 0 || x.exactMatch)
       .sort((a, b) => b.score - a.score);
 
-    const topInst = scoredOa[0]?.cand;
-    if (topInst) {
+    const scoredRor = rorItems
+      .map((cand: any) => {
+        const allNames: string[] = (cand?.names || [])
+          .map((n: any) => String(n?.value || '').trim())
+          .filter(Boolean);
+        const rorDisplay =
+          cand?.names?.find(
+            (n: any) => n.types?.includes('ror_display') && n.lang === 'en'
+          )?.value ||
+          cand?.names?.find((n: any) => n.types?.includes('ror_display'))?.value ||
+          allNames[0] ||
+          '';
+        const cc = String(
+          cand?.locations?.[0]?.geonames_details?.country_code || ''
+        )
+          .trim()
+          .toUpperCase();
+        const scored = scoreInstitutionCandidate({
+          queryName: cleanName,
+          candidateName: rorDisplay,
+          candidateAliases: allNames,
+          candidateCountryCode: cc,
+          countryHint: effectiveCountryHint,
+        });
+        return { cand, rorDisplay, cc, ...scored };
+      })
+      .filter((x) => x.tokenHits > 0 || x.exactMatch)
+      .sort((a, b) => b.score - a.score);
+
+    const bestOa = scoredOa[0];
+    const bestRor = scoredRor[0];
+
+    // Pick whichever official registry (ROR vs OpenAlex) scored highest; never accept a wrong-country candidate with extra distinguishing words when a country-hinted query fails
+    const preferRor =
+      bestRor &&
+      (!bestOa ||
+        bestRor.score > bestOa.score ||
+        (bestRor.countryMatches && !bestOa.countryMatches));
+
+    if (preferRor && bestRor) {
+      const item = bestRor.cand;
+      const loc = item?.locations?.[0]?.geonames_details;
+      if (
+        loc &&
+        (!effectiveCountryHint ||
+          bestRor.countryMatches ||
+          bestRor.extraDistTokens === 0)
+      ) {
+        const cc = String(
+          loc.country_code || effectiveCountryHint || 'US'
+        ).toUpperCase();
+        const countryInfo = getCountryGeoInfo(cc, loc.country_name);
+        const rorDisplay = bestRor.rorDisplay || cleanName;
+        let lat = typeof loc.lat === 'number' ? loc.lat : countryInfo.lat;
+        let lng = typeof loc.lng === 'number' ? loc.lng : countryInfo.lng;
+
+        if (typeof loc.lat !== 'number' || typeof loc.lng !== 'number') {
+          const wdCoords = await queryWikidataInstitutionCoords(
+            rorDisplay,
+            item.id
+          );
+          if (wdCoords) {
+            lat = wdCoords.lat;
+            lng = wdCoords.lng;
+          }
+        }
+
+        const resolved: Omit<
+          CoAuthorAffiliation,
+          'name' | 'isHomeInstitution'
+        > = {
+          universityId: slugifyInstitution(rorDisplay),
+          universityName: normalizeUniversityDisplayName(rorDisplay),
+          city: loc.name || loc.country_name || countryInfo.country,
+          country: loc.country_name || countryInfo.country,
+          countryCode: cc,
+          continent: countryInfo.continent,
+          lat,
+          lng,
+        };
+        officialInstitutionGeoCache.set(cacheKey, resolved);
+        return resolved;
+      }
+    }
+
+    if (
+      bestOa?.cand &&
+      (!effectiveCountryHint ||
+        bestOa.countryMatches ||
+        bestOa.extraDistTokens === 0)
+    ) {
+      const topInst = bestOa.cand;
       const cc = String(
         topInst.geo?.country_code ||
           topInst.country_code ||
@@ -1028,77 +1004,6 @@ async function resolveInstitutionFromOfficialSources(
       };
       officialInstitutionGeoCache.set(cacheKey, resolved);
       return resolved;
-    }
-
-    if (rorRes?.ok) {
-      const rorData = (await rorRes.json()) as any;
-      const items: any[] = Array.isArray(rorData?.items) ? rorData.items : [];
-      const matchingRor = items
-        .map((cand: any) => {
-          const allNames = (cand?.names || [])
-            .map((n: any) =>
-              String(n?.value || '')
-                .normalize('NFD')
-                .replace(/[\u0300-\u036f]/g, '')
-                .toLowerCase()
-            )
-            .join(' ');
-          const hits = queryTokens.filter((qt) => allNames.includes(qt)).length;
-          const cc = String(
-            cand?.locations?.[0]?.geonames_details?.country_code || ''
-          )
-            .trim()
-            .toUpperCase();
-          return {
-            cand,
-            hits,
-            ccMatch: effectiveCountryHint && cc === effectiveCountryHint ? 1 : 0,
-          };
-        })
-        .filter((x) => queryTokens.length === 0 || x.hits > 0)
-        .sort((a, b) => b.hits - a.hits || b.ccMatch - a.ccMatch);
-
-      const item = matchingRor[0]?.cand || (queryTokens.length === 0 ? items[0] : null);
-
-      const loc = item?.locations?.[0]?.geonames_details;
-      if (item && loc) {
-        const cc = String(
-          loc.country_code || effectiveCountryHint || 'US'
-        ).toUpperCase();
-        const countryInfo = getCountryGeoInfo(cc, loc.country_name);
-        const rorDisplay =
-          item.names?.find((n: any) => n.types?.includes('ror_display'))
-            ?.value || cleanName;
-        let lat = typeof loc.lat === 'number' ? loc.lat : countryInfo.lat;
-        let lng = typeof loc.lng === 'number' ? loc.lng : countryInfo.lng;
-
-        if (typeof loc.lat !== 'number' || typeof loc.lng !== 'number') {
-          const wdCoords = await queryWikidataInstitutionCoords(
-            rorDisplay,
-            item.id
-          );
-          if (wdCoords) {
-            lat = wdCoords.lat;
-            lng = wdCoords.lng;
-          }
-        }
-
-        const resolved: Omit<
-          CoAuthorAffiliation,
-          'name' | 'isHomeInstitution'
-        > = {
-          universityId: slugifyInstitution(rorDisplay),
-          universityName: normalizeUniversityDisplayName(rorDisplay),
-          city: loc.name || loc.country_name || countryInfo.country,
-          country: loc.country_name || countryInfo.country,
-          countryCode: cc,
-          continent: countryInfo.continent,
-          lat,
-          lng,
-        };
-        officialInstitutionGeoCache.set(cacheKey, resolved);
-        return resolved;
-      }
     }
   } catch {
     // Fallback to Wikidata coordinate lookup below
@@ -1181,16 +1086,38 @@ async function resolveInstitutionByVerifiedDomain(
   const slug = rootDomain.split('.')[0];
   if (!slug || slug.length < 2) return null;
 
-  const queries = [slug, rootDomain];
-  for (const q of queries) {
+  const domainCountryHint = inferCountryCodeFromEmailDomain(clean);
+  const rorUrls = [
+    `https://api.ror.org/v2/organizations?query.advanced=${encodeURIComponent(
+      `domains:${rootDomain}`
+    )}`,
+    ...(altRootDomain !== rootDomain
+      ? [
+          `https://api.ror.org/v2/organizations?query.advanced=${encodeURIComponent(
+            `domains:${altRootDomain}`
+          )}`,
+        ]
+      : []),
+    `https://api.ror.org/v2/organizations?query=${encodeURIComponent(slug)}${
+      domainCountryHint
+        ? `&filter=locations.geonames_details.country_code:${encodeURIComponent(
+            domainCountryHint
+          )}`
+        : ''
+    }`,
+    `https://api.ror.org/v2/organizations?query=${encodeURIComponent(
+      rootDomain
+    )}`,
+  ];
+  for (const rorUrl of rorUrls) {
     try {
-      const rorResp = await fetch(
-        `https://api.ror.org/v2/organizations?query=${encodeURIComponent(q)}`,
-        {
-          headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(3500),
-        }
-      );
+      const rorResp = await fetch(rorUrl, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
+        },
+        signal: AbortSignal.timeout(3500),
+      });
       if (!rorResp.ok) continue;
       const rorData = (await rorResp.json()) as any;
       const items: any[] = Array.isArray(rorData?.items) ? rorData.items : [];
@@ -1495,8 +1422,7 @@ async function scrapeGoogleScholarFullProfile(
     const domainMatch = ivhBlock.match(
       /Verified email at\s+([a-zA-Z0-9.-]+)/i
     );
-    const verifiedDomain =
-      domainMatch?.[1]?.replace(/\.$/, '') || 'scholar.google.com';
+    const verifiedDomain = domainMatch?.[1]?.replace(/\.$/, '') || '';
 
     const fieldMatches = [
       ...firstPage.matchAll(/class="gsc_prf_inta[^"]*"[^>]*>([^<]+)<\/a>/gi),
@@ -1709,7 +1635,9 @@ async function scrapeGoogleScholarFullProfile(
 
     await Promise.race([
       Promise.allSettled([extraPagesTask, avatarTask, colleaguesTask]),
-      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      new Promise<void>((resolve) =>
+        setTimeout(resolve, firstRows.length >= 100 ? 4500 : 2500)
+      ),
     ]);
 
     const publications: ScrapedScholarPublication[] = [];
@@ -1736,7 +1664,7 @@ async function scrapeGoogleScholarFullProfile(
         const rawTitle = decodeHtmlEntities(
           (tMatch?.[1] || '').replace(/<[^>]+>/g, ' ')
         ).replace(/\s+/g, ' ');
-        if (!rawTitle || rawTitle.length < 6) continue;
+        if (!rawTitle || rawTitle.length < 4) continue;
 
         const grays = [
           ...rowHtml.matchAll(/class="gs_gray"[^>]*>([\s\S]*?)<\/div>/gi),
@@ -1748,29 +1676,9 @@ async function scrapeGoogleScholarFullProfile(
         const venueText = rawVenueLine.replace(/,\s*\d{4}\s*$/, '').trim();
 
         const citMatch = rowHtml.match(
-          /class="gsc_a_ac[^"]*"[^>]*>(\d+)<\/a>/i
+          /class="gsc_a_ac[^"]*"[^>]*>([\d,\s\u00A0\u202F]+)<\/a>/i
         );
-        const citations = citMatch?.[1] ? Number(citMatch[1]) : 0;
-
-        // Ignore datasets, open data, code repositories, preprints, theses, and corrupted strings immediately
-        if (
-          shouldExcludeNonPaperRecord({
-            title: rawTitle,
-            venue: venueText,
-            citations,
-          })
-        ) {
-          continue;
-        }
-
-        const normTitleKey = rawTitle
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '')
-          .slice(0, 48);
-        if (seenNormTitles.has(normTitleKey)) {
-          continue;
-        }
-        seenNormTitles.add(normTitleKey);
+        const citations = parseScholarCitationCount(citMatch?.[1]);
 
         const yrMatch = rowHtml.match(
           /class="gsc_a_h gsc_a_hc[^"]*"[^>]*>(\d{4})<\/span>/i
@@ -1778,10 +1686,32 @@ async function scrapeGoogleScholarFullProfile(
         let year = yrMatch?.[1] ? Number(yrMatch[1]) : 0;
         if (!year) {
           const fallbackYr =
-            rawVenueLine.match(/\b(19[89]\d|20[0-2]\d)\b/) ||
-            rawTitle.match(/\b(19[89]\d|20[0-2]\d)\b/);
-          year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 2020;
+            rawVenueLine.match(/\b(19[5-9]\d|20[0-2]\d)\b/) ||
+            rawTitle.match(/\b(19[5-9]\d|20[0-2]\d)\b/);
+          year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 0;
         }
+
+        // Ignore datasets, open data, code repositories, theses, patents, and corrupted strings immediately
+        if (
+          shouldExcludeNonPaperRecord({
+            title: rawTitle,
+            venue: venueText,
+            citations,
+            year,
+            fromGoogleScholar: true,
+          })
+        ) {
+          continue;
+        }
+
+        // Deduplicate by full normalized title + year so distinct editions/works sharing a title
+        // (e.g. a journal article and a book in a different year, or Part I vs Part II) are never dropped.
+        const fullNormTitle = rawTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const normTitleKey = `${fullNormTitle}::${year || 0}`;
+        if (seenNormTitles.has(normTitleKey)) {
+          continue;
+        }
+        seenNormTitles.add(normTitleKey);
 
         publications.push({
           title: rawTitle,
@@ -1799,7 +1729,7 @@ async function scrapeGoogleScholarFullProfile(
       name,
       affiliation,
       verifiedDomain,
-      fields: fields.length > 0 ? fields : ['Research', 'Engineering'],
+      fields,
       avatarDataUrl,
       officialMetrics,
       sidebarCoAuthors,
@@ -2104,6 +2034,7 @@ function classifyPublicationType(
     vLower.includes('society:') ||
     vLower.includes('cvpr') ||
     vLower.includes('neurips') ||
+    vLower.includes('neural information processing') ||
     vLower.includes('icml') ||
     vLower.includes('iclr') ||
     vLower.includes('iccv') ||
@@ -2145,6 +2076,10 @@ function classifyPublicationType(
     vLower.includes('advances in intelligent systems') ||
     vLower.includes('springer nature') ||
     vLower.includes('john wiley & sons') ||
+    vLower.includes('mit press') ||
+    vLower.includes('cambridge university press') ||
+    vLower.includes('oxford university press') ||
+    vLower.includes('handbook of') ||
     vLower.includes('computer vision in vehicle technology') ||
     vLower.includes('biometrics under biomedical')
   ) {
@@ -2262,57 +2197,7 @@ function isSameResearcherName(
   );
 }
 
-function matchGsTitleToOpenAlexWork(
-  gsTitle: string,
-  oaWorks: any[]
-): any | null {
-  const gsNorm = gsTitle
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-  if (gsNorm.length < 5) return null;
-
-  for (const w of oaWorks) {
-    const oaTitle = String(w.title || w.display_name || '');
-    const oaNorm = oaTitle
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
-    if (!oaNorm) continue;
-    if (
-      oaNorm === gsNorm ||
-      (gsNorm.length >= 24 &&
-        oaNorm.length >= 24 &&
-        (oaNorm.includes(gsNorm.slice(0, 24)) ||
-          gsNorm.includes(oaNorm.slice(0, 24))))
-    ) {
-      return w;
-    }
-  }
-
-  const gsTokens = new Set(tokenizeTitle(gsTitle));
-  if (gsTokens.size < 3) return null;
-  let bestWork: any = null;
-  let bestScore = 0;
-
-  for (const w of oaWorks) {
-    const oaTitle = String(w.title || w.display_name || '');
-    const oaTokens = tokenizeTitle(oaTitle);
-    if (oaTokens.length < 3) continue;
-    let overlap = 0;
-    for (const t of oaTokens) {
-      if (gsTokens.has(t)) overlap++;
-    }
-    const score = overlap / Math.min(gsTokens.size, oaTokens.length);
-    if (score > bestScore && score >= 0.72) {
-      bestScore = score;
-      bestWork = w;
-    }
-  }
-  return bestWork;
-}
+// matchGsTitleToOpenAlexWork is imported from ./src/server/scholarAccuracyHelpers
 
 async function resolveScholarIdViaWikidata(
   scholarId: string
@@ -2611,19 +2496,10 @@ async function resolveGoogleScholarIdByName(
   const clean = stripAcademicHonorifics(researcherName).trim();
   if (!clean || clean.length < 3) return null;
 
-  // 1. Check verified colleague directory and discovered Google Scholar colleagues first
+  // 1. Check runtime-discovered Google Scholar colleagues first
   const knownColleague = lookupColleagueAvatarMeta(clean, affiliationHint);
   if (knownColleague?.userId && isValidScholarId(knownColleague.userId)) {
     return knownColleague.userId;
-  }
-
-  // 1b. Check verified Scholar snapshot for direct researcher name match
-  const rawSnap: Record<string, any> = (verifiedScholarSnapshot as any) || {};
-  for (const [snapId, snapData] of Object.entries(rawSnap)) {
-    const p = snapData?.profile || snapData;
-    if (p && p.name && isSameResearcherName(p.name, clean) && isValidScholarId(snapId)) {
-      return snapId;
-    }
   }
 
   try {
@@ -2823,12 +2699,10 @@ async function resolveScholarIdentityByUserIdFallback(
   const cleanId = String(scholarId || '').trim();
   if (!isValidScholarId(cleanId)) return null;
 
-  // Check synchronous bundled stores in <1ms before any external network / Firestore lookup
+  // Check runtime colleague registry in <1ms before external network / Firestore lookup
   const fromBundledStores = lookupScholarIdentityInStores({
     scholarId: cleanId,
     colleagueList: scholarColleagueList,
-    coAuthorMap: rawCoAuthorMap,
-    verifiedSnapshot: verifiedScholarSnapshot as Record<string, any>,
   });
   if (
     fromBundledStores?.name &&
@@ -2853,14 +2727,12 @@ async function resolveScholarIdentityByUserIdFallback(
     registeredUsers = regs as any[];
     digests = digMap;
   } catch {
-    // Social store unavailable; proceed with static stores and external resolvers
+    // Social store unavailable; proceed with runtime stores and external resolvers
   }
 
   const fromCombinedStores = lookupScholarIdentityInStores({
     scholarId: cleanId,
     colleagueList: scholarColleagueList,
-    coAuthorMap: rawCoAuthorMap,
-    verifiedSnapshot: verifiedScholarSnapshot as Record<string, any>,
     digests,
     registeredUsers,
   });
@@ -2972,36 +2844,23 @@ export async function buildLiveResearcherProfile(
 
   let effectiveUserId = String(userIdInput || '').trim();
 
-  // If the user searched by researcher name, ensure effectiveUserId belongs to effectiveQueryName (or resolve official ID)
-  if (effectiveQueryName) {
-    if (!isValidScholarId(effectiveUserId)) {
-      const resolvedScholarId = await resolveGoogleScholarIdByName(
-        effectiveQueryName
-      );
-      if (resolvedScholarId) {
-        effectiveUserId = resolvedScholarId;
-      }
-    } else {
-      const snapForId = (verifiedScholarSnapshot as Record<string, any>)?.[effectiveUserId];
-      const snapName = snapForId?.profile?.name || snapForId?.name || '';
-      if (snapName && !isSameResearcherName(snapName, effectiveQueryName)) {
-        const resolvedScholarId = await resolveGoogleScholarIdByName(
-          effectiveQueryName
-        );
-        effectiveUserId = resolvedScholarId || '';
-      }
+  // If the user searched by researcher name without a valid Scholar ID, resolve official ID
+  if (effectiveQueryName && !isValidScholarId(effectiveUserId)) {
+    const resolvedScholarId = await resolveGoogleScholarIdByName(
+      effectiveQueryName
+    );
+    if (resolvedScholarId) {
+      effectiveUserId = resolvedScholarId;
     }
   }
 
-  // If bundled stores already identify this Scholar ID or a queryName is provided, cap GS scraping so blocked cloud proxies never starve OpenAlex
+  // Gather live runtime store digests/colleagues equally for any Scholar ID
   const bundledMirrorDigests = getSocialStore().getMirrorWorksDigests();
   const fastStoreIdentity =
     !effectiveQueryName && isValidScholarId(effectiveUserId)
       ? lookupScholarIdentityInStores({
           scholarId: effectiveUserId,
           colleagueList: scholarColleagueList,
-          coAuthorMap: rawCoAuthorMap,
-          verifiedSnapshot: verifiedScholarSnapshot as Record<string, any>,
           digests: bundledMirrorDigests,
         })
       : null;
@@ -3011,13 +2870,11 @@ export async function buildLiveResearcherProfile(
       ? lookupScholarWorkEvidenceInStores({
           scholarId: effectiveUserId,
           colleagueList: scholarColleagueList,
-          coAuthorMap: rawCoAuthorMap,
-          verifiedSnapshot: verifiedScholarSnapshot as Record<string, any>,
           digests: bundledMirrorDigests,
         })
       : { knownWorkTitles: [], knownCollaboratorNames: [] };
 
-  // Run fast external fallback identity in parallel with GS scraping whenever bundled stores lack affiliation or ORCID
+  // Run fast external fallback identity in parallel with GS scraping whenever stores lack affiliation or ORCID
   const needParallelFallback =
     !effectiveQueryName &&
     isValidScholarId(effectiveUserId) &&
@@ -3031,7 +2888,7 @@ export async function buildLiveResearcherProfile(
   let scraped = effectiveUserId
     ? await Promise.race([
         scrapeGoogleScholarFullProfile(effectiveUserId),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 7500)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000)),
       ])
     : null;
 
@@ -3105,9 +2962,7 @@ export async function buildLiveResearcherProfile(
       ? scraped.userId
       : '') ||
     (isValidScholarId(effectiveUserId) ? effectiveUserId : '') ||
-    (isValidScholarId(userIdInput) && (!effectiveQueryName || isSameResearcherName((verifiedScholarSnapshot as any)?.[userIdInput]?.name || '', effectiveQueryName))
-      ? userIdInput
-      : '') ||
+    (isValidScholarId(userIdInput) && !effectiveQueryName ? userIdInput : '') ||
     slugifyInstitution(targetName).slice(0, 12);
 
   const orcidHint =
@@ -3123,8 +2978,15 @@ export async function buildLiveResearcherProfile(
   );
 
   const rawAffilHintText = `${scraped?.affiliation || ''} ${fallbackIdentity?.affiliationHint || ''} ${domainResolvedHome?.universityName || ''}`.trim();
-  const effectiveCountryHint =
+  const explicitAffilCountryHint = inferCountryCodeFromAffiliationString(
+    scraped?.affiliation || ''
+  );
+  const domainCountryHint =
     domainResolvedHome?.countryCode ||
+    inferCountryCodeFromEmailDomain(scraped?.verifiedDomain);
+  const effectiveCountryHint =
+    explicitAffilCountryHint ||
+    domainCountryHint ||
     fallbackIdentity?.countryCodeHint ||
     fastStoreEvidence.countryCodeHint ||
     inferCountryCodeFromAffiliationString(rawAffilHintText) ||
@@ -3911,7 +3773,12 @@ export async function buildLiveResearcherProfile(
   if (scraped && scraped.publications.length > 0) {
     for (let gIdx = 0; gIdx < scraped.publications.length; gIdx++) {
       const gsPub = scraped.publications[gIdx];
-      const matchedW = matchGsTitleToOpenAlexWork(gsPub.title, rawOaWorks);
+      const matchedW = matchGsTitleToOpenAlexWork(
+        gsPub.title,
+        rawOaWorks,
+        gsPub.year,
+        seenOaWorkIds
+      );
       if (matchedW) {
         gsMatchedOaWorkByIndex.set(gIdx, matchedW);
         const wId = String(matchedW.id || '');
@@ -3945,7 +3812,12 @@ export async function buildLiveResearcherProfile(
               3800
             );
             const candidates: any[] = Array.isArray(wData?.results) ? wData.results : [];
-            const matched = matchGsTitleToOpenAlexWork(gsPub.title, candidates);
+            const matched = matchGsTitleToOpenAlexWork(
+              gsPub.title,
+              candidates,
+              gsPub.year,
+              seenOaWorkIds
+            );
             if (!matched) return null;
             const authorships: any[] = Array.isArray(matched.authorships) ? matched.authorships : [];
             const hasTargetAuthor = authorships.some((au) => {
@@ -3973,24 +3845,28 @@ export async function buildLiveResearcherProfile(
       }
     }
   }
-  for (const w of rawOaWorks) {
-    const wId = String(w.id || '');
-    if (wId && seenOaWorkIds.has(wId)) continue;
-    const wTitle = String(w.title || w.display_name || '');
-    const wVenue = String(w.primary_location?.source?.display_name || '');
-    const wType = String(w.type || '');
-    const sType = String(w.primary_location?.source?.type || '');
-    if (
-      !shouldExcludeNonPaperRecord({
-        title: wTitle,
-        venue: wVenue,
-        workType: wType,
-        sourceType: sType,
-        citations: Number(w.cited_by_count || 0),
-      })
-    ) {
-      if (wId) seenOaWorkIds.add(wId);
-      strictScholarOaWorks.push(w);
+  // Only fall back to unmatched raw OpenAlex works when live Google Scholar publications were not scraped
+  if (!(scraped && scraped.publications.length > 0)) {
+    for (const w of rawOaWorks) {
+      const wId = String(w.id || '');
+      if (wId && seenOaWorkIds.has(wId)) continue;
+      const wTitle = String(w.title || w.display_name || '');
+      const wVenue = String(w.primary_location?.source?.display_name || '');
+      const wType = String(w.type || '');
+      const sType = String(w.primary_location?.source?.type || '');
+      if (
+        !shouldExcludeNonPaperRecord({
+          title: wTitle,
+          venue: wVenue,
+          workType: wType,
+          sourceType: sType,
+          citations: Number(w.cited_by_count || 0),
+          year: Number(w.publication_year || 0),
+        })
+      ) {
+        if (wId) seenOaWorkIds.add(wId);
+        strictScholarOaWorks.push(w);
+      }
     }
   }
 
@@ -4009,9 +3885,14 @@ export async function buildLiveResearcherProfile(
       }
     }
   }
-  for (const w of strictScholarOaWorks) {
+  // Collect source IDs in descending citation order so high-impact journals are always enriched first
+  const worksSortedByCitations = [...strictScholarOaWorks].sort(
+    (a, b) => (Number(b?.cited_by_count) || 0) - (Number(a?.cited_by_count) || 0)
+  );
+  for (const w of worksSortedByCitations) {
     const srcId = w.primary_location?.source?.id;
-    if (srcId) {
+    const srcType = String(w.primary_location?.source?.type || '').toLowerCase();
+    if (srcId && srcType !== 'repository') {
       sourceIdsSet.add(String(srcId).replace('https://openalex.org/', ''));
     }
     for (const a of w.authorships || []) {
@@ -4103,46 +3984,21 @@ export async function buildLiveResearcherProfile(
 
   const geoCache = new Map<string, OpenAlexGeoRecord>();
   const sourceMetricsCache = new Map<string, OfficialJournalMetrics>();
-  const allInstIds = Array.from(instIdsSet).slice(0, 120);
-  const allSourceIds = Array.from(sourceIdsSet).slice(0, 80);
+  const allSourceIds = Array.from(sourceIdsSet).slice(0, 60);
+  const allInstIds = Array.from(instIdsSet).slice(0, 80);
 
-  const batchPromises: Promise<void>[] = [];
-
-  for (let i = 0; i < allInstIds.length; i += 40) {
-    const chunk = allInstIds.slice(i, i + 40);
-    batchPromises.push(
-      (async () => {
-        try {
-          const instData = await fetchOpenAlexJson(
-            `https://api.openalex.org/institutions?filter=openalex:${chunk.join(
-              '|'
-            )}&per-page=40&select=id,display_name,ror,country_code,geo`,
-            4000
-          );
-          for (const rec of instData?.results || []) {
-            const shortId = String(rec.id).replace(
-              'https://openalex.org/',
-              ''
-            );
-            geoCache.set(shortId, rec);
-          }
-        } catch {
-          // Ignore individual batch timeout
-        }
-      })()
-    );
-  }
-
+  // Enrich journal sources FIRST so large co-author institution lists never starve journal quartiles/IFs
+  const sourceBatchPromises: Promise<void>[] = [];
   for (let i = 0; i < allSourceIds.length; i += 40) {
     const chunk = allSourceIds.slice(i, i + 40);
-    batchPromises.push(
+    sourceBatchPromises.push(
       (async () => {
         try {
           const srcData = await fetchOpenAlexJson(
             `https://api.openalex.org/sources?filter=openalex:${chunk.join(
               '|'
             )}&per-page=40&select=id,display_name,type,issn_l,issn,is_in_doaj,is_core,summary_stats,works_count`,
-            4000
+            4500
           );
           for (const rec of srcData?.results || []) {
             const shortId = String(rec.id).replace(
@@ -4178,10 +4034,45 @@ export async function buildLiveResearcherProfile(
     );
   }
 
-  await Promise.race([
-    Promise.allSettled(batchPromises),
-    new Promise<void>((resolve) => setTimeout(resolve, 4200)),
-  ]);
+  if (sourceBatchPromises.length > 0) {
+    await Promise.race([
+      Promise.allSettled(sourceBatchPromises),
+      new Promise<void>((resolve) => setTimeout(resolve, 4800)),
+    ]);
+  }
+
+  const instBatchPromises: Promise<void>[] = [];
+  for (let i = 0; i < allInstIds.length; i += 40) {
+    const chunk = allInstIds.slice(i, i + 40);
+    instBatchPromises.push(
+      (async () => {
+        try {
+          const instData = await fetchOpenAlexJson(
+            `https://api.openalex.org/institutions?filter=openalex:${chunk.join(
+              '|'
+            )}&per-page=40&select=id,display_name,ror,country_code,geo`,
+            4000
+          );
+          for (const rec of instData?.results || []) {
+            const shortId = String(rec.id).replace(
+              'https://openalex.org/',
+              ''
+            );
+            geoCache.set(shortId, rec);
+          }
+        } catch {
+          // Ignore individual batch timeout
+        }
+      })()
+    );
+  }
+
+  if (instBatchPromises.length > 0) {
+    await Promise.race([
+      Promise.allSettled(instBatchPromises),
+      new Promise<void>((resolve) => setTimeout(resolve, 3800)),
+    ]);
+  }
 
   // 4. Resolve researcher's Home Institution dynamically from official sources (ROR Verified Domain / Explicit University in Affiliation / OpenAlex)
   let homeMapped: Omit<CoAuthorAffiliation, 'name' | 'isHomeInstitution'>;
@@ -4219,7 +4110,7 @@ export async function buildLiveResearcherProfile(
   );
   const secondaryInstCandidate = affilParts.find(
     (p) =>
-      /\b(?:institute|institut|college|academy|centre|center|laboratory)\b/i.test(
+      /\b(?:institute|institut|college|academy|centre|center|laboratory|labs?|hospital|clinic|medical\s+school|school\s+of|mit|eth\s+zurich|epfl|kaist|cnrs|inria|cern|deepmind|meta\s+ai|google|microsoft\s+research|ibm\s+research|openai|anthropic|nvidia)\b/i.test(
         p
       ) &&
       !/\b(?:post-graduate|postgraduate|graduate|undergraduate|department|dept)\b/i.test(
@@ -4434,7 +4325,6 @@ export async function buildLiveResearcherProfile(
         !secondaryInstCandidate &&
         !domainResolvedHome &&
         !matchedInstRecord)) &&
-    fallbackIdentity?.source !== 'snapshot-profile' &&
     fallbackIdentity?.source !== 'registered-user' &&
     resolvedOrcidForEmp
   ) {
@@ -4543,31 +4433,45 @@ export async function buildLiveResearcherProfile(
     const explicitAffilCc = inferCountryCodeFromAffiliationString(
       rawAffil || effectiveAffilForParsing
     );
-    const domainMatchesPrimaryUni =
+    const domainMatchesPrimaryUni = Boolean(
       domainResolvedHome &&
-      primaryUniCandidate
-        .toLowerCase()
-        .includes(
+        areInstitutionNamesEquivalent(
+          primaryUniCandidate,
           domainResolvedHome.universityName
-            .toLowerCase()
-            .split(',')[0]
-            .trim()
-        );
-    homeMapped = await resolveInstitutionFromOfficialSources(
-      primaryUniCandidate,
-      explicitAffilCc ||
-        (domainMatchesPrimaryUni ? domainResolvedHome.countryCode : '') ||
-        '',
-      undefined,
-      geoCache,
-      true
+        )
     );
+    if (domainMatchesPrimaryUni && domainResolvedHome) {
+      homeMapped = domainResolvedHome;
+    } else {
+      const domainCountryHint = inferCountryCodeFromEmailDomain(
+        scraped?.verifiedDomain
+      );
+      homeMapped = await resolveInstitutionFromOfficialSources(
+        primaryUniCandidate,
+        explicitAffilCc ||
+          (domainResolvedHome &&
+          areInstitutionNamesEquivalent(
+            primaryUniCandidate,
+            domainResolvedHome.universityName
+          )
+            ? domainResolvedHome.countryCode
+            : !domainResolvedHome && domainCountryHint
+            ? domainCountryHint
+            : '') ||
+          '',
+        undefined,
+        geoCache,
+        true
+      );
+    }
   } else if (domainResolvedHome) {
     homeMapped = domainResolvedHome;
   } else if (secondaryInstCandidate) {
     homeMapped = await resolveInstitutionFromOfficialSources(
       secondaryInstCandidate,
-      effectiveCountryHint || '',
+      inferCountryCodeFromAffiliationString(rawAffil || effectiveAffilForParsing) ||
+        effectiveCountryHint ||
+        '',
       undefined,
       geoCache,
       true
@@ -5454,7 +5358,7 @@ export async function buildLiveResearcherProfile(
     finalPublications.push({
       id: String(w.id || `oa-${idx}`).replace('https://openalex.org/', ''),
       title,
-      year: oaDetails.year || 2020,
+      year: oaDetails.year || 0,
       citations,
       venue: oaDetails.venue,
       quartile,
@@ -5474,21 +5378,40 @@ export async function buildLiveResearcherProfile(
   }
 
   if (scraped && scraped.publications.length > 0) {
-    // Pre-warm unique journal venues in parallel (capped to 40 uncached venues)
+    // Pre-warm unique uncached journal venues across BOTH matched and unmatched GS papers
+    // (prioritized by highest citations first so top journals always get official quartile & IF).
     const candidateVenues = new Set<string>();
-    for (let gIdx = 0; gIdx < scraped.publications.length; gIdx++) {
-      if (gsMatchedOaWorkByIndex.has(gIdx)) continue;
+    const gsIndicesByCitations = scraped.publications
+      .map((pub, idx) => ({ idx, citations: pub.citations }))
+      .sort((a, b) => b.citations - a.citations);
+    for (const { idx: gIdx } of gsIndicesByCitations) {
       const gsPub = scraped.publications[gIdx];
-      const v = cleanVenueName(gsPub.venueText || '');
-      const t = classifyPublicationType('', '', v, gsPub.title);
+      const matchedOa = gsMatchedOaWorkByIndex.get(gIdx);
+      const oaSrc = matchedOa?.primary_location?.source;
+      const oaSrcId = oaSrc?.id
+        ? String(oaSrc.id).replace('https://openalex.org/', '')
+        : '';
+      if (oaSrcId && sourceMetricsCache.has(oaSrcId)) continue;
+      const oaSrcName =
+        oaSrc?.display_name && String(oaSrc?.type || '').toLowerCase() !== 'repository'
+          ? cleanVenueName(String(oaSrc.display_name))
+          : '';
+      const v = oaSrcName || cleanVenueName(gsPub.venueText || '');
+      const t = classifyPublicationType(
+        String(oaSrc?.type || '').toLowerCase(),
+        String(matchedOa?.type || '').toLowerCase(),
+        v,
+        gsPub.title
+      );
       if (
         (t === 'Journal' || t === 'Review') &&
         v &&
         v !== 'Academic Venue' &&
+        !getAuthoritativeQuartile(v) &&
         !officialSourceByNameCache.has(v.toLowerCase())
       ) {
         candidateVenues.add(v);
-        if (candidateVenues.size >= 12) break;
+        if (candidateVenues.size >= 28) break;
       }
     }
     if (candidateVenues.size > 0) {
@@ -5498,7 +5421,7 @@ export async function buildLiveResearcherProfile(
             resolveOfficialJournalMetricsByVenue(v).catch(() => undefined)
           )
         ),
-        new Promise<void>((resolve) => setTimeout(resolve, 2000)),
+        new Promise<void>((resolve) => setTimeout(resolve, 3500)),
       ]);
     }
 
@@ -5511,38 +5434,51 @@ export async function buildLiveResearcherProfile(
       if (matchedOaWork) {
         consumedOaWorks.add(matchedOaWork);
         const oaDetails = await extractOaWorkDetails(matchedOaWork);
+        // Never overwrite a real Google Scholar conference/journal/book venue with an OpenAlex repository name (e.g. arXiv/HAL)
+        const oaVenueIsRepo =
+          oaDetails.sourceType === 'repository' ||
+          /\b(?:arxiv|biorxiv|medrxiv|hal\s|pubmed\s+central|europe\s+pmc|citeseerx|zenodo)\b/i.test(
+            oaDetails.venue || ''
+          );
+        const cleanGsVenue = cleanVenueName(gsPub.venueText || '');
         const venue = cleanVenueName(
-          oaDetails.venue && oaDetails.venue !== 'Academic Venue'
+          !oaVenueIsRepo &&
+            oaDetails.venue &&
+            oaDetails.venue !== 'Academic Venue'
             ? oaDetails.venue
-            : gsPub.venueText &&
-              gsPub.venueText !== 'Academic Venue' &&
-              !gsPub.venueText.endsWith('...')
-            ? gsPub.venueText
-            : oaDetails.venue
+            : cleanGsVenue &&
+              cleanGsVenue !== 'Academic Venue' &&
+              !cleanGsVenue.endsWith('...')
+            ? cleanGsVenue
+            : oaDetails.venue || cleanGsVenue || 'Academic Venue'
         );
 
-        // Exclude if OpenAlex metadata reveals this is a dataset, preprint, repository, or non-paper item
+        const year = gsPub.year || oaDetails.year || 0;
+        const citations = gsPub.citations;
+
+        // Exclude only genuine non-paper items (datasets, patents, errata, theses) — never drop real GS papers due to OpenAlex repository/preprint tags
         if (
           shouldExcludeNonPaperRecord({
             title: gsPub.title,
             venue,
             workType: oaDetails.workType,
             sourceType: oaDetails.sourceType,
-            citations: gsPub.citations,
+            citations,
+            year,
+            fromGoogleScholar: true,
           })
         ) {
           continue;
         }
 
-        const year = gsPub.year || oaDetails.year || 2020;
-        const citations = gsPub.citations;
         const srcMetrics =
           (oaDetails.sourceId
             ? sourceMetricsCache.get(oaDetails.sourceId)
             : undefined) || officialSourceByNameCache.get(venue.toLowerCase());
 
+        const effectiveSourceType = oaVenueIsRepo ? '' : oaDetails.sourceType;
         const type = classifyPublicationType(
-          oaDetails.sourceType,
+          effectiveSourceType,
           oaDetails.workType,
           venue,
           gsPub.title
@@ -5596,6 +5532,8 @@ export async function buildLiveResearcherProfile(
             venue: cleanVenue,
             workType: crossref?.workType,
             citations: gsPub.citations,
+            year: gsPub.year || crossref?.year || 0,
+            fromGoogleScholar: true,
           })
         ) {
           continue;
@@ -5633,16 +5571,16 @@ export async function buildLiveResearcherProfile(
         finalPublications.push({
           id: `gs-${gIdx}`,
           title: gsPub.title,
-          year: gsPub.year || crossref?.year || 2020,
+          year: gsPub.year || crossref?.year || 0,
           citations: gsPub.citations,
           venue: cleanVenue,
           quartile,
           type,
-          authorshipRole: gsPub.authorsText
-            .toLowerCase()
-            .startsWith(targetName.split(' ').pop()?.toLowerCase() || '___')
-            ? 'First Author'
-            : 'Co-Author',
+          authorshipRole: detectFirstAuthorFromGsText(
+            gsPub.authorsText,
+            targetName,
+            isSameResearcherName
+          ),
           openAccess: Boolean(srcMetrics?.is_in_doaj),
           doi: crossref?.doi,
           url: paperUrl,
@@ -5655,42 +5593,25 @@ export async function buildLiveResearcherProfile(
         });
       }
     }
-
-    // Append remaining verified OpenAlex works beyond the Google Scholar page cap so co-authors, institutions, and countries are never lost
-    const unconsumedOaWorks = strictScholarOaWorks.filter(
-      (w) => !consumedOaWorks.has(w)
-    );
-    await prewarmOpenAlexWorksVenuesAndAffils(unconsumedOaWorks);
-    for (let idx = 0; idx < unconsumedOaWorks.length; idx++) {
-      await appendOpenAlexWorkAsPublication(unconsumedOaWorks[idx], idx);
-    }
   } else {
     await prewarmOpenAlexWorksVenuesAndAffils(strictScholarOaWorks);
     for (let idx = 0; idx < strictScholarOaWorks.length; idx++) {
       await appendOpenAlexWorkAsPublication(strictScholarOaWorks[idx], idx);
     }
 
-    // Seamlessly merge verified seminal works from verifiedSnapshot or storeDigest if not yet in finalPublications
+    // Merge live runtime works digests (recorded dynamically for any analyzed scholar) only when live Google Scholar scraping was unavailable
     const effectiveLookupId = cleanScholarId || userIdInput || effectiveUserId;
-    const snapObj = (verifiedScholarSnapshot as Record<string, any>)?.[effectiveLookupId];
-    const snapProf: ResearcherProfile | undefined = snapObj?.profile || (snapObj?.publications ? snapObj : undefined);
     const storeDigest =
       bundledMirrorDigests[effectiveLookupId] ||
       (effectiveLookupId ? (bundledMirrorDigests as any)[`scholar-${effectiveLookupId}`] : undefined);
 
-    const isSnapMatching =
-      snapProf?.name && targetName
-        ? isSameResearcherName(snapProf.name, targetName)
-        : !snapProf?.name;
     const isStoreDigestMatching =
       (storeDigest as any)?.authorName && targetName
         ? isSameResearcherName((storeDigest as any).authorName, targetName)
         : true;
 
     const candidateStoreWorks =
-      (isSnapMatching ? snapProf?.publications : []) ||
-      (isStoreDigestMatching ? storeDigest?.works : []) ||
-      [];
+      (isStoreDigestMatching ? storeDigest?.works : []) || [];
     for (let sIdx = 0; sIdx < candidateStoreWorks.length; sIdx++) {
       const sw: any = candidateStoreWorks[sIdx];
       const sTitle = String(sw.title || '').trim();
@@ -5703,12 +5624,12 @@ export async function buildLiveResearcherProfile(
         finalPublications.push({
           id: String(sw.id || `verified-${sIdx}`),
           title: sTitle,
-          year: Number(sw.year) || 2020,
+          year: Number(sw.year) || 0,
           citations: Number(sw.citations) || 0,
           venue: sVenue,
           quartile: sQuartile,
           type: sType,
-          authorshipRole: sw.authorshipRole || (Array.isArray(sw.coAuthorNames) && sw.coAuthorNames[0]?.toLowerCase().includes(targetName.toLowerCase().slice(0, 5)) ? 'First Author' : 'Co-Author'),
+          authorshipRole: sw.authorshipRole || (Array.isArray(sw.coAuthorNames) && sw.coAuthorNames[0] && isSameResearcherName(sw.coAuthorNames[0], targetName) ? 'First Author' : 'Co-Author'),
           openAccess: Boolean(sw.openAccess),
           doi: sw.doi,
           url: sw.url || (sw.doi ? `https://doi.org/${sw.doi}` : undefined),
@@ -5738,36 +5659,13 @@ export async function buildLiveResearcherProfile(
         .map((t: any) => String(t.display_name))
     : [];
 
-  // Extract authoritative citationsByYear and papersByYear from OpenAlex author counts_by_year
+  // Preserve official Google Scholar metrics verbatim; only supplement missing values from OpenAlex when GS did not provide them
   let finalOfficialMetrics = scraped?.officialMetrics;
   const storeDigest =
     bundledMirrorDigests[cleanScholarId] ||
     (cleanScholarId ? (bundledMirrorDigests as any)[`scholar-${cleanScholarId}`] : undefined);
-  const snapObj = (verifiedScholarSnapshot as Record<string, any>)?.[cleanScholarId];
-  const snapProf: ResearcherProfile | undefined = snapObj?.profile || (snapObj?.publications ? snapObj : undefined);
-  const isSnapMetricsMatching =
-    snapProf?.name && targetName
-      ? isSameResearcherName(snapProf.name, targetName)
-      : !snapProf?.name;
-  const snapMetrics = isSnapMetricsMatching ? snapProf?.officialMetrics : undefined;
-
-  let matchedSnapProfile: ResearcherProfile | undefined =
-    isSnapMetricsMatching && snapProf ? snapProf : undefined;
-  if (!matchedSnapProfile && targetName) {
-    for (const snapItem of Object.values(verifiedScholarSnapshot as Record<string, any>)) {
-      const p: ResearcherProfile | undefined =
-        snapItem?.profile || (snapItem?.publications ? snapItem : undefined);
-      if (p?.name && isSameResearcherName(p.name, targetName)) {
-        matchedSnapProfile = p;
-        break;
-      }
-    }
-  }
 
   const verifiedStoreFields =
-    (matchedSnapProfile?.fields && Array.isArray(matchedSnapProfile.fields) && matchedSnapProfile.fields.length > 0
-      ? matchedSnapProfile.fields
-      : undefined) ||
     (fallbackIdentity?.fields && Array.isArray(fallbackIdentity.fields) && fallbackIdentity.fields.length > 0
       ? fallbackIdentity.fields
       : undefined) ||
@@ -5777,23 +5675,16 @@ export async function buildLiveResearcherProfile(
 
   if (Array.isArray(primaryOpenAlexAuthor?.counts_by_year)) {
     const oaCitByYr: Record<number, number> = {};
-    const oaWorksByYr: Record<number, number> = {};
     for (const row of primaryOpenAlexAuthor.counts_by_year) {
       const y = Number(row?.year);
       const c = Number(row?.cited_by_count || 0);
-      const w = Number(row?.works_count || 0);
       if (y >= 1980 && c >= 0) {
         oaCitByYr[y] = c;
-      }
-      if (y >= 1980 && w > 0) {
-        oaWorksByYr[y] = w;
       }
     }
     const authoritativeTotalCitations =
       typeof finalOfficialMetrics?.totalCitations === 'number' && finalOfficialMetrics.totalCitations > 0
         ? finalOfficialMetrics.totalCitations
-        : typeof snapMetrics?.totalCitations === 'number' && snapMetrics.totalCitations > 0
-        ? snapMetrics.totalCitations
         : typeof storeDigest?.totalCitations === 'number' && storeDigest.totalCitations > 0
         ? storeDigest.totalCitations
         : Number(primaryOpenAlexAuthor?.cited_by_count || 0);
@@ -5801,8 +5692,6 @@ export async function buildLiveResearcherProfile(
     const authoritativeHIndex =
       typeof finalOfficialMetrics?.hIndex === 'number' && finalOfficialMetrics.hIndex > 0
         ? finalOfficialMetrics.hIndex
-        : typeof snapMetrics?.hIndex === 'number' && snapMetrics.hIndex > 0
-        ? snapMetrics.hIndex
         : typeof storeDigest?.hIndex === 'number' && storeDigest.hIndex > 0
         ? storeDigest.hIndex
         : Number(primaryOpenAlexAuthor?.summary_stats?.h_index || 0);
@@ -5810,8 +5699,6 @@ export async function buildLiveResearcherProfile(
     const authoritativeI10Index =
       typeof finalOfficialMetrics?.i10Index === 'number' && finalOfficialMetrics.i10Index > 0
         ? finalOfficialMetrics.i10Index
-        : typeof snapMetrics?.i10Index === 'number' && snapMetrics.i10Index > 0
-        ? snapMetrics.i10Index
         : typeof (storeDigest as any)?.i10Index === 'number' && (storeDigest as any).i10Index > 0
         ? (storeDigest as any).i10Index
         : Number(primaryOpenAlexAuthor?.summary_stats?.i10_index || 0);
@@ -5824,18 +5711,7 @@ export async function buildLiveResearcherProfile(
         finalOfficialMetrics?.citationsByYear &&
         Object.keys(finalOfficialMetrics.citationsByYear).length > 0
           ? finalOfficialMetrics.citationsByYear
-          : snapMetrics?.citationsByYear &&
-            Object.keys(snapMetrics.citationsByYear).length > 0
-          ? snapMetrics.citationsByYear
           : oaCitByYr,
-      papersByYear:
-        finalOfficialMetrics?.papersByYear &&
-        Object.keys(finalOfficialMetrics.papersByYear).length > 0
-          ? finalOfficialMetrics.papersByYear
-          : snapMetrics?.papersByYear &&
-            Object.keys(snapMetrics.papersByYear).length > 0
-          ? snapMetrics.papersByYear
-          : oaWorksByYr,
     };
   }
 
@@ -5964,8 +5840,7 @@ export async function buildLiveResearcherProfile(
     homeCountry: homeMapped.country,
     homeLat: homeMapped.lat,
     homeLng: homeMapped.lng,
-    verifiedDomain:
-      scraped?.verifiedDomain || 'scholar.google.com',
+    verifiedDomain: scraped?.verifiedDomain || '',
     orcid: orcidRaw,
     fields:
       scraped &&
@@ -5973,11 +5848,11 @@ export async function buildLiveResearcherProfile(
       scraped.fields.length > 0 &&
       (!effectiveQueryName || isSameResearcherName(scraped.name, effectiveQueryName))
         ? scraped.fields
-        : verifiedStoreFields && verifiedStoreFields.length > 0
-        ? verifiedStoreFields
         : openAlexTopics.length > 0
         ? openAlexTopics
-        : ['Engineering', 'Computer Science'],
+        : verifiedStoreFields && verifiedStoreFields.length > 0
+        ? verifiedStoreFields
+        : [],
     officialMetrics: finalOfficialMetrics,
     publications: normalizedPublications,
   };
@@ -6132,43 +6007,13 @@ const avatarBufferCache = new Map<
   { contentType: string; buffer: Buffer; timestamp: number }
 >();
 
-// Pre-warmed colleague & portrait directory from Google Scholar colleague graph and verified academic portraits
-const scholarColleagueList: Array<{ u: string; n: string }> = Array.isArray(
-  (verifiedColleagueDirectory as any)?.colleagues
-)
-  ? [...(verifiedColleagueDirectory as any).colleagues]
-  : [];
+// Runtime-only colleague & portrait directory populated dynamically from live Google Scholar scrapes for all scholars equally
+const scholarColleagueList: Array<{ u: string; n: string }> = [];
 
 const coAuthorPortraitDirectory = new Map<
   string,
   { u?: string; p?: string }
 >();
-
-const rawCoAuthorMap = (verifiedColleagueDirectory as any)?.coAuthorMap || {};
-for (const [k, v] of Object.entries(rawCoAuthorMap)) {
-  if (v && typeof v === 'object') {
-    coAuthorPortraitDirectory.set(k.toLowerCase().trim(), v as { u?: string; p?: string });
-  }
-}
-
-// Pre-load all verified authentic Google Scholar profile photos into in-memory avatarBufferCache
-const rawStore = (verifiedAvatarStore as Record<string, string>) || {};
-for (const [key, b64] of Object.entries(rawStore)) {
-  if (b64 && b64.startsWith('data:image/')) {
-    const m = b64.match(/^data:(image\/[^;]+);base64,(.+)$/);
-    if (m) {
-      const entry = {
-        contentType: m[1],
-        buffer: Buffer.from(m[2], 'base64'),
-        timestamp: Date.now(),
-      };
-      avatarBufferCache.set(key, entry);
-      if (key.startsWith('name::')) {
-        avatarBufferCache.set(key.slice(6), entry);
-      }
-    }
-  }
-}
 
 const runtimeRegisteredColleagueKeys = new Set<string>();
 
@@ -10002,14 +9847,11 @@ app.get('/api/scholar/avatar', async (req, res) => {
     }
   }
 
-  // 2. Check if verifiedScholarSnapshot or profileCache has a base64 avatarDataUrl for userId or explicit researcher name
+  // 2. Check if live runtime profileCache has a base64 avatarDataUrl for userId
   if (userId) {
     const lowerId = userId.toLowerCase();
-    const snapObj = (verifiedScholarSnapshot as Record<string, any>)?.[userId];
     const cachedProf: ResearcherProfile | undefined =
-      profileCache.get(`${lowerId}::`)?.data?.profile ||
-      snapObj?.profile ||
-      snapObj;
+      profileCache.get(`${lowerId}::`)?.data?.profile;
     if (
       cachedProf?.avatarUrl &&
       cachedProf.avatarUrl.startsWith('data:image/')
@@ -10018,26 +9860,6 @@ app.get('/api/scholar/avatar', async (req, res) => {
       if (m) {
         cacheAndSend({ contentType: m[1], buffer: Buffer.from(m[2], 'base64') });
         return;
-      }
-    }
-  }
-
-  const rawSnap: Record<string, any> = (verifiedScholarSnapshot as any) || {};
-  if (typeof rawSnap === 'object' && nameKey) {
-    for (const [, sVal] of Object.entries(rawSnap)) {
-      const prof: ResearcherProfile | undefined = (sVal as any)?.profile || (sVal as any);
-      if (
-        prof &&
-        prof.name &&
-        isStrictSameResearcherForAvatar(prof.name, rawName) &&
-        prof.avatarUrl &&
-        prof.avatarUrl.startsWith('data:image/')
-      ) {
-        const m = prof.avatarUrl.match(/^data:(image\/[^;]+);base64,(.+)$/);
-        if (m) {
-          cacheAndSend({ contentType: m[1], buffer: Buffer.from(m[2], 'base64') });
-          return;
-        }
       }
     }
   }
@@ -10423,38 +10245,16 @@ app.get('/api/scholar/analyze', async (req, res) => {
   }
 
   try {
-    let resolvedId = isValidScholarId(userId)
+    const resolvedId = isValidScholarId(userId)
       ? userId
       : queryName
       ? (await resolveGoogleScholarIdByName(queryName)) || userId
       : userId;
 
-    if (queryName && isValidScholarId(resolvedId)) {
-      const snapForId = (verifiedScholarSnapshot as Record<string, any>)?.[resolvedId];
-      const snapName = snapForId?.profile?.name || snapForId?.name || '';
-      if (snapName && !isSameResearcherName(snapName, queryName)) {
-        const byName = await resolveGoogleScholarIdByName(queryName);
-        if (byName) resolvedId = byName;
-      }
-    }
-
-    const result = await buildLiveResearcherProfile(
+    const finalResult = await buildLiveResearcherProfile(
       resolvedId || userId,
       queryName
     );
-    let finalResult = result;
-    if (!finalResult) {
-      const snapObj = (verifiedScholarSnapshot as Record<string, any>)?.[resolvedId || userId];
-      const snapProf: ResearcherProfile | undefined = snapObj?.profile || (snapObj?.publications ? snapObj : undefined);
-      if (snapProf && snapProf.publications && snapProf.publications.length > 0) {
-        if (!queryName || isSameResearcherName(snapProf.name, queryName)) {
-          finalResult = {
-            profile: snapProf,
-            source: 'verified-snapshot',
-          };
-        }
-      }
-    }
     if (!finalResult) {
       res.status(404).json({
         error:
@@ -10484,16 +10284,6 @@ app.get('/api/scholar/analyze', async (req, res) => {
 
     res.json(finalResult);
   } catch {
-    const fallbackId = isValidScholarId(userId) ? userId : '';
-    const snapObj = fallbackId ? (verifiedScholarSnapshot as Record<string, any>)?.[fallbackId] : null;
-    const snapProf: ResearcherProfile | undefined = snapObj?.profile || (snapObj?.publications ? snapObj : undefined);
-    if (snapProf && snapProf.publications && snapProf.publications.length > 0) {
-      res.json({
-        profile: snapProf,
-        source: 'verified-snapshot',
-      });
-      return;
-    }
     res
       .status(500)
       .json({ error: 'Failed to analyze Google Scholar profile.' });

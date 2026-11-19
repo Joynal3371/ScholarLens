@@ -628,7 +628,7 @@ export default function App() {
         ? computeProfileStatistics(
             activeProfile.publications,
             activeProfile.homeCountry,
-            2026,
+            new Date().getFullYear(),
             activeProfile.officialMetrics
           )
         : null,
@@ -2111,7 +2111,7 @@ export default function App() {
                               <ExternalLink className="w-3 h-3 shrink-0 text-slate-400 group-hover:text-blue-600" />
                             </a>
                             <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                              {pub.venue} · {pub.year} ·{' '}
+                              {pub.venue}{pub.year > 0 ? ` · ${pub.year}` : ''} ·{' '}
                               <span className="font-semibold text-slate-700">
                                 {cat === 'Non-Indexed' ? 'Others' : cat}
                               </span>

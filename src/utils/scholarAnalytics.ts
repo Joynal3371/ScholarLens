@@ -499,9 +499,14 @@ export function normalizePublicationsVenueConsistency(
     const key = (p.venue || '').toLowerCase().trim();
     const canon = canonicalMap.get(key);
     const targetVenue = canon ? canon.venue : p.venue;
-    const authoritativeQ = getAuthoritativeQuartile(targetVenue);
-    const targetQuartile = authoritativeQ || (canon ? canon.quartile : p.quartile);
     const targetType = canon ? canon.type : p.type;
+    const isJournalType = targetType === 'Journal' || targetType === 'Review';
+    const authoritativeQ = isJournalType
+      ? getAuthoritativeQuartile(targetVenue)
+      : undefined;
+    const targetQuartile: Quartile = isJournalType
+      ? authoritativeQ || (canon ? canon.quartile : p.quartile)
+      : 'Unranked';
     const impactFactor = getJournalImpactFactor(targetVenue, targetType, p.impactFactor);
 
     if (
@@ -934,8 +939,8 @@ export function getPublicationUrl(pub: Publication): string {
  */
 export function computeProfileStatistics(
   publications: Publication[],
-  homeCountry: string = 'United States',
-  currentYear: number = 2026,
+  homeCountry: string = '',
+  currentYear: number = new Date().getFullYear(),
   officialMetrics?: OfficialScholarMetrics
 ): ProfileStatistics {
   const totalPapers = publications.length;
@@ -975,10 +980,11 @@ export function computeProfileStatistics(
 
   const maxCitations = totalPapers > 0 ? sortedCitations[totalPapers - 1] : 0;
 
+  const validYears = publications
+    .map((p) => p.year)
+    .filter((y) => Number.isFinite(y) && y >= 1950);
   const minYear =
-    totalPapers > 0
-      ? Math.min(...publications.map((p) => p.year))
-      : currentYear;
+    validYears.length > 0 ? Math.min(...validYears) : currentYear;
   const careerSpan = Math.max(1, currentYear - minYear + 1);
   const annualCitationVelocity = Number((totalCitations / careerSpan).toFixed(1));
 
@@ -998,7 +1004,12 @@ export function computeProfileStatistics(
 
   const internationalCollabCount = publications.filter((p) =>
     p.coAuthors.some(
-      (ca) => ca.universityId !== 'unlisted' && ca.country !== homeCountry
+      (ca) =>
+        ca.universityId !== 'unlisted' &&
+        ca.country &&
+        ca.country !== 'Unlisted' &&
+        ca.countryCode !== 'UN' &&
+        (!homeCountry || ca.country !== homeCountry)
     )
   ).length;
   const internationalCollabPercentage =
@@ -1171,6 +1182,7 @@ export function computeProfileStatistics(
   >();
 
   for (const p of publications) {
+    if (!Number.isFinite(p.year) || p.year < 1950) continue;
     if (!yearMap.has(p.year)) {
       yearMap.set(p.year, {
         year: p.year,
@@ -1206,42 +1218,24 @@ export function computeProfileStatistics(
     else sq.oth += 1;
   }
 
-  // Scale quartile composition to the actual total publication volume for each year
+  // Assign exact observed quartile composition from verified publications (never fabricate synthetic Q1/Q2 counts)
   for (const [yrNum, entry] of yearMap.entries()) {
     const sq = sampleQuartilesByYear.get(yrNum);
     if (sq && sq.total > 0) {
-      const targetTotal = Math.max(entry.papers, sq.total);
-      entry.papers = targetTotal;
-      const factor = targetTotal / sq.total;
-      entry.q1Count = Math.round(sq.q1 * factor);
-      entry.q2Count = Math.round(sq.q2 * factor);
-      entry.q3Count = Math.round(sq.q3 * factor);
-      entry.q4Count = Math.round(sq.q4 * factor);
-      entry.conferenceCount = Math.round(sq.conf * factor);
-      entry.otherCount = Math.max(
-        0,
-        targetTotal -
-          (entry.q1Count +
-            entry.q2Count +
-            entry.q3Count +
-            entry.q4Count +
-            entry.conferenceCount)
-      );
+      entry.papers = Math.max(entry.papers, sq.total);
+      entry.q1Count = sq.q1;
+      entry.q2Count = sq.q2;
+      entry.q3Count = sq.q3;
+      entry.q4Count = sq.q4;
+      entry.conferenceCount = sq.conf;
+      entry.otherCount = sq.oth + Math.max(0, entry.papers - sq.total);
     } else if (entry.papers > 0) {
-      const q1Ratio =
-        (portfolioDistribution.Q1.count || 1) / Math.max(1, totalPapers || 1);
-      const q2Ratio =
-        (portfolioDistribution.Q2.count || 0) / Math.max(1, totalPapers || 1);
-      const confRatio =
-        (portfolioDistribution.Conference.count || 0) /
-        Math.max(1, totalPapers || 1);
-      entry.q1Count = Math.round(entry.papers * q1Ratio);
-      entry.q2Count = Math.round(entry.papers * q2Ratio);
-      entry.conferenceCount = Math.round(entry.papers * confRatio);
-      entry.otherCount = Math.max(
-        0,
-        entry.papers - (entry.q1Count + entry.q2Count + entry.conferenceCount)
-      );
+      entry.q1Count = 0;
+      entry.q2Count = 0;
+      entry.q3Count = 0;
+      entry.q4Count = 0;
+      entry.conferenceCount = 0;
+      entry.otherCount = entry.papers;
     }
   }
 
@@ -1753,9 +1747,10 @@ export function aggregateUniversityCollaborations(
             : '');
         return getCanonicalUniKey(uId, uName) === homeKey;
       });
-      // Unassigned recent work (e.g. within current tenure year) fallback
+      // Unassigned recent work (within last 2 years) fallback
+      const recentCutoffYear = new Date().getFullYear() - 2;
       const isUnassignedRecent =
-        !targetUni && (pub.year >= 2024 || publications.length <= 5);
+        !targetUni && (pub.year >= recentCutoffYear || publications.length <= 5);
 
       if (isTargetAtHome || hasHomeCoAuthor || isUnassignedRecent) {
         uniMap.get(homeKey)!.papers.set(pub.id, pub);
@@ -1773,7 +1768,9 @@ export function aggregateUniversityCollaborations(
     publications.length > 0
   ) {
     const homeEntry = uniMap.get(homeKey)!;
-    const recentPubs = publications.slice(0, Math.min(3, publications.length));
+    const recentPubs = [...publications]
+      .sort((a, b) => (b.year || 0) - (a.year || 0) || b.citations - a.citations)
+      .slice(0, Math.min(3, publications.length));
     for (const pub of recentPubs) {
       homeEntry.papers.set(pub.id, pub);
     }
@@ -2195,7 +2192,9 @@ export function aggregateCoAuthors(
       );
       const totalCitations = papers.reduce((acc, p) => acc + p.citations, 0);
       const q1Papers = papers.filter((p) => p.quartile === 'Q1').length;
-      const years = papers.map((p) => p.year);
+      const years = papers
+        .map((p) => p.year)
+        .filter((y) => Number.isFinite(y) && y >= 1950);
       return {
         name,
         universityId: data.meta.universityId,
@@ -2206,8 +2205,8 @@ export function aggregateCoAuthors(
         paperCount: papers.length,
         totalCitations,
         q1Papers,
-        firstYear: Math.min(...years),
-        latestYear: Math.max(...years),
+        firstYear: years.length > 0 ? Math.min(...years) : 0,
+        latestYear: years.length > 0 ? Math.max(...years) : 0,
         papers,
         ...(data.meta.scholarUserId
           ? { scholarUserId: data.meta.scholarUserId }
@@ -2261,7 +2260,15 @@ export function aggregateCountries(
       ) {
         entry.universities.add(ca.universityName);
       }
-      entry.coAuthors.add(ca.name);
+      entry.coAuthors.add(
+        ca.name
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      );
       entry.papers.set(pub.id, pub);
     }
   }
