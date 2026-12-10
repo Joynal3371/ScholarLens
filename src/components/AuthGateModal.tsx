@@ -8,7 +8,11 @@ import {
   RotateCcw,
   Link2,
 } from 'lucide-react';
-import { AUTHORIZED_BRIDGE_ORIGIN, signInWithGoogleAccount } from '../firebase';
+import {
+  AUTHORIZED_BRIDGE_ORIGIN,
+  signInWithGoogleAccount,
+  updateCustomUserProfile,
+} from '../firebase';
 import { parseStrictGoogleScholarProfileInput } from '../utils/scholarAnalytics';
 
 export interface AuthenticatedResearcher {
@@ -58,6 +62,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
+  const scholarInputRef = useRef<HTMLInputElement | null>(null);
   const authCompletedRef = useRef(false);
 
   useEffect(() => {
@@ -169,7 +174,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 
   if (!isOpen) return null;
 
-  const validateOptionalScholarInput = (): {
+  const validateRequiredScholarInput = (): {
     ok: boolean;
     trimmed: string;
     scholarUserId?: string;
@@ -177,7 +182,13 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     error?: string;
   } => {
     const trimmed = scholarInput.trim();
-    if (!trimmed) return { ok: true, trimmed: '' };
+    if (!trimmed) {
+      return {
+        ok: false,
+        trimmed: '',
+        error: 'Google Scholar Profile Link or ID is required to sign in.',
+      };
+    }
     const parsed = parseStrictGoogleScholarProfileInput(trimmed);
     if (!parsed.valid || !parsed.userId) {
       return {
@@ -203,9 +214,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     setError(null);
     setSuccessMessage(null);
 
-    const scholarCheck = validateOptionalScholarInput();
-    if (!scholarCheck.ok) {
-      setError(scholarCheck.error || 'Invalid Google Scholar link or ID.');
+    const scholarCheck = validateRequiredScholarInput();
+    if (!scholarCheck.ok || !scholarCheck.scholarUserId || !scholarCheck.scholarUrl) {
+      setError(
+        scholarCheck.error || 'Google Scholar Profile Link or ID is required.'
+      );
+      scholarInputRef.current?.focus();
       return;
     }
 
@@ -213,18 +227,28 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     try {
       const { user, profile } = await signInWithGoogleAccount();
       const firebaseIdToken = await user.getIdToken();
+      const resolvedName =
+        profile.displayName || user.displayName || user.email || 'Researcher';
+      const resolvedPhoto = profile.photoURL || user.photoURL || '';
+
+      try {
+        await updateCustomUserProfile(
+          user.uid,
+          resolvedName,
+          resolvedPhoto,
+          scholarCheck.scholarUrl
+        );
+      } catch {
+        // Best-effort Firestore profile sync; session fallback preserves Scholar ID
+      }
 
       let sessionUser: AuthenticatedResearcher = {
         uid: user.uid,
-        name:
-          profile.displayName ||
-          user.displayName ||
-          user.email ||
-          'Researcher',
+        name: resolvedName,
         emailOrId: user.email || user.uid,
-        photoURL: profile.photoURL || user.photoURL || '',
-        scholarUrl: scholarCheck.scholarUrl || profile.scholarUrl || '',
-        ...(scholarCheck.scholarUserId ? { scholarUserId: scholarCheck.scholarUserId } : {}),
+        photoURL: resolvedPhoto,
+        scholarUrl: scholarCheck.scholarUrl,
+        scholarUserId: scholarCheck.scholarUserId,
         verified: Boolean(user.emailVerified),
         provider: 'google',
       };
@@ -235,13 +259,21 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           idToken: firebaseIdToken,
-          scholarInput: scholarCheck.trimmed || undefined,
+          scholarInput: scholarCheck.trimmed,
         }),
       });
       if (resp.ok) {
         const data = await resp.json();
         if (data?.user) {
-          sessionUser = data.user as AuthenticatedResearcher;
+          sessionUser = {
+            ...(data.user as AuthenticatedResearcher),
+            scholarUrl:
+              (data.user as AuthenticatedResearcher).scholarUrl ||
+              scholarCheck.scholarUrl,
+            scholarUserId:
+              (data.user as AuthenticatedResearcher).scholarUserId ||
+              scholarCheck.scholarUserId,
+          };
         }
       }
 
@@ -337,9 +369,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 
   const handleSendVerificationCode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const scholarCheck = validateOptionalScholarInput();
+    const scholarCheck = validateRequiredScholarInput();
     if (!scholarCheck.ok) {
-      setError(scholarCheck.error || 'Invalid Google Scholar link or ID.');
+      setError(
+        scholarCheck.error || 'Google Scholar Profile Link or ID is required.'
+      );
+      scholarInputRef.current?.focus();
       return;
     }
 
@@ -379,9 +414,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 
   const handleVerifyCode = async (e?: React.FormEvent, codeOverride?: string) => {
     if (e) e.preventDefault();
-    const scholarCheck = validateOptionalScholarInput();
+    const scholarCheck = validateRequiredScholarInput();
     if (!scholarCheck.ok) {
-      setError(scholarCheck.error || 'Invalid Google Scholar link or ID.');
+      setError(
+        scholarCheck.error || 'Google Scholar Profile Link or ID is required.'
+      );
+      scholarInputRef.current?.focus();
       return;
     }
 
@@ -402,7 +440,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           code: cleanCode,
-          scholarInput: scholarCheck.trimmed || undefined,
+          scholarInput: scholarCheck.trimmed,
         }),
       });
 
@@ -446,26 +484,28 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           </button>
         </div>
 
-        {/* Optional Google Scholar Link / ID */}
+        {/* Required Google Scholar Link / ID */}
         <div>
           <label
             htmlFor="auth-scholar-input"
             className="block text-xs font-semibold text-slate-700 mb-1"
           >
-            Google Scholar Profile Link or ID (Optional)
+            Google Scholar Profile Link or ID <span className="text-red-500">*</span>
           </label>
           <div className="relative">
             <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={scholarInputRef}
               id="auth-scholar-input"
               data-testid="auth-scholar-input"
               type="text"
+              required
               value={scholarInput}
               onChange={(e) => {
                 setScholarInput(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="https://scholar.google.com/citations?user=..."
+              placeholder="Google Scholar URL or User ID (e.g. 3nI1dHsAAAAJ)"
               className="w-full pl-9 pr-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
           </div>

@@ -186,6 +186,8 @@ export default function App() {
     useState<DepartmentSummary | null>(null);
   const [pendingCreateDeptAfterAuth, setPendingCreateDeptAfterAuth] =
     useState<boolean>(false);
+  const [pendingOpenOwnProfileAfterAuth, setPendingOpenOwnProfileAfterAuth] =
+    useState<boolean>(false);
 
   const [navHistory, setNavHistory] = useState<
     Array<{
@@ -336,19 +338,50 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         const synced = await syncOrFetchGoogleUserProfile(firebaseUser);
-        const sessionUser: AuthenticatedResearcher = {
-          uid: firebaseUser.uid,
-          name:
-            synced.displayName ||
-            firebaseUser.displayName ||
-            firebaseUser.email ||
-            'Authenticated Researcher',
-          emailOrId: firebaseUser.email || firebaseUser.uid,
-          photoURL: synced.photoURL || firebaseUser.photoURL || '',
-          scholarUrl: synced.scholarUrl || '',
-          provider: 'google',
-        };
-        saveSessionUser(sessionUser);
+        setAuthUser((prev) => {
+          const prevSameUser = prev && prev.uid === firebaseUser.uid ? prev : null;
+          const resolvedScholarUrl =
+            (synced.scholarUrl && synced.scholarUrl.trim()) ||
+            prevSameUser?.scholarUrl ||
+            '';
+          const parsedScholar = resolvedScholarUrl
+            ? parseGoogleScholarInput(resolvedScholarUrl)
+            : null;
+          const resolvedScholarUserId =
+            (parsedScholar?.valid && parsedScholar.userId) ||
+            prevSameUser?.scholarUserId ||
+            '';
+          const sessionUser: AuthenticatedResearcher = {
+            uid: firebaseUser.uid,
+            name:
+              synced.displayName ||
+              prevSameUser?.name ||
+              firebaseUser.displayName ||
+              firebaseUser.email ||
+              'Authenticated Researcher',
+            emailOrId: firebaseUser.email || firebaseUser.uid,
+            photoURL:
+              synced.photoURL ||
+              prevSameUser?.photoURL ||
+              firebaseUser.photoURL ||
+              '',
+            scholarUrl: resolvedScholarUrl,
+            ...(resolvedScholarUserId
+              ? { scholarUserId: resolvedScholarUserId }
+              : {}),
+            verified: Boolean(firebaseUser.emailVerified),
+            provider: 'google',
+          };
+          try {
+            localStorage.setItem(
+              SESSION_STORAGE_KEY,
+              JSON.stringify(sessionUser)
+            );
+          } catch {
+            // Ignore storage errors
+          }
+          return sessionUser;
+        });
       }
     });
     return () => unsub();
@@ -839,9 +872,22 @@ export default function App() {
   };
 
   const handleAuthenticatedSuccess = (user: AuthenticatedResearcher) => {
-    saveSessionUser(user);
+    const parsedFromUrl = user.scholarUrl
+      ? parseGoogleScholarInput(user.scholarUrl)
+      : null;
+    const normalizedUser: AuthenticatedResearcher = {
+      ...user,
+      scholarUserId:
+        user.scholarUserId ||
+        (parsedFromUrl?.valid && parsedFromUrl.userId
+          ? parsedFromUrl.userId
+          : undefined),
+    };
+    saveSessionUser(normalizedUser);
     setIsAuthModalOpen(false);
     setAuthExternalError(null);
+    const shouldOpenOwnProfile = pendingOpenOwnProfileAfterAuth;
+    setPendingOpenOwnProfileAfterAuth(false);
 
     if (pendingCreateDeptAfterAuth) {
       setPendingCreateDeptAfterAuth(false);
@@ -850,20 +896,24 @@ export default function App() {
       return;
     }
 
-    if (activeDepartment) {
+    if (activeDepartment && !shouldOpenOwnProfile) {
       void fetchDepartmentFromServer(
         activeDepartment.department.departmentId,
         false,
         { silent: true }
       );
     } else {
-      const targetScholar = user.scholarUserId || user.scholarUrl;
+      const targetScholar =
+        normalizedUser.scholarUserId || normalizedUser.scholarUrl;
       if (targetScholar) {
         const parsed = parseGoogleScholarInput(targetScholar);
         const queryId =
           parsed.valid && parsed.userId ? parsed.userId : targetScholar;
-        void fetchProfileFromServer(queryId);
+        if (activeProfile || activeDepartment || activePage !== 'overview') {
+          pushNavHistory();
+        }
         setActivePage('overview');
+        void fetchProfileFromServer(queryId, undefined, true);
       }
     }
 
@@ -929,11 +979,8 @@ export default function App() {
     historyMode?: 'push' | 'replace';
   }) => {
     handleCancelProfileLoading();
-    if (
-      !options?.skipHistory &&
-      (activeProfile || activeDepartment || activePage !== 'overview')
-    ) {
-      pushNavHistory();
+    if (!options?.skipHistory) {
+      setNavHistory([]);
     }
     setActiveDepartment(null);
     setActiveProfile(null);
@@ -1112,13 +1159,29 @@ export default function App() {
     : '';
 
   const isProfileAnalyticsView = activePage !== 'departments';
-  const canGoBack =
-    navHistory.length > 0 ||
-    isAnalyzing ||
-    Boolean(activeProfile) ||
-    Boolean(activeDepartment) ||
-    activePage !== 'overview';
+  const isOnHomeSearch =
+    !isAnalyzing &&
+    !activeProfile &&
+    !activeDepartment &&
+    activePage === 'overview';
+  const canGoBack = !isOnHomeSearch;
   const hasActiveDashboard = Boolean(activeProfile || activeDepartment || isAnalyzing);
+  const signedInScholarId = useMemo(() => {
+    if (!authUser) return '';
+    if (authUser.scholarUserId) return authUser.scholarUserId;
+    if (authUser.scholarUrl) {
+      const parsed = parseGoogleScholarInput(authUser.scholarUrl);
+      if (parsed.valid && parsed.userId) return parsed.userId;
+    }
+    return '';
+  }, [authUser]);
+  const isViewingOwnSignedInProfile = Boolean(
+    signedInScholarId &&
+      activeProfile &&
+      !activeDepartment &&
+      activeProfile.scholarUserId === signedInScholarId &&
+      activePage !== 'departments'
+  );
 
   return (
     <div
@@ -1128,24 +1191,11 @@ export default function App() {
           : 'lg:pb-20'
       }`}
     >
-      {/* Top Bar: Back Button + Brand Logo and Right Actions */}
+      {/* Top Bar: Brand Logo and Right Actions */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-3 sm:px-5 py-2.5 shrink-0">
         <div className="max-w-[1760px] mx-auto flex items-center justify-between gap-3">
-          {/* Left: Clear Back Button + Brand Logo */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
-            {canGoBack && (
-              <button
-                type="button"
-                onClick={handleGoBack}
-                data-testid="header-back-button"
-                aria-label="Go back"
-                title="Back"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-200 text-xs font-semibold transition-colors cursor-pointer shrink-0"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                <span>Back</span>
-              </button>
-            )}
+          {/* Left: Brand Logo */}
+          <div className="flex items-center min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => returnToSearchHome()}
@@ -1312,50 +1362,85 @@ export default function App() {
               : 'space-y-5'
           }`}
         >
+          {/* Contextual Back Bar (shown outside Home Search when Navigator isn't already hosting Back) */}
+          {canGoBack && !(!isAnalyzing && activeProfile && isProfileAnalyticsView) && (
+            <div className="shrink-0 flex items-center justify-start">
+              <button
+                type="button"
+                onClick={handleGoBack}
+                data-testid="header-back-button"
+                aria-label="Go back"
+                title="Back"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span>Back</span>
+              </button>
+            </div>
+          )}
+
           {/* Profile Analytics Navigator Panel: Shown inside Profile view so users can analyze & generate PDF reports */}
           {!isAnalyzing && activeProfile && isProfileAnalyticsView && (
             <div className="shrink-0 space-y-2">
-              <div className="w-full overflow-x-auto pb-0.5 flex justify-start lg:justify-center">
-                <nav
-                  data-testid="profile-navigator-panel"
-                  aria-label="Profile Analytics Navigation"
-                  className="inline-flex items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl shadow-2xs shrink-0"
-                >
-                  {PAGE_METADATA.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activePage === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => navigateToPage(item.id)}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
-                          isActive
-                            ? 'bg-blue-600 text-white font-semibold shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5 shrink-0" />
-                        <span>{item.shortLabel}</span>
-                      </button>
-                    );
-                  })}
-
+              <div className="flex flex-col lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center gap-2.5">
+                <div className="flex items-center justify-start">
                   <button
                     type="button"
-                    disabled={!activeProfile}
-                    onClick={handleRequestPdfReport}
-                    className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white/70 transition-all whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                    onClick={handleGoBack}
+                    data-testid="header-back-button"
+                    aria-label="Go back"
+                    title="Back"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-200 text-xs font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
                   >
-                    {authUser || !REQUIRE_AUTH_FOR_EXPORT ? (
-                      <FileDown className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <Lock className="w-3.5 h-3.5 shrink-0" />
-                    )}
-                    <span>PDF Report</span>
+                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span>Back</span>
                   </button>
-                </nav>
+                </div>
+
+                <div className="w-full overflow-x-auto pb-0.5 flex justify-start lg:justify-center">
+                  <nav
+                    data-testid="profile-navigator-panel"
+                    aria-label="Profile Analytics Navigation"
+                    className="inline-flex items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl shadow-2xs shrink-0"
+                  >
+                    {PAGE_METADATA.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activePage === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => navigateToPage(item.id)}
+                          aria-current={isActive ? 'page' : undefined}
+                          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
+                            isActive
+                              ? 'bg-blue-600 text-white font-semibold shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{item.shortLabel}</span>
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      disabled={!activeProfile}
+                      onClick={handleRequestPdfReport}
+                      className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-white/70 transition-all whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:hover:bg-transparent disabled:cursor-not-allowed"
+                    >
+                      {authUser || !REQUIRE_AUTH_FOR_EXPORT ? (
+                        <FileDown className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>PDF Report</span>
+                    </button>
+                  </nav>
+                </div>
+
+                <div className="hidden lg:block" aria-hidden="true" />
               </div>
 
               {urlError && (
@@ -2189,10 +2274,16 @@ export default function App() {
             onClick={() => returnToSearchHome()}
             data-testid="bottom-nav-researcher"
             aria-current={
-              activePage !== 'departments' && !activeDepartment ? 'page' : undefined
+              activePage !== 'departments' &&
+              !activeDepartment &&
+              !isViewingOwnSignedInProfile
+                ? 'page'
+                : undefined
             }
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
-              activePage !== 'departments' && !activeDepartment
+              activePage !== 'departments' &&
+              !activeDepartment &&
+              !isViewingOwnSignedInProfile
                 ? 'bg-blue-600 text-white font-semibold shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
             }`}
@@ -2225,7 +2316,7 @@ export default function App() {
             onClick={() => {
               if (authUser) {
                 const targetScholar =
-                  authUser.scholarUserId ||
+                  signedInScholarId ||
                   authUser.scholarUrl ||
                   '';
                 if (targetScholar) {
@@ -2233,11 +2324,15 @@ export default function App() {
                   const queryId =
                     parsed?.valid && parsed.userId ? parsed.userId : targetScholar;
 
-                  if (activePage !== 'overview') {
-                    if (activeProfile || activeDepartment) {
+                  if (
+                    activePage !== 'overview' ||
+                    Boolean(activeDepartment) ||
+                    activeProfile?.scholarUserId !== queryId
+                  ) {
+                    if (activeProfile || activeDepartment || activePage !== 'overview') {
                       pushNavHistory();
                     }
-                    navigateToPage('overview');
+                    setActivePage('overview');
                   }
                   void fetchProfileFromServer(queryId, undefined, true);
                   return;
@@ -2246,24 +2341,18 @@ export default function App() {
                 return;
               }
 
-              if (activeProfile && !activeDepartment) {
-                if (activePage !== 'overview') {
-                  pushNavHistory();
-                  navigateToPage('overview');
-                }
-                void fetchProfileFromServer(
-                  activeProfile.scholarUserId,
-                  activeProfile.name,
-                  true
-                );
-              } else {
-                setPendingExport(null);
-                setPendingCreateDeptAfterAuth(false);
-                setIsAuthModalOpen(true);
-              }
+              setPendingExport(null);
+              setPendingCreateDeptAfterAuth(false);
+              setPendingOpenOwnProfileAfterAuth(true);
+              setIsAuthModalOpen(true);
             }}
             data-testid="bottom-nav-profile"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 transition-all whitespace-nowrap cursor-pointer"
+            aria-current={isViewingOwnSignedInProfile ? 'page' : undefined}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
+              isViewingOwnSignedInProfile
+                ? 'bg-blue-600 text-white font-semibold shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+            }`}
           >
             <User className="w-3.5 h-3.5 shrink-0" />
             <span>Profile</span>
@@ -2293,6 +2382,7 @@ export default function App() {
           setAuthExternalError(null);
           setPendingExport(null);
           setPendingCreateDeptAfterAuth(false);
+          setPendingOpenOwnProfileAfterAuth(false);
         }}
         onAuthenticated={handleAuthenticatedSuccess}
       />

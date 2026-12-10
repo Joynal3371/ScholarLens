@@ -9031,21 +9031,23 @@ app.post("/api/auth/verify-code", async (req, res) => {
     res.status(400).json({ error: "Email and verification code are required." });
     return;
   }
-  let scholarUserId = "";
-  let scholarUrl = "";
+  if (!rawScholarInput) {
+    res.status(400).json({
+      error: "Google Scholar profile link or ID is required to sign in."
+    });
+    return;
+  }
+  const parsedScholar = parseStrictGoogleScholarProfileInput(rawScholarInput);
+  if (!parsedScholar.valid || !parsedScholar.userId) {
+    res.status(400).json({
+      error: parsedScholar.error || "Enter a valid Google Scholar profile link or ID."
+    });
+    return;
+  }
+  const scholarUserId = parsedScholar.userId;
+  const scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
   let resolvedScholarName = "";
   let resolvedAvatar = "";
-  if (rawScholarInput) {
-    const parsed = parseStrictGoogleScholarProfileInput(rawScholarInput);
-    if (!parsed.valid || !parsed.userId) {
-      res.status(400).json({
-        error: parsed.error || "Enter a valid Google Scholar profile link or ID."
-      });
-      return;
-    }
-    scholarUserId = parsed.userId;
-    scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
-  }
   const record = emailOtpStore.get(email);
   if (!record) {
     res.status(400).json({
@@ -9114,19 +9116,21 @@ app.post("/api/auth/google-session", async (req, res) => {
     res.status(400).json({ error: "Firebase ID token is required." });
     return;
   }
-  let scholarUserId = "";
-  let scholarUrl = "";
-  if (rawScholarInput) {
-    const parsed = parseStrictGoogleScholarProfileInput(rawScholarInput);
-    if (!parsed.valid || !parsed.userId) {
-      res.status(400).json({
-        error: parsed.error || "Enter a valid Google Scholar profile link or ID."
-      });
-      return;
-    }
-    scholarUserId = parsed.userId;
-    scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
+  if (!rawScholarInput) {
+    res.status(400).json({
+      error: "Google Scholar profile link or ID is required to sign in."
+    });
+    return;
   }
+  const parsedScholar = parseStrictGoogleScholarProfileInput(rawScholarInput);
+  if (!parsedScholar.valid || !parsedScholar.userId) {
+    res.status(400).json({
+      error: parsedScholar.error || "Enter a valid Google Scholar profile link or ID."
+    });
+    return;
+  }
+  const scholarUserId = parsedScholar.userId;
+  const scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
   try {
     const lookupResp = await fetch(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebase_applet_config_default.apiKey}`,
@@ -11392,8 +11396,10 @@ app.post("/api/auth/profile", async (req, res) => {
         return;
       }
     } else if (!trimmedScholar) {
-      cleanScholarUrl = "";
-      cleanScholarUserId = "";
+      res.status(400).json({
+        error: "Google Scholar profile link or ID is required."
+      });
+      return;
     } else {
       const parsed = parseStrictGoogleScholarProfileInput(trimmedScholar);
       if (!parsed.valid || !parsed.userId) {

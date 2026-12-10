@@ -137,20 +137,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     let parsedScholarId = user.scholarUserId || '';
 
     if (!isScholarLocked) {
-      if (cleanScholar) {
-        const parsed = parseGoogleScholarInput(cleanScholar);
-        if (!parsed.valid || !parsed.userId) {
-          setError('Please enter a valid Google Scholar profile link or ID.');
-          return;
-        }
-        parsedScholarId = parsed.userId;
-        normalizedScholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(
-          parsed.userId
-        )}&hl=en`;
-      } else {
-        normalizedScholarUrl = '';
-        parsedScholarId = '';
+      if (!cleanScholar) {
+        setError('Google Scholar profile link or ID is required.');
+        return;
       }
+      const parsed = parseGoogleScholarInput(cleanScholar);
+      if (!parsed.valid || !parsed.userId) {
+        setError('Please enter a valid Google Scholar profile link or ID.');
+        return;
+      }
+      parsedScholarId = parsed.userId;
+      normalizedScholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(
+        parsed.userId
+      )}&hl=en`;
     }
 
     setIsSaving(true);
@@ -333,7 +332,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               htmlFor="profile-scholar-url"
               className="block text-xs font-medium text-slate-700 mb-1"
             >
-              Google Scholar Profile (Optional)
+              Google Scholar Profile <span className="text-red-500">*</span>
             </label>
             {user.provider === 'orcid' ? (
               <div
