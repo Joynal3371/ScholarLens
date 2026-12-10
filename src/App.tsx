@@ -16,7 +16,6 @@ import {
   Award,
   TrendingUp,
   Building2,
-  Plus,
 } from 'lucide-react';
 import {
   parseGoogleScholarInput,
@@ -196,21 +195,13 @@ export default function App() {
     }>
   >([]);
   const [scholarUrlInput, setScholarUrlInput] = useState<string>('');
-  const [landingSearchMode, setLandingSearchMode] = useState<
-    'researcher' | 'department'
-  >('researcher');
-  const [landingDeptQuery, setLandingDeptQuery] = useState<string>('');
-  const [landingDeptResults, setLandingDeptResults] = useState<
-    DepartmentSummary[]
-  >([]);
-  const [isLandingSearchingDept, setIsLandingSearchingDept] =
-    useState<boolean>(false);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analyzingTarget, setAnalyzingTarget] = useState<{
     scholarUserId?: string;
     label?: string;
   } | null>(null);
   const analyzeAbortRef = useRef<AbortController | null>(null);
+  const popStateHandlerRef = useRef<() => void>(() => {});
   const [urlError, setUrlError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<PublicationFilterState>(
@@ -247,40 +238,6 @@ export default function App() {
   const [pendingExport, setPendingExport] = useState<PendingExportTask | null>(
     null
   );
-
-  useEffect(() => {
-    if (landingSearchMode !== 'department') return;
-    let cancelled = false;
-    setIsLandingSearchingDept(true);
-    const timer = window.setTimeout(async () => {
-      try {
-        const qParam = landingDeptQuery.trim()
-          ? `?q=${encodeURIComponent(landingDeptQuery.trim())}`
-          : '';
-        const resp = await fetch(`/api/departments${qParam}`, {
-          credentials: 'same-origin',
-        });
-        if (!resp.ok || cancelled) return;
-        const data = await resp.json();
-        if (!cancelled) {
-          setLandingDeptResults(
-            Array.isArray(data.departments) ? data.departments.slice(0, 6) : []
-          );
-        }
-      } catch {
-        // Ignore transient landing department search errors
-      } finally {
-        if (!cancelled) {
-          setIsLandingSearchingDept(false);
-        }
-      }
-    }, 180);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [landingSearchMode, landingDeptQuery]);
 
   const saveSessionUser = (user: AuthenticatedResearcher | null) => {
     setAuthUser(user);
@@ -397,29 +354,13 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Support browser / Android Back and Forward navigation across pages
+  // Support browser / Android Back and Forward navigation across pages and views
   useEffect(() => {
-    const handlePopState = () => {
-      const params = new URLSearchParams(window.location.search);
-      const p = params.get('page') as AppPage | null;
-      if (
-        p &&
-        [
-          'overview',
-          'charts',
-          'map',
-          'publications',
-          'directories',
-          'departments',
-        ].includes(p)
-      ) {
-        setActivePage(p);
-      } else {
-        setActivePage('overview');
-      }
+    const onPopState = () => {
+      popStateHandlerRef.current();
     };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   const handleCancelProfileLoading = () => {
@@ -431,10 +372,65 @@ export default function App() {
     setAnalyzingTarget(null);
   };
 
+  const syncUrlParams = (
+    page: AppPage,
+    profile: ResearcherProfile | null,
+    department: DepartmentDashboardPayload | null,
+    mode: 'push' | 'replace' = 'replace'
+  ) => {
+    try {
+      const url = new URL(window.location.href);
+      if (department) {
+        url.searchParams.delete('user');
+        url.searchParams.set('dept', department.department.departmentId);
+      } else if (profile?.scholarUserId) {
+        url.searchParams.delete('dept');
+        url.searchParams.set('user', profile.scholarUserId);
+      } else {
+        url.searchParams.delete('dept');
+        url.searchParams.delete('user');
+      }
+
+      if (page === 'overview') {
+        url.searchParams.delete('page');
+      } else {
+        url.searchParams.set('page', page);
+      }
+
+      const nextHref = url.toString();
+      if (nextHref === window.location.href) return;
+
+      if (mode === 'push') {
+        window.history.pushState(
+          {
+            page,
+            user: profile?.scholarUserId || null,
+            dept: department?.department.departmentId || null,
+          },
+          '',
+          nextHref
+        );
+      } else {
+        window.history.replaceState(
+          {
+            page,
+            user: profile?.scholarUserId || null,
+            dept: department?.department.departmentId || null,
+          },
+          '',
+          nextHref
+        );
+      }
+    } catch {
+      // Ignore history errors in restricted frames
+    }
+  };
+
   const fetchProfileFromServer = async (
     userId: string,
     queryName?: string,
-    forceRefresh: boolean = true
+    forceRefresh: boolean = true,
+    options?: { fromPopState?: boolean }
   ) => {
     if (analyzeAbortRef.current) {
       analyzeAbortRef.current.abort();
@@ -496,9 +492,17 @@ export default function App() {
       try {
         if (resolved.scholarUserId) {
           const url = new URL(window.location.href);
-          url.searchParams.delete('dept');
-          url.searchParams.set('user', resolved.scholarUserId);
-          window.history.replaceState({}, '', url.toString());
+          const prevUser = url.searchParams.get('user');
+          const prevDept = url.searchParams.get('dept');
+          const shouldPush =
+            !options?.fromPopState &&
+            (prevUser !== resolved.scholarUserId || Boolean(prevDept));
+          syncUrlParams(
+            'overview',
+            resolved,
+            null,
+            shouldPush ? 'push' : 'replace'
+          );
         }
       } catch {
         // Ignore history errors in restricted frames
@@ -527,7 +531,10 @@ export default function App() {
   };
 
   const applyDepartmentPayload = useCallback(
-    (payload: DepartmentDashboardPayload) => {
+    (
+      payload: DepartmentDashboardPayload,
+      options?: { fromPopState?: boolean }
+    ) => {
       const normalizedProfile: ResearcherProfile = {
         ...payload.aggregatedProfile,
         publications: normalizePublicationsVenueConsistency(
@@ -544,10 +551,17 @@ export default function App() {
 
       try {
         const url = new URL(window.location.href);
-        url.searchParams.delete('user');
-        url.searchParams.set('dept', payload.department.departmentId);
-        url.searchParams.delete('page');
-        window.history.replaceState({}, '', url.toString());
+        const prevDept = url.searchParams.get('dept');
+        const prevUser = url.searchParams.get('user');
+        const shouldPush =
+          !options?.fromPopState &&
+          (prevDept !== payload.department.departmentId || Boolean(prevUser));
+        syncUrlParams(
+          'overview',
+          normalizedProfile,
+          normalizedPayload,
+          shouldPush ? 'push' : 'replace'
+        );
       } catch {
         // Ignore history errors in restricted frames
       }
@@ -570,7 +584,7 @@ export default function App() {
   const fetchDepartmentFromServer = async (
     departmentId: string,
     forceRefresh: boolean = true,
-    options?: { silent?: boolean }
+    options?: { silent?: boolean; fromPopState?: boolean }
   ) => {
     const cleanId = departmentId.trim();
     if (!cleanId) return;
@@ -607,8 +621,12 @@ export default function App() {
         );
         return;
       }
-      applyDepartmentPayload(data as DepartmentDashboardPayload);
-      setActivePage('overview');
+      applyDepartmentPayload(data as DepartmentDashboardPayload, {
+        fromPopState: options?.fromPopState,
+      });
+      if (!options?.fromPopState) {
+        setActivePage('overview');
+      }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
       setUrlError('Network error while loading department dashboard.');
@@ -619,6 +637,52 @@ export default function App() {
         setAnalyzingTarget(null);
       }
     }
+  };
+
+  popStateHandlerRef.current = () => {
+    const params = new URLSearchParams(window.location.search);
+    const rawPage = params.get('page') as AppPage | null;
+    const validPage: AppPage =
+      rawPage &&
+      [
+        'overview',
+        'charts',
+        'map',
+        'publications',
+        'directories',
+        'departments',
+      ].includes(rawPage)
+        ? rawPage
+        : 'overview';
+    setActivePage(validPage);
+
+    const deptId = params.get('dept')?.trim() || '';
+    const userId = params.get('user')?.trim() || '';
+
+    if (deptId) {
+      if (activeDepartment?.department.departmentId !== deptId) {
+        void fetchDepartmentFromServer(deptId, false, { fromPopState: true });
+      }
+      return;
+    }
+
+    if (userId) {
+      if (
+        !activeProfile ||
+        activeDepartment ||
+        activeProfile.scholarUserId !== userId
+      ) {
+        void fetchProfileFromServer(userId, undefined, false, {
+          fromPopState: true,
+        });
+      }
+      return;
+    }
+
+    handleCancelProfileLoading();
+    setActiveDepartment(null);
+    setActiveProfile(null);
+    setUrlError(null);
   };
 
   useEffect(() => {
@@ -860,23 +924,58 @@ export default function App() {
     ]);
   };
 
+  const returnToSearchHome = (options?: {
+    skipHistory?: boolean;
+    historyMode?: 'push' | 'replace';
+  }) => {
+    handleCancelProfileLoading();
+    if (
+      !options?.skipHistory &&
+      (activeProfile || activeDepartment || activePage !== 'overview')
+    ) {
+      pushNavHistory();
+    }
+    setActiveDepartment(null);
+    setActiveProfile(null);
+    setUrlError(null);
+    setScholarUrlInput('');
+    setActivePage('overview');
+    syncUrlParams('overview', null, null, options?.historyMode || 'push');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleGoBack = () => {
+    if (isAnalyzing) {
+      returnToSearchHome({
+        skipHistory: true,
+        historyMode: 'replace',
+      });
+      return;
+    }
     if (navHistory.length === 0) {
-      if (window.history.length > 1) {
+      if (activeProfile || activeDepartment || activePage !== 'overview') {
+        returnToSearchHome({
+          skipHistory: true,
+          historyMode: 'replace',
+        });
+      } else if (window.history.length > 1) {
         window.history.back();
       }
       return;
     }
     const prevEntry = navHistory[navHistory.length - 1];
     setNavHistory((prev) => prev.slice(0, -1));
-    if (prevEntry.profile !== activeProfile) {
-      setActiveProfile(prevEntry.profile);
-    }
-    if (prevEntry.department !== activeDepartment) {
-      setActiveDepartment(prevEntry.department);
-    }
+    setActiveProfile(prevEntry.profile);
+    setActiveDepartment(prevEntry.department);
+    setActivePage(prevEntry.page);
     setUrlError(null);
-    navigateToPage(prevEntry.page, { skipHistory: true });
+    syncUrlParams(
+      prevEntry.page,
+      prevEntry.profile,
+      prevEntry.department,
+      'replace'
+    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleAnalyzeSubmit = async (e: React.FormEvent) => {
@@ -888,9 +987,14 @@ export default function App() {
       );
       return;
     }
-    if (activeProfile && activeProfile.scholarUserId !== parsed.userId) {
+    if (
+      !activeProfile ||
+      activeProfile.scholarUserId !== parsed.userId ||
+      Boolean(activeDepartment)
+    ) {
       pushNavHistory();
     }
+    setActivePage('overview');
     await fetchProfileFromServer(parsed.userId, parsed.queryName);
   };
 
@@ -902,17 +1006,7 @@ export default function App() {
       pushNavHistory();
     }
     setActivePage(page);
-    try {
-      const url = new URL(window.location.href);
-      if (page === 'overview') {
-        url.searchParams.delete('page');
-      } else {
-        url.searchParams.set('page', page);
-      }
-      window.history.pushState({ page }, '', url.toString());
-    } catch {
-      // Ignore history errors in restricted frames
-    }
+    syncUrlParams(page, activeProfile, activeDepartment, 'push');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1018,6 +1112,13 @@ export default function App() {
     : '';
 
   const isProfileAnalyticsView = activePage !== 'departments';
+  const canGoBack =
+    navHistory.length > 0 ||
+    isAnalyzing ||
+    Boolean(activeProfile) ||
+    Boolean(activeDepartment) ||
+    activePage !== 'overview';
+  const hasActiveDashboard = Boolean(activeProfile || activeDepartment || isAnalyzing);
 
   return (
     <div
@@ -1030,24 +1131,26 @@ export default function App() {
       {/* Top Bar: Back Button + Brand Logo and Right Actions */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-3 sm:px-5 py-2.5 shrink-0">
         <div className="max-w-[1760px] mx-auto flex items-center justify-between gap-3">
-          {/* Left: Back Button (when navigating from a previous view) + Brand Logo */}
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
-            {navHistory.length > 0 && (
+          {/* Left: Clear Back Button + Brand Logo */}
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
+            {canGoBack && (
               <button
                 type="button"
                 onClick={handleGoBack}
                 data-testid="header-back-button"
-                aria-label="Go back to previous page"
-                title="Back to previous page"
-                className="p-2 rounded-full bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-600 border border-slate-200 transition-colors cursor-pointer shrink-0"
+                aria-label="Go back"
+                title="Back"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-200 text-xs font-semibold transition-colors cursor-pointer shrink-0"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span>Back</span>
               </button>
             )}
             <button
               type="button"
-              onClick={() => navigateToPage('overview')}
+              onClick={() => returnToSearchHome()}
               data-testid="brand-logo-button"
+              title="ScholarLens Home"
               className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 font-display cursor-pointer group"
             >
               <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#1e3a8a] to-[#2563eb] flex items-center justify-center shadow-2xs group-hover:from-[#172554] group-hover:to-[#1d4ed8] transition-colors shrink-0">
@@ -1085,8 +1188,19 @@ export default function App() {
             </button>
           </div>
 
-          {/* Right: Corner User Account Badge / Sign In */}
+          {/* Right: New Search Action + User Account Badge / Sign In */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {hasActiveDashboard && (
+              <button
+                type="button"
+                onClick={() => returnToSearchHome()}
+                data-testid="header-new-search-button"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" />
+                <span>New Search</span>
+              </button>
+            )}
             {authUser ? (
               <button
                 type="button"
@@ -1384,197 +1498,75 @@ export default function App() {
 
               {/* Initial View Search Bar (when neither researcher nor department dashboard is loaded yet) */}
               {!activeProfile && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/70">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLandingSearchMode('researcher');
-                          setUrlError(null);
+                <form
+                  onSubmit={handleAnalyzeSubmit}
+                  noValidate
+                  className="space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                    <div className="relative flex-1">
+                      <label htmlFor="scholar-url-input-initial" className="sr-only">
+                        Google Scholar Profile Link or User ID
+                      </label>
+                      {isAnalyzing ? (
+                        <div className="absolute left-10 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none select-none z-10">
+                          <span className="text-xs sm:text-sm font-semibold text-blue-700 font-sans tracking-tight">
+                            Loading
+                          </span>
+                          <SearchLoadingDots size="xs" color="bg-blue-600" />
+                        </div>
+                      ) : null}
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="scholar-url-input-initial"
+                        type="text"
+                        autoFocus
+                        disabled={isAnalyzing}
+                        value={isAnalyzing ? '' : scholarUrlInput}
+                        onChange={(e) => {
+                          setScholarUrlInput(e.target.value);
+                          if (urlError) setUrlError(null);
                         }}
-                        data-testid="landing-mode-researcher"
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          landingSearchMode === 'researcher'
-                            ? 'bg-white text-slate-900 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
+                        placeholder={
+                          isAnalyzing
+                            ? ''
+                            : 'Search by Google Scholar profile URL or researcher User ID...'
+                        }
+                        aria-label="Google Scholar Profile Link or User ID"
+                        className={`w-full pl-10 pr-12 py-2.5 text-xs sm:text-sm font-sans bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors disabled:bg-slate-100 ${
+                          isAnalyzing ? 'text-transparent' : ''
                         }`}
-                      >
-                        <User className="w-3.5 h-3.5" />
-                        <span>Google Scholar Profile</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLandingSearchMode('department');
-                          setUrlError(null);
-                        }}
-                        data-testid="landing-mode-department"
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          landingSearchMode === 'department'
-                            ? 'bg-white text-slate-900 shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Building2 className="w-3.5 h-3.5" />
-                        <span>University Department</span>
-                      </button>
+                      />
                     </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => navigateToPage('departments')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Building2 className="w-3.5 h-3.5" />
-                        <span>Browse Departments</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleOpenCreateDepartment}
-                        data-testid="landing-create-department-btn"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Create Department</span>
-                      </button>
-                    </div>
+                    <button
+                      type="submit"
+                      disabled={isAnalyzing}
+                      className="px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 cursor-pointer shadow-xs flex items-center justify-center gap-2"
+                    >
+                      {isAnalyzing ? (
+                        <>
+                          <SearchLoadingDots size="xs" color="bg-white" />
+                          <span>Loading...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Search className="w-3.5 h-3.5" />
+                          <span>Analyze Profile</span>
+                        </>
+                      )}
+                    </button>
                   </div>
 
-                  {landingSearchMode === 'researcher' ? (
-                    <form
-                      onSubmit={handleAnalyzeSubmit}
-                      noValidate
-                      className="space-y-3"
+                  {urlError && (
+                    <div
+                      role="alert"
+                      className="mt-2.5 flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2"
                     >
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                        <div className="relative flex-1">
-                          <label htmlFor="scholar-url-input-initial" className="sr-only">
-                            Google Scholar Profile Link or User ID
-                          </label>
-                          {isAnalyzing ? (
-                            <div className="absolute left-10 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none select-none z-10">
-                              <span className="text-xs sm:text-sm font-semibold text-blue-700 font-sans tracking-tight">
-                                Loading
-                              </span>
-                              <SearchLoadingDots size="xs" color="bg-blue-600" />
-                            </div>
-                          ) : null}
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <input
-                            id="scholar-url-input-initial"
-                            type="text"
-                            autoFocus
-                            disabled={isAnalyzing}
-                            value={isAnalyzing ? '' : scholarUrlInput}
-                            onChange={(e) => {
-                              setScholarUrlInput(e.target.value);
-                              if (urlError) setUrlError(null);
-                            }}
-                            placeholder={
-                              isAnalyzing
-                                ? ''
-                                : 'Search by Google Scholar profile URL or researcher User ID...'
-                            }
-                            aria-label="Google Scholar Profile Link or User ID"
-                            className={`w-full pl-10 pr-12 py-2.5 text-xs sm:text-sm font-sans bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors disabled:bg-slate-100 ${
-                              isAnalyzing ? 'text-transparent' : ''
-                            }`}
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={isAnalyzing}
-                          className="px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 cursor-pointer shadow-xs flex items-center justify-center gap-2"
-                        >
-                          {isAnalyzing ? (
-                            <>
-                              <SearchLoadingDots size="xs" color="bg-white" />
-                              <span>Loading...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Search className="w-3.5 h-3.5" />
-                              <span>Analyze Profile</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      {urlError && (
-                        <div
-                          role="alert"
-                          className="mt-2.5 flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2"
-                        >
-                          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
-                          <span>{urlError}</span>
-                        </div>
-                      )}
-                    </form>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="relative">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          autoFocus
-                          value={landingDeptQuery}
-                          onChange={(e) => setLandingDeptQuery(e.target.value)}
-                          data-testid="landing-dept-search-input"
-                          placeholder="Search university department, university name, city, or faculty..."
-                          className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm font-sans bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                        />
-                      </div>
-
-                      {isLandingSearchingDept ? (
-                        <div className="text-xs text-slate-500 py-2">
-                          Searching departments...
-                        </div>
-                      ) : landingDeptResults.length > 0 ? (
-                        <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                          {landingDeptResults.map((dept) => (
-                            <div
-                              key={dept.departmentId}
-                              className="px-3.5 py-2.5 flex items-center justify-between gap-3 bg-white hover:bg-slate-50 transition-colors"
-                            >
-                              <div className="min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleOpenDepartmentDashboard(dept.departmentId)
-                                  }
-                                  className="text-xs sm:text-sm font-bold text-slate-900 hover:text-blue-600 text-left block truncate cursor-pointer"
-                                >
-                                  {dept.departmentName}
-                                </button>
-                                <div className="text-[11px] text-slate-500 truncate">
-                                  {dept.universityName} · {dept.facultyCount}{' '}
-                                  {dept.facultyCount === 1
-                                    ? 'Faculty Member'
-                                    : 'Faculty Members'}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleOpenDepartmentDashboard(dept.departmentId)
-                                }
-                                className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg shrink-0 cursor-pointer"
-                              >
-                                View Dashboard
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-xs text-slate-500 py-2">
-                          No matching departments found.
-                        </div>
-                      )}
+                      <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                      <span>{urlError}</span>
                     </div>
                   )}
-                </div>
+                </form>
               )}
             </section>
           )}
@@ -2194,23 +2186,7 @@ export default function App() {
         >
           <button
             type="button"
-            onClick={() => {
-              if (activeDepartment) {
-                pushNavHistory();
-                setActiveDepartment(null);
-                setActiveProfile(null);
-                setLandingSearchMode('researcher');
-                try {
-                  const url = new URL(window.location.href);
-                  url.searchParams.delete('dept');
-                  url.searchParams.delete('user');
-                  window.history.replaceState({}, '', url.toString());
-                } catch {
-                  // Ignore history errors
-                }
-              }
-              navigateToPage('overview');
-            }}
+            onClick={() => returnToSearchHome()}
             data-testid="bottom-nav-researcher"
             aria-current={
               activePage !== 'departments' && !activeDepartment ? 'page' : undefined
