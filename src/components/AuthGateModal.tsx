@@ -286,6 +286,9 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
         setError('Google popup was blocked. You can continue with Email verification code below.');
         setAuthMethod('email');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('Google sign-in is unavailable on this domain. Please sign in with Email verification code below.');
+        setAuthMethod('email');
       } else if (code === 'auth/popup-closed-by-user') {
         setError('Google sign-in was cancelled.');
       } else {
