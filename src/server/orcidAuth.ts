@@ -472,6 +472,58 @@ export function verifySignedSessionToken(
   return payload;
 }
 
+export const EMAIL_OTP_COOKIE_NAME = 'scholarlens_email_otp';
+
+export interface SignedEmailOtpPayload {
+  email: string;
+  codeHash: string;
+  iat: number;
+  exp: number;
+}
+
+function hashEmailOtpCode(email: string, code: string, secret: string): string {
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${email.trim().toLowerCase()}:${code.trim()}`)
+    .digest('hex');
+}
+
+export function createSignedEmailOtpToken(
+  params: { email: string; code: string; ttlMs?: number; nowMs?: number },
+  secret: string
+): string {
+  const nowMs = params.nowMs ?? Date.now();
+  const cleanEmail = params.email.trim().toLowerCase();
+  const payload: SignedEmailOtpPayload = {
+    email: cleanEmail,
+    codeHash: hashEmailOtpCode(cleanEmail, params.code, secret),
+    iat: nowMs,
+    exp: nowMs + (params.ttlMs ?? 10 * 60 * 1000),
+  };
+  return signTokenPayload(payload, secret);
+}
+
+export function verifySignedEmailOtpToken(
+  token: string,
+  email: string,
+  code: string,
+  secret: string,
+  nowMs = Date.now()
+): boolean {
+  const payload = verifyTokenPayload<SignedEmailOtpPayload>(token, secret, nowMs);
+  if (!payload || !payload.email || !payload.codeHash) {
+    return false;
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (payload.email !== cleanEmail) {
+    return false;
+  }
+  const expectedHash = hashEmailOtpCode(cleanEmail, code, secret);
+  const a = Buffer.from(payload.codeHash, 'utf8');
+  const b = Buffer.from(expectedHash, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 interface JwkKey {
   kty: string;
   kid?: string;

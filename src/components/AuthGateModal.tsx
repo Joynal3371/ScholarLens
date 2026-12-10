@@ -394,6 +394,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     try {
       const res = await fetch('/api/auth/send-verification-code', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail }),
       });

@@ -256,6 +256,35 @@ function verifySignedSessionToken(token, secret, nowMs = Date.now()) {
   }
   return payload;
 }
+var EMAIL_OTP_COOKIE_NAME = "scholarlens_email_otp";
+function hashEmailOtpCode(email, code, secret) {
+  return crypto.createHmac("sha256", secret).update(`${email.trim().toLowerCase()}:${code.trim()}`).digest("hex");
+}
+function createSignedEmailOtpToken(params, secret) {
+  const nowMs = params.nowMs ?? Date.now();
+  const cleanEmail = params.email.trim().toLowerCase();
+  const payload = {
+    email: cleanEmail,
+    codeHash: hashEmailOtpCode(cleanEmail, params.code, secret),
+    iat: nowMs,
+    exp: nowMs + (params.ttlMs ?? 10 * 60 * 1e3)
+  };
+  return signTokenPayload(payload, secret);
+}
+function verifySignedEmailOtpToken(token, email, code, secret, nowMs = Date.now()) {
+  const payload = verifyTokenPayload(token, secret, nowMs);
+  if (!payload || !payload.email || !payload.codeHash) {
+    return false;
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (payload.email !== cleanEmail) {
+    return false;
+  }
+  const expectedHash = hashEmailOtpCode(cleanEmail, code, secret);
+  const a = Buffer.from(payload.codeHash, "utf8");
+  const b = Buffer.from(expectedHash, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 var jwksCache = /* @__PURE__ */ new Map();
 var JWKS_CACHE_TTL_MS = 60 * 60 * 1e3;
 async function fetchJwksKeys(jwksUrl, fetchImpl, forceRefresh = false) {
@@ -9016,6 +9045,18 @@ app.post("/api/auth/send-verification-code", async (req, res) => {
       console.error("[ScholarLens Auth] Failed to dispatch email via Resend:", err);
     }
   }
+  const otpToken = createSignedEmailOtpToken({ email, code }, getAuthSecret());
+  const publicBaseUrl = getPublicBaseUrl(req);
+  res.append(
+    "Set-Cookie",
+    serializeCookie(EMAIL_OTP_COOKIE_NAME, otpToken, {
+      httpOnly: true,
+      secure: publicBaseUrl.startsWith("https://"),
+      sameSite: "Lax",
+      path: "/",
+      maxAgeSeconds: 10 * 60
+    })
+  );
   res.json({
     success: true,
     message: `Verification code sent to ${email}`,
@@ -9048,35 +9089,46 @@ app.post("/api/auth/verify-code", async (req, res) => {
   const scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
   let resolvedScholarName = "";
   let resolvedAvatar = "";
+  const cookies = parseCookies(req.headers.cookie);
+  const signedOtpToken = cookies[EMAIL_OTP_COOKIE_NAME];
   const record = emailOtpStore.get(email);
-  if (!record) {
+  if (record) {
+    if (Date.now() > record.expiresAt) {
+      emailOtpStore.delete(email);
+      res.status(400).json({
+        error: "Verification code has expired. Please request a new code."
+      });
+      return;
+    }
+    if (record.attempts >= 5) {
+      emailOtpStore.delete(email);
+      res.status(400).json({
+        error: "Too many incorrect attempts. Please request a new code."
+      });
+      return;
+    }
+    record.attempts++;
+    if (record.code !== code) {
+      res.status(400).json({
+        error: "Invalid verification code. Please check your email and try again."
+      });
+      return;
+    }
+    emailOtpStore.delete(email);
+  } else if (signedOtpToken) {
+    if (!verifySignedEmailOtpToken(signedOtpToken, email, code, getAuthSecret())) {
+      res.status(400).json({
+        error: "Invalid or expired verification code. Please check your email and try again."
+      });
+      return;
+    }
+  } else {
     res.status(400).json({
       error: "No active verification code found for this email. Please request a new code."
     });
     return;
   }
-  if (Date.now() > record.expiresAt) {
-    emailOtpStore.delete(email);
-    res.status(400).json({
-      error: "Verification code has expired. Please request a new code."
-    });
-    return;
-  }
-  if (record.attempts >= 5) {
-    emailOtpStore.delete(email);
-    res.status(400).json({
-      error: "Too many incorrect attempts. Please request a new code."
-    });
-    return;
-  }
-  record.attempts++;
-  if (record.code !== code) {
-    res.status(400).json({
-      error: "Invalid verification code. Please check your email and try again."
-    });
-    return;
-  }
-  emailOtpStore.delete(email);
+  clearAuthCookie(res, EMAIL_OTP_COOKIE_NAME, getPublicBaseUrl(req));
   if (scholarUserId) {
     try {
       const built = await Promise.race([

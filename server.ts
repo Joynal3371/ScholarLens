@@ -6,6 +6,7 @@ import firebaseAppletConfig from './firebase-applet-config.json';
 import {
   AuthProvider,
   AuthenticatedResearcherRecord,
+  EMAIL_OTP_COOKIE_NAME,
   ORCID_SESSION_COOKIE_NAME,
   ORCID_STATE_COOKIE_NAME,
   OrcidAccountStore,
@@ -14,6 +15,7 @@ import {
   OrcidUnauthorizedError,
   OrcidValidationError,
   createInMemoryAccountMirror,
+  createSignedEmailOtpToken,
   createSignedOAuthState,
   createSignedSessionToken,
   deriveAuthSecret,
@@ -25,6 +27,7 @@ import {
   serializeCookie,
   validateOrcidClientId,
   verifyAndResolveOrcidIdentity,
+  verifySignedEmailOtpToken,
   verifySignedOAuthState,
   verifySignedSessionToken,
 } from './src/server/orcidAuth';
@@ -5931,6 +5934,19 @@ app.post('/api/auth/send-verification-code', async (req, res) => {
     }
   }
 
+  const otpToken = createSignedEmailOtpToken({ email, code }, getAuthSecret());
+  const publicBaseUrl = getPublicBaseUrl(req);
+  res.append(
+    'Set-Cookie',
+    serializeCookie(EMAIL_OTP_COOKIE_NAME, otpToken, {
+      httpOnly: true,
+      secure: publicBaseUrl.startsWith('https://'),
+      sameSite: 'Lax',
+      path: '/',
+      maxAgeSeconds: 10 * 60,
+    })
+  );
+
   res.json({
     success: true,
     message: `Verification code sent to ${email}`,
@@ -5969,40 +5985,52 @@ app.post('/api/auth/verify-code', async (req, res) => {
   let resolvedScholarName = '';
   let resolvedAvatar = '';
 
+  const cookies = parseCookies(req.headers.cookie);
+  const signedOtpToken = cookies[EMAIL_OTP_COOKIE_NAME];
   const record = emailOtpStore.get(email);
-  if (!record) {
+
+  if (record) {
+    if (Date.now() > record.expiresAt) {
+      emailOtpStore.delete(email);
+      res.status(400).json({
+        error: 'Verification code has expired. Please request a new code.',
+      });
+      return;
+    }
+
+    if (record.attempts >= 5) {
+      emailOtpStore.delete(email);
+      res.status(400).json({
+        error: 'Too many incorrect attempts. Please request a new code.',
+      });
+      return;
+    }
+
+    record.attempts++;
+
+    if (record.code !== code) {
+      res.status(400).json({
+        error: 'Invalid verification code. Please check your email and try again.',
+      });
+      return;
+    }
+
+    emailOtpStore.delete(email);
+  } else if (signedOtpToken) {
+    if (!verifySignedEmailOtpToken(signedOtpToken, email, code, getAuthSecret())) {
+      res.status(400).json({
+        error: 'Invalid or expired verification code. Please check your email and try again.',
+      });
+      return;
+    }
+  } else {
     res.status(400).json({
       error: 'No active verification code found for this email. Please request a new code.',
     });
     return;
   }
 
-  if (Date.now() > record.expiresAt) {
-    emailOtpStore.delete(email);
-    res.status(400).json({
-      error: 'Verification code has expired. Please request a new code.',
-    });
-    return;
-  }
-
-  if (record.attempts >= 5) {
-    emailOtpStore.delete(email);
-    res.status(400).json({
-      error: 'Too many incorrect attempts. Please request a new code.',
-    });
-    return;
-  }
-
-  record.attempts++;
-
-  if (record.code !== code) {
-    res.status(400).json({
-      error: 'Invalid verification code. Please check your email and try again.',
-    });
-    return;
-  }
-
-  emailOtpStore.delete(email);
+  clearAuthCookie(res, EMAIL_OTP_COOKIE_NAME, getPublicBaseUrl(req));
 
   if (scholarUserId) {
     try {
