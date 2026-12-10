@@ -115,7 +115,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       const allowedOrigins = [
         AUTHORIZED_BRIDGE_ORIGIN,
         'https://scholarlens-analytics.vercel.app',
-        'https://gen-lang-client-0156039264.firebaseapp.com',
+        'https://scholarlens-analytics.firebaseapp.com',
         window.location.origin,
       ];
       const isAllowed =

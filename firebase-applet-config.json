@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0156039264",
-  "appId": "1:437425352966:web:52db4acc3fedc31e026e87",
-  "apiKey": "AIzaSyDpYfe7_BEmujIOGP7jwJf-bjYiJKI1O9k",
-  "authDomain": "gen-lang-client-0156039264.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-scholarlensresea-2d0aba2f-84b3-461b-8060-ccd0379164da",
-  "storageBucket": "gen-lang-client-0156039264.firebasestorage.app",
-  "messagingSenderId": "437425352966",
+  "projectId": "scholarlens-analytics",
+  "appId": "1:899958699879:web:beb60077afda027ff2a1c2",
+  "apiKey": "AIzaSyCI7XY1hz100kwY5TjhTcW5tOiq4akxgN8",
+  "authDomain": "scholarlens-analytics.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "scholarlens-analytics.firebasestorage.app",
+  "messagingSenderId": "899958699879",
   "measurementId": "",
-  "oAuthClientId": "437425352966-rb3cp75vvj7tu5eb8knafjvbg2003kf9.apps.googleusercontent.com",
+  "oAuthClientId": "899958699879-1dc4kpcgao09i6sravtnjdf4iuojsend.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

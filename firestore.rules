@@ -41,7 +41,7 @@ service cloud.firestore {
 
     // Trusted backend worker account used by Express / Vercel serverless API
     function isBridgeWorker() {
-      return isSignedIn() && request.auth.uid == 'WtRvyLbLwPgzKj6ZIAGbxHoM0bJ2';
+      return isSignedIn() && request.auth.uid == 'nxDZBXhKM0WlSyKGD75mQpgWBmm2';
     }
 
     function isValidId(id) {
