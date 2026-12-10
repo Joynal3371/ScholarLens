@@ -8,7 +8,7 @@ import {
   RotateCcw,
   Link2,
 } from 'lucide-react';
-import { AUTHORIZED_BRIDGE_ORIGIN } from '../firebase';
+import { AUTHORIZED_BRIDGE_ORIGIN, signInWithGoogleAccount } from '../firebase';
 import { parseStrictGoogleScholarProfileInput } from '../utils/scholarAnalytics';
 
 export interface AuthenticatedResearcher {
@@ -39,13 +39,11 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   onClose,
   onAuthenticated,
 }) => {
-  // Method selection: 'orcid' (default primary) or 'email'
-  const [authMethod, setAuthMethod] = useState<'orcid' | 'email'>('orcid');
-
-  // Google Scholar input captured before ORCID redirect
+  const [authMethod, setAuthMethod] = useState<'google' | 'email' | 'orcid'>('google');
   const [scholarInput, setScholarInput] = useState(defaultScholarUrl || '');
+  const [orcidConfigured, setOrcidConfigured] = useState(false);
 
-  // Loading states
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isOrcidOAuthLoading, setIsOrcidOAuthLoading] = useState(false);
 
   // Email OTP state
@@ -57,13 +55,11 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   const [receivedCodeHint, setReceivedCodeHint] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  // Common UI state
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const authCompletedRef = useRef(false);
 
-  // Resend cooldown timer
   useEffect(() => {
     if (resendCooldown <= 0) return;
     const timer = setInterval(() => {
@@ -72,19 +68,35 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
-  // Reset state when modal opens
   useEffect(() => {
-    if (isOpen) {
-      authCompletedRef.current = false;
-      setError(externalError || null);
-      setSuccessMessage(null);
-      setIsOrcidOAuthLoading(false);
-      setAuthMethod('orcid');
-      setScholarInput(defaultScholarUrl || '');
-    }
+    if (!isOpen) return;
+    authCompletedRef.current = false;
+    setError(externalError || null);
+    setSuccessMessage(null);
+    setIsGoogleLoading(false);
+    setIsOrcidOAuthLoading(false);
+    setAuthMethod('google');
+    setEmailStep('enter_email');
+    setCode('');
+    setReceivedCodeHint(null);
+    setScholarInput(defaultScholarUrl || '');
+
+    let cancelled = false;
+    void fetch('/api/auth/orcid/url?probe=1', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data.configured === 'boolean') {
+          setOrcidConfigured(data.configured);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOrcidConfigured(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, externalError, defaultScholarUrl]);
 
-  // Focus code input when entering OTP step
   useEffect(() => {
     if (emailStep === 'enter_code') {
       setTimeout(() => {
@@ -93,7 +105,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     }
   }, [emailStep]);
 
-  // Handle postMessage events from ORCID OAuth & Google Bridge popups
   useEffect(() => {
     const handleAuthMessage = async (event: MessageEvent) => {
       const allowedOrigins = [
@@ -112,11 +123,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       const data = event.data;
       if (!data) return;
 
-      // 1. Handle official ORCID OAuth Authentication Success from Popup
       if (data.type === 'ORCID_AUTH_SUCCESS') {
-        if (event.origin !== window.location.origin) {
-          return;
-        }
+        if (event.origin !== window.location.origin) return;
         setIsOrcidOAuthLoading(false);
         setError(null);
 
@@ -149,9 +157,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           setError(err instanceof Error ? err.message : 'Could not complete ORCID sign-in.');
         }
       } else if (data.type === 'ORCID_AUTH_ERROR') {
-        if (event.origin !== window.location.origin) {
-          return;
-        }
+        if (event.origin !== window.location.origin) return;
         setIsOrcidOAuthLoading(false);
         setError(data.error || 'ORCID authentication was cancelled.');
       }
@@ -163,7 +169,101 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Validate Google Scholar link/ID first, then launch official ORCID OAuth 2.0 flow
+  const validateOptionalScholarInput = (): {
+    ok: boolean;
+    trimmed: string;
+    scholarUserId?: string;
+    scholarUrl?: string;
+    error?: string;
+  } => {
+    const trimmed = scholarInput.trim();
+    if (!trimmed) return { ok: true, trimmed: '' };
+    const parsed = parseStrictGoogleScholarProfileInput(trimmed);
+    if (!parsed.valid || !parsed.userId) {
+      return {
+        ok: false,
+        trimmed,
+        error:
+          parsed.error ||
+          'Enter a valid Google Scholar profile link (e.g. https://scholar.google.com/citations?user=...) or ID.',
+      };
+    }
+    return {
+      ok: true,
+      trimmed,
+      scholarUserId: parsed.userId,
+      scholarUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+        parsed.userId
+      )}&hl=en`,
+    };
+  };
+
+  const handleContinueWithGoogle = async () => {
+    authCompletedRef.current = false;
+    setError(null);
+    setSuccessMessage(null);
+
+    const scholarCheck = validateOptionalScholarInput();
+    if (!scholarCheck.ok) {
+      setError(scholarCheck.error || 'Invalid Google Scholar link or ID.');
+      return;
+    }
+
+    setIsGoogleLoading(true);
+    try {
+      const { user, profile } = await signInWithGoogleAccount();
+      const firebaseIdToken = await user.getIdToken();
+
+      let sessionUser: AuthenticatedResearcher = {
+        uid: user.uid,
+        name:
+          profile.displayName ||
+          user.displayName ||
+          user.email ||
+          'Researcher',
+        emailOrId: user.email || user.uid,
+        photoURL: profile.photoURL || user.photoURL || '',
+        scholarUrl: scholarCheck.scholarUrl || profile.scholarUrl || '',
+        ...(scholarCheck.scholarUserId ? { scholarUserId: scholarCheck.scholarUserId } : {}),
+        verified: Boolean(user.emailVerified),
+        provider: 'google',
+      };
+
+      const resp = await fetch('/api/auth/google-session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idToken: firebaseIdToken,
+          scholarInput: scholarCheck.trimmed || undefined,
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data?.user) {
+          sessionUser = data.user as AuthenticatedResearcher;
+        }
+      }
+
+      if (!authCompletedRef.current) {
+        authCompletedRef.current = true;
+        onAuthenticated(sessionUser);
+      }
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
+        setError('Google popup was blocked. You can continue with Email verification code below.');
+        setAuthMethod('email');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setError('Google sign-in was cancelled.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Google sign-in failed. Try Email verification below.');
+      }
+    } finally {
+      setIsGoogleLoading(false);
+    }
+  };
+
   const handleContinueWithOrcid = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     authCompletedRef.current = false;
@@ -175,35 +275,20 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     if (!parsedScholar.valid || !parsedScholar.userId) {
       setError(
         parsedScholar.error ||
-          'Please enter your Google Scholar profile link (e.g. https://scholar.google.com/citations?user=...) or Scholar ID before continuing to ORCID.'
+          'Enter your Google Scholar profile link or Scholar ID before continuing to ORCID.'
       );
       return;
     }
 
     setIsOrcidOAuthLoading(true);
-
     try {
       const encodedScholar = encodeURIComponent(trimmedScholar);
       const resp = await fetch(`/api/auth/orcid/url?mode=popup&scholarInput=${encodedScholar}`, {
         credentials: 'same-origin',
       });
       const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || 'Could not validate Google Scholar profile before ORCID redirect.');
-      }
-      const isLocalHost =
-        window.location.hostname === 'localhost' ||
-        window.location.hostname === '127.0.0.1';
-      if (!data.configured && !isLocalHost) {
-        throw new Error(
-          data.configError ||
-            'ORCID sign-in is not configured yet on the server. Set ORCID_CLIENT_ID (starting with APP-...) and ORCID_CLIENT_SECRET in your deployment environment variables.'
-        );
-      }
-      const popupUrl = data.url;
-
-      if (!popupUrl) {
-        throw new Error('Could not retrieve ORCID authorization URL.');
+      if (!resp.ok || !data.configured || !data.url) {
+        throw new Error(data.error || data.configError || 'ORCID OAuth is unavailable.');
       }
 
       const width = 560;
@@ -211,33 +296,24 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       const left = window.screenX + (window.outerWidth - width) / 2;
       const top = window.screenY + (window.outerHeight - height) / 2;
       const popup = window.open(
-        popupUrl,
+        data.url,
         'orcid_oauth_popup',
         `width=${width},height=${height},left=${left},top=${top},noopener=no`
       );
 
       if (!popup || popup.closed) {
-        if (data.configured) {
-          // Seamless same-window OAuth redirect fallback when popups are blocked
-          window.location.assign(`/auth/orcid/authorize?mode=redirect&scholarInput=${encodedScholar}`);
-          return;
-        }
-        setIsOrcidOAuthLoading(false);
-        setError('Popup was blocked by your browser. Please allow popups for this site to configure ORCID.');
+        window.location.assign(`/auth/orcid/authorize?mode=redirect&scholarInput=${encodedScholar}`);
         return;
       }
 
       const checkClosed = setInterval(async () => {
         if (!popup.closed) return;
         clearInterval(checkClosed);
-
-        // Give window.opener.postMessage a moment to settle, then check server session cookie as fallback
         await new Promise((r) => setTimeout(r, 250));
         if (authCompletedRef.current) {
           setIsOrcidOAuthLoading(false);
           return;
         }
-
         try {
           const sessionResp = await fetch('/api/auth/session', {
             credentials: 'same-origin',
@@ -248,7 +324,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             onAuthenticated(sessionData.user as AuthenticatedResearcher);
           }
         } catch {
-          // Ignore network probe error on manual popup close
+          // Ignore probe error
         } finally {
           setIsOrcidOAuthLoading(false);
         }
@@ -259,9 +335,14 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     }
   };
 
-  // Email verification code handlers
   const handleSendVerificationCode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    const scholarCheck = validateOptionalScholarInput();
+    if (!scholarCheck.ok) {
+      setError(scholarCheck.error || 'Invalid Google Scholar link or ID.');
+      return;
+    }
+
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError('Please enter a valid email address.');
@@ -296,9 +377,15 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     }
   };
 
-  const handleVerifyCode = async (e?: React.FormEvent) => {
+  const handleVerifyCode = async (e?: React.FormEvent, codeOverride?: string) => {
     if (e) e.preventDefault();
-    const cleanCode = code.trim().replace(/\D/g, '');
+    const scholarCheck = validateOptionalScholarInput();
+    if (!scholarCheck.ok) {
+      setError(scholarCheck.error || 'Invalid Google Scholar link or ID.');
+      return;
+    }
+
+    const cleanCode = (codeOverride ?? code).trim().replace(/\D/g, '');
     if (cleanCode.length !== 6) {
       setError('Please enter the complete 6-digit verification code.');
       return;
@@ -310,10 +397,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     try {
       const res = await fetch('/api/auth/verify-code', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           code: cleanCode,
+          scholarInput: scholarCheck.trimmed || undefined,
         }),
       });
 
@@ -322,7 +411,10 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         throw new Error(data.error || 'Invalid or expired verification code.');
       }
 
-      onAuthenticated(data.user);
+      if (!authCompletedRef.current) {
+        authCompletedRef.current = true;
+        onAuthenticated(data.user);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Verification failed.');
     } finally {
@@ -330,7 +422,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     }
   };
 
-  const isLoading = isOrcidOAuthLoading;
+  const isLoading = isGoogleLoading || isOrcidOAuthLoading;
 
   return (
     <div
@@ -340,7 +432,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       aria-labelledby="auth-modal-title"
     >
       <div className="bg-white border border-slate-200 rounded-xl max-w-sm w-full p-6 shadow-xl space-y-4">
-        {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <h3 id="auth-modal-title" className="text-base font-semibold text-slate-900">
             Sign In
@@ -355,62 +446,126 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           </button>
         </div>
 
-        {/* ORCID OAUTH SIGN IN / REGISTER */}
-        {authMethod === 'orcid' && (
-          <form onSubmit={handleContinueWithOrcid} className="space-y-3 pt-1">
-            <div>
-              <label
-                htmlFor="orcid-scholar-input"
-                className="block text-xs font-semibold text-slate-700 mb-1"
-              >
-                Google Scholar Profile Link or ID
-              </label>
-              <div className="relative">
-                <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="orcid-scholar-input"
-                  data-testid="orcid-scholar-input"
-                  type="text"
-                  required
-                  value={scholarInput}
-                  onChange={(e) => {
-                    setScholarInput(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="https://scholar.google.com/citations?user=..."
-                  className="w-full pl-9 pr-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-[5px] focus:outline-none focus:ring-2 focus:ring-[#0047bb]/25 focus:border-[#0047bb]"
-                />
-              </div>
-            </div>
+        {/* Optional Google Scholar Link / ID */}
+        <div>
+          <label
+            htmlFor="auth-scholar-input"
+            className="block text-xs font-semibold text-slate-700 mb-1"
+          >
+            Google Scholar Profile Link or ID (Optional)
+          </label>
+          <div className="relative">
+            <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="auth-scholar-input"
+              data-testid="auth-scholar-input"
+              type="text"
+              value={scholarInput}
+              onChange={(e) => {
+                setScholarInput(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="https://scholar.google.com/citations?user=..."
+              className="w-full pl-9 pr-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+            />
+          </div>
+        </div>
 
+        {/* Method Tabs */}
+        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMethod('google');
+              setError(null);
+            }}
+            data-testid="auth-tab-google"
+            className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              authMethod === 'google'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Google
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMethod('email');
+              setError(null);
+            }}
+            data-testid="auth-tab-email"
+            className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              authMethod === 'email'
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Email Code
+          </button>
+        </div>
+
+        {/* GOOGLE SIGN IN */}
+        {authMethod === 'google' && (
+          <div className="space-y-3">
             <button
-              type="submit"
+              type="button"
               disabled={isLoading}
-              data-testid="continue-with-orcid-btn"
-              className="w-full flex items-center justify-center gap-2.5 py-3 px-4 bg-gradient-to-b from-[#fdfdfd] to-[#eef0f2] hover:from-[#ffffff] hover:to-[#e2e6ea] active:to-[#d8dde3] border border-[#cbd5e1] rounded-[5px] shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-all cursor-pointer disabled:opacity-50"
+              onClick={handleContinueWithGoogle}
+              data-testid="continue-with-google-btn"
+              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-300 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
             >
-              {isLoading ? (
+              {isGoogleLoading ? (
                 <>
-                  <RotateCcw className="w-4 h-4 animate-spin text-[#0047bb]" />
-                  <span className="text-sm font-bold text-[#0047bb]">
-                    Verifying with ORCID...
+                  <RotateCcw className="w-4 h-4 animate-spin text-blue-600" />
+                  <span className="text-xs font-semibold text-slate-800">
+                    Signing in with Google...
                   </span>
                 </>
               ) : (
                 <>
-                  <span className="w-5 h-5 rounded-full bg-[#A6CE39] text-[#283800] flex items-center justify-center font-black text-[11px] leading-none shrink-0 shadow-2xs">
-                    iD
-                  </span>
-                  <span className="text-sm font-bold text-[#0047bb] tracking-tight">
-                    Continue with ORCID
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.23 1.18-3.26 0-6.02-2.2-7-5.16H1.01v3.14C3.05 21.2 7.21 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5 14.01c-.25-.74-.39-1.54-.39-2.36s.14-1.62.39-2.36V6.15H1.01C.37 7.43 0 8.87 0 11.65s.37 4.22 1.01 5.5l3.99-3.14z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.79 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.01 6.85l3.99 3.14C5.98 6.95 8.74 4.75 12 4.75z"
+                    />
+                  </svg>
+                  <span className="text-xs font-semibold text-slate-800">
+                    Continue with Google
                   </span>
                 </>
               )}
             </button>
-          </form>
+
+            {orcidConfigured && (
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => {
+                  setAuthMethod('orcid');
+                  setError(null);
+                }}
+                className="w-full py-2 px-3 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+              >
+                Continue with ORCID
+              </button>
+            )}
+          </div>
         )}
 
-        {/* EMAIL CODE FORM (SECONDARY) */}
+        {/* EMAIL VERIFICATION CODE */}
         {authMethod === 'email' && (
           <div className="space-y-3">
             {emailStep === 'enter_email' ? (
@@ -423,6 +578,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       id="researcher-email-input"
+                      data-testid="email-auth-input"
                       type="email"
                       required
                       autoFocus
@@ -431,7 +587,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         setEmail(e.target.value);
                         if (error) setError(null);
                       }}
-                      placeholder="e.g. researcher@university.edu"
+                      placeholder="researcher@university.edu"
                       className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-600 focus:border-blue-600"
                     />
                   </div>
@@ -440,6 +596,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 <button
                   type="submit"
                   disabled={isSendingCode || !email.trim()}
+                  data-testid="send-verification-code-btn"
                   className="w-full py-2 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {isSendingCode ? <span>Sending Code...</span> : <span>Send Verification Code</span>}
@@ -469,6 +626,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     <input
                       ref={codeInputRef}
                       id="verification-code-input"
+                      data-testid="email-otp-input"
                       type="text"
                       inputMode="numeric"
                       maxLength={6}
@@ -479,7 +637,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         setCode(val);
                         if (error) setError(null);
                         if (val.length === 6) {
-                          setTimeout(() => void handleVerifyCode(), 50);
+                          setTimeout(() => void handleVerifyCode(undefined, val), 50);
                         }
                       }}
                       placeholder="••••••"
@@ -494,6 +652,9 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         onClick={() => {
                           setCode(receivedCodeHint);
                           if (error) setError(null);
+                          if (receivedCodeHint.length === 6) {
+                            void handleVerifyCode(undefined, receivedCodeHint);
+                          }
                         }}
                         className="text-blue-700 font-semibold hover:underline cursor-pointer"
                       >
@@ -506,6 +667,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 <button
                   type="submit"
                   disabled={isVerifyingCode || code.length !== 6}
+                  data-testid="verify-code-submit-btn"
                   className="w-full py-2 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {isVerifyingCode ? <span>Verifying...</span> : <span>Verify &amp; Sign In</span>}
@@ -515,7 +677,36 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           </div>
         )}
 
-        {/* Status / Error Messages */}
+        {/* OPTIONAL ORCID OAUTH (only when configured on server) */}
+        {authMethod === 'orcid' && orcidConfigured && (
+          <form onSubmit={handleContinueWithOrcid} className="space-y-3">
+            <button
+              type="submit"
+              disabled={isLoading}
+              data-testid="continue-with-orcid-btn"
+              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {isOrcidOAuthLoading ? (
+                <>
+                  <RotateCcw className="w-4 h-4 animate-spin text-[#0047bb]" />
+                  <span className="text-xs font-semibold text-[#0047bb]">
+                    Verifying with ORCID...
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="w-4 h-4 rounded-full bg-[#A6CE39] text-[#283800] flex items-center justify-center font-black text-[9px] leading-none shrink-0">
+                    iD
+                  </span>
+                  <span className="text-xs font-semibold text-[#0047bb]">
+                    Continue with ORCID
+                  </span>
+                </>
+              )}
+            </button>
+          </form>
+        )}
+
         {successMessage && !error && (
           <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
@@ -529,37 +720,6 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             <span className="flex-1">{error}</span>
           </div>
         )}
-
-        {/* Minimal Divider & Email Option */}
-        <div className="pt-2 border-t border-slate-100">
-          <div className="flex items-center justify-center text-xs text-slate-500">
-            {authMethod === 'orcid' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMethod('email');
-                  setError(null);
-                  setSuccessMessage(null);
-                }}
-                className="hover:text-slate-800 hover:underline cursor-pointer"
-              >
-                Use Email verification code instead
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMethod('orcid');
-                  setError(null);
-                  setSuccessMessage(null);
-                }}
-                className="hover:text-slate-800 hover:underline cursor-pointer"
-              >
-                ← Back to ORCID Sign In
-              </button>
-            )}
-          </div>
-        </div>
       </div>
     </div>
   );

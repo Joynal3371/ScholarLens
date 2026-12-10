@@ -1417,6 +1417,37 @@ export class OrcidAccountStore {
     return nextUser;
   }
 
+  async upsertAuthenticatedUser(
+    user: AuthenticatedResearcherRecord
+  ): Promise<AuthenticatedResearcherRecord> {
+    const existingLookup = await this.getUserLookupResult(user.uid);
+    const existingUser = existingLookup.status === 'FOUND' ? existingLookup.user : null;
+    const nowIso = new Date().toISOString();
+    const merged: AuthenticatedResearcherRecord = {
+      ...existingUser,
+      ...user,
+      uid: user.uid,
+      name:
+        user.name?.trim() ||
+        existingUser?.name ||
+        user.emailOrId ||
+        'Researcher',
+      emailOrId: user.emailOrId || existingUser?.emailOrId || user.uid,
+      photoURL: user.photoURL || existingUser?.photoURL || '',
+      scholarUrl: user.scholarUrl || existingUser?.scholarUrl || '',
+      scholarUserId: user.scholarUserId || existingUser?.scholarUserId || '',
+      verified: user.verified !== undefined ? user.verified : Boolean(existingUser?.verified),
+      provider: user.provider || existingUser?.provider || 'email',
+      createdAt: existingUser?.createdAt || user.createdAt || nowIso,
+      updatedAt: nowIso,
+      lastLoginAt: nowIso,
+    };
+    await this.upsertDoc('users', merged.uid, researcherToFirestoreUserDoc(merged));
+    this.mirror.setUser(merged);
+    this.onPersistMirror?.();
+    return merged;
+  }
+
   async getScholarClaim(scholarUserId: string): Promise<StoredScholarClaimDoc | null> {
     const cleanId = scholarUserId.trim();
     if (!cleanId) return null;

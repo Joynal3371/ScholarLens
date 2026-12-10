@@ -438,7 +438,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                   sublabel:
                     ca.universityName &&
                     ca.universityName !== 'Independent / Unlisted'
-                      ? `${ca.universityName} · ${ca.totalCitations.toLocaleString()} cit.`
+                      ? `${ca.universityName} · ${ca.totalCitations.toLocaleString()} citations`
                       : `${ca.totalCitations.toLocaleString()} citations`,
                   count: ca.paperCount,
                 }))}

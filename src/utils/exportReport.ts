@@ -451,23 +451,9 @@ export async function generateResearcherPdfReport(params: {
     curHeaderY += 4.0;
   }
 
-  // Research Areas directly under Affiliation (ABOVE Google Scholar link)
-  const domainStr =
-    profile.fields.length > 0
-      ? `Research Areas: ${profile.fields.slice(0, 5).join(' · ')}`
-      : '';
-  if (domainStr) {
-    const domainLines = doc.splitTextToSize(domainStr, maxLeftTextW);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text(domainLines[0], textLeftX, curHeaderY + 0.5);
-    curHeaderY += 4.5;
-  } else {
-    curHeaderY += 1.0;
-  }
+  curHeaderY += 1.0;
 
-  // Google Scholar Profile Link BELOW Research Areas
+  // Google Scholar Profile Link
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.2);
   doc.setTextColor(29, 78, 216);
@@ -500,7 +486,7 @@ export async function generateResearcherPdfReport(params: {
     {
       label: 'CUMULATIVE CITATIONS',
       value: stats.totalCitations.toLocaleString(),
-      sub: `~${(stats.totalCitations / Math.max(1, stats.totalPapers)).toFixed(1)} cites/paper`,
+      sub: `~${(stats.totalCitations / Math.max(1, stats.totalPapers)).toFixed(1)} citations per paper`,
     },
     {
       label: 'H-INDEX / I10-INDEX',

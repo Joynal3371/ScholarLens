@@ -1,7 +1,7 @@
 // server.ts
 import express from "express";
-import path2 from "path";
-import fs2 from "fs";
+import path3 from "path";
+import fs3 from "fs";
 import dotenv from "dotenv";
 
 // firebase-applet-config.json
@@ -896,6 +896,30 @@ var OrcidAccountStore = class {
     this.onPersistMirror?.();
     return nextUser;
   }
+  async upsertAuthenticatedUser(user) {
+    const existingLookup = await this.getUserLookupResult(user.uid);
+    const existingUser = existingLookup.status === "FOUND" ? existingLookup.user : null;
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const merged = {
+      ...existingUser,
+      ...user,
+      uid: user.uid,
+      name: user.name?.trim() || existingUser?.name || user.emailOrId || "Researcher",
+      emailOrId: user.emailOrId || existingUser?.emailOrId || user.uid,
+      photoURL: user.photoURL || existingUser?.photoURL || "",
+      scholarUrl: user.scholarUrl || existingUser?.scholarUrl || "",
+      scholarUserId: user.scholarUserId || existingUser?.scholarUserId || "",
+      verified: user.verified !== void 0 ? user.verified : Boolean(existingUser?.verified),
+      provider: user.provider || existingUser?.provider || "email",
+      createdAt: existingUser?.createdAt || user.createdAt || nowIso,
+      updatedAt: nowIso,
+      lastLoginAt: nowIso
+    };
+    await this.upsertDoc("users", merged.uid, researcherToFirestoreUserDoc(merged));
+    this.mirror.setUser(merged);
+    this.onPersistMirror?.();
+    return merged;
+  }
   async getScholarClaim(scholarUserId) {
     const cleanId = scholarUserId.trim();
     if (!cleanId) return null;
@@ -1644,257 +1668,1421 @@ var SocialNetworkStore = class {
 function normalizeResearcherKey(name) {
   return String(name || "").toLowerCase().replace(/\./g, " ").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
 }
-function areSimilarResearcherNames(a, b) {
-  const normA = normalizeResearcherKey(a);
-  const normB = normalizeResearcherKey(b);
-  if (!normA || !normB) return false;
-  if (normA === normB) return true;
-  const partsA = normA.split(" ");
-  const partsB = normB.split(" ");
-  const lastA = partsA[partsA.length - 1];
-  const lastB = partsB[partsB.length - 1];
-  if (lastA !== lastB) return false;
-  const firstA = partsA[0] || "";
-  const firstB = partsB[0] || "";
-  if (!firstA || !firstB) return false;
-  return firstA === firstB || firstA.length === 1 && firstB.startsWith(firstA) || firstB.length === 1 && firstA.startsWith(firstB);
+
+// src/server/departmentStore.ts
+import fs2 from "fs";
+import path2 from "path";
+
+// src/utils/scholarAnalytics.ts
+var QUARTILE_PRIORITY_RANK = {
+  Q1: 1,
+  Q2: 2,
+  Q3: 3,
+  Q4: 4,
+  Unranked: 5
+};
+var AUTHORITATIVE_JOURNAL_IMPACT_FACTORS = {
+  // Multidisciplinary / General Science
+  "nature": 50.5,
+  "science": 44.7,
+  "nature communications": 14.7,
+  "scientific reports": 4.3,
+  "science advances": 11.7,
+  "pnas": 9.5,
+  "proceedings of the national academy of sciences": 9.5,
+  "heliyon": 3.4,
+  "plos one": 3.7,
+  // Medical / Neuroscience / Life Sciences
+  "jama": 63.1,
+  "the lancet": 98.4,
+  "neuron": 16.9,
+  "nature reviews. neuroscience": 28.7,
+  "nature reviews neuroscience": 28.7,
+  "nature biomedical engineering": 27.8,
+  "embo reports": 7.4,
+  "development": 4.6,
+  "biomed research international": 2.6,
+  "frontiers in plant science": 4.5,
+  "statistics in medicine": 2.4,
+  "int j pharm": 5.8,
+  "international journal of pharmaceutics": 5.8,
+  "neuroimage": 5.7,
+  // AI / Computer Science / Vision / Robotics
+  "ieee transactions on pattern analysis and machine intelligence": 20.8,
+  "ieee transactions on neural networks": 10.4,
+  "ieee transactions on neural networks and learning systems": 10.4,
+  "ieee transactions on communications": 8.3,
+  "ieee/acm transactions on audio speech and language processing": 4.3,
+  "expert systems with applications": 8.5,
+  "knowledge-based systems": 8.8,
+  "neural networks": 7.8,
+  "journal of machine learning research": 6,
+  "neural computation": 2.7,
+  "cognitive science": 2.6,
+  "trends in cognitive sciences": 16.7,
+  "communications of the acm": 11.1,
+  "artificial intelligence": 9.1,
+  "ieee signal processing magazine": 12.3,
+  "computer speech & language": 3.2,
+  "scholarpedia": 2.8,
+  "array": 3.2,
+  "electronics": 2.6,
+  "applied sciences": 2.5,
+  "international journal of computer applications": 1.5,
+  "ieee access": 3.4,
+  "sensors": 3.4,
+  // Materials / Polymers / Composites / Manufacturing
+  "materials": 3.1,
+  "materials & design": 7.6,
+  "materials and design": 7.6,
+  "polymer testing": 5.1,
+  "food hydrocolloids": 10.7,
+  "journal of cleaner production": 9.7,
+  "sustainable materials and technologies": 8.6,
+  "composites part b: engineering": 12.7,
+  "composites part b engineering": 12.7,
+  "composites science and technology": 8.3,
+  "advanced materials": 27.4,
+  "acs applied materials & interfaces": 8.3,
+  "acs applied materials and interfaces": 8.3,
+  "nanomaterials": 4.4,
+  "polymers": 4.7,
+  "coatings": 2.9,
+  "biomacromolecules": 5.5,
+  "carbohydrate polymers": 10.7,
+  "international journal of biological macromolecules": 7.7,
+  "biomedical materials": 3.7,
+  "fuel": 6.7,
+  "energy & fuels": 5.2,
+  "energy and fuels": 5.2,
+  "applied thermal engineering": 6.1,
+  "chemical engineering journal": 13.3,
+  "journal of hazardous materials": 12.2,
+  "bioresource technology": 9.7,
+  "desalination": 8.3,
+  "environmental and sustainability indicators": 4.2,
+  "analytical chemistry": 7.9,
+  "trac trends in analytical chemistry": 11.8,
+  "ieee journal of biomedical and health informatics": 6.7,
+  "multimedia tools and applications": 3,
+  "ieee transactions on geoscience and remote sensing": 7.5,
+  "journal of chemical information and modeling": 5.6,
+  "bioinformatics": 4.4,
+  "nucleic acids research": 16.6,
+  // Energy / Renewable / Engineering / Physics / Materials
+  "renewable and sustainable energy reviews": 18,
+  "applied energy": 10.1,
+  "proceedings of the ieee": 20.6,
+  "energy": 9,
+  "ieee transactions on power electronics": 6,
+  "ieee transactions on industrial electronics": 7.5,
+  "ieee transactions on smart grid": 8.6,
+  "ieee transactions on sustainable energy": 8.6,
+  "renewable energy": 9,
+  "journal of energy storage": 9.4,
+  "sustainable energy technologies and assessments": 8,
+  "case studies in thermal engineering": 6.4,
+  "composite structures": 6.3,
+  "energy conversion and management: x": 7.5,
+  "energy conversion and management": 10.4,
+  "energy reports": 5.2,
+  "results in engineering": 7.9,
+  "remote sensing": 4.2,
+  "international journal of thermofluids": 4.2,
+  "wind energy": 3.6,
+  "energy science & engineering": 4,
+  "sustainability": 3.3,
+  "energies": 3.2,
+  "physica scripta": 2.9,
+  "world electric vehicle journal": 2.6,
+  "iet generation transmission & distribution": 2.5,
+  "symmetry": 2.7,
+  "vehicles": 2.6,
+  "energy exploration & exploitation": 2.1,
+  "journal of renewable and sustainable energy": 2.5,
+  "physica d nonlinear phenomena": 2.1,
+  "the journal of engineering": 1.5,
+  "international journal of electronics": 1.1,
+  "data in brief": 1.9,
+  "marine technology society journal": 1,
+  "international journal of electronics letters": 1.2,
+  "international journal of computer science and network security": 0.5,
+  "international journal of scientific & engineering research": 1.4,
+  "the international journal of scientific and engineering research": 1.4,
+  "psychological review": 7.6,
+  "cognition": 2.8,
+  "scientific american": 2.3,
+  "topics in cognitive science": 2.4,
+  "perception": 1.6,
+  "journal of motor behavior": 1.1,
+  "metals": 2.6,
+  "data": 2.6
+};
+var AUTHORITATIVE_JOURNAL_QUARTILES = {
+  // Q1 Journals
+  "nature": "Q1",
+  "science": "Q1",
+  "nature communications": "Q1",
+  "science advances": "Q1",
+  "pnas": "Q1",
+  "proceedings of the national academy of sciences": "Q1",
+  "neuron": "Q1",
+  "jama": "Q1",
+  "the lancet": "Q1",
+  "nature reviews neuroscience": "Q1",
+  "nature reviews. neuroscience": "Q1",
+  "nature biomedical engineering": "Q1",
+  "embo reports": "Q1",
+  "development": "Q1",
+  "ieee transactions on pattern analysis and machine intelligence": "Q1",
+  "ieee transactions on neural networks": "Q1",
+  "ieee transactions on neural networks and learning systems": "Q1",
+  "ieee transactions on communications": "Q1",
+  "expert systems with applications": "Q1",
+  "knowledge-based systems": "Q1",
+  "neural networks": "Q1",
+  "journal of machine learning research": "Q1",
+  "neural computation": "Q1",
+  "advances in neural information processing systems": "Q1",
+  "cognitive science": "Q1",
+  "trends in cognitive sciences": "Q1",
+  "communications of the acm": "Q1",
+  "artificial intelligence": "Q1",
+  "ieee signal processing magazine": "Q1",
+  "materials": "Q1",
+  "materials & design": "Q1",
+  "materials and design": "Q1",
+  "polymer testing": "Q1",
+  "food hydrocolloids": "Q1",
+  "journal of cleaner production": "Q1",
+  "sustainable materials and technologies": "Q1",
+  "composites part b: engineering": "Q1",
+  "composites part b engineering": "Q1",
+  "composites science and technology": "Q1",
+  "advanced materials": "Q1",
+  "acs applied materials & interfaces": "Q1",
+  "acs applied materials and interfaces": "Q1",
+  "nanomaterials": "Q1",
+  "polymers": "Q1",
+  "biomacromolecules": "Q1",
+  "carbohydrate polymers": "Q1",
+  "international journal of biological macromolecules": "Q1",
+  "fuel": "Q1",
+  "energy & fuels": "Q1",
+  "energy and fuels": "Q1",
+  "applied thermal engineering": "Q1",
+  "chemical engineering journal": "Q1",
+  "journal of hazardous materials": "Q1",
+  "bioresource technology": "Q1",
+  "desalination": "Q1",
+  "environmental and sustainability indicators": "Q1",
+  "analytical chemistry": "Q1",
+  "trac trends in analytical chemistry": "Q1",
+  "ieee journal of biomedical and health informatics": "Q1",
+  "multimedia tools and applications": "Q1",
+  "ieee transactions on geoscience and remote sensing": "Q1",
+  "journal of chemical information and modeling": "Q1",
+  "bioinformatics": "Q1",
+  "nucleic acids research": "Q1",
+  "applied energy": "Q1",
+  "renewable and sustainable energy reviews": "Q1",
+  "proceedings of the ieee": "Q1",
+  "energy": "Q1",
+  "ieee transactions on power electronics": "Q1",
+  "ieee transactions on industrial electronics": "Q1",
+  "ieee transactions on smart grid": "Q1",
+  "ieee transactions on sustainable energy": "Q1",
+  "renewable energy": "Q1",
+  "journal of energy storage": "Q1",
+  "sustainable energy technologies and assessments": "Q1",
+  "case studies in thermal engineering": "Q1",
+  "composite structures": "Q1",
+  "energy conversion and management: x": "Q1",
+  "energy conversion and management": "Q1",
+  "remote sensing": "Q1",
+  "energies": "Q1",
+  "data in brief": "Q1",
+  "results in engineering": "Q1",
+  "psychological review": "Q1",
+  // Q2 Journals
+  "biomedical materials": "Q2",
+  "coatings": "Q2",
+  "ieee access": "Q2",
+  "sustainability": "Q2",
+  "energy reports": "Q2",
+  "vehicles": "Q2",
+  "international journal of thermofluids": "Q2",
+  "wind energy": "Q2",
+  "energy science & engineering": "Q2",
+  "physica scripta": "Q2",
+  "world electric vehicle journal": "Q2",
+  "iet generation transmission & distribution": "Q2",
+  "symmetry": "Q2",
+  "electronics": "Q2",
+  "applied sciences": "Q2",
+  "sensors": "Q2",
+  "plos one": "Q2",
+  "scientific reports": "Q2",
+  "heliyon": "Q2",
+  "frontiers in plant science": "Q2",
+  "biomed research international": "Q2",
+  "computer speech & language": "Q2",
+  "ieee/acm transactions on audio speech and language processing": "Q2",
+  "cognition": "Q2",
+  "topics in cognitive science": "Q2",
+  "physica d nonlinear phenomena": "Q2",
+  "metals": "Q2",
+  "data": "Q2",
+  "array": "Q2",
+  // Q3 Journals
+  "energy exploration & exploitation": "Q3",
+  "journal of renewable and sustainable energy": "Q3",
+  "the journal of engineering": "Q3",
+  "perception": "Q3",
+  "journal of motor behavior": "Q3",
+  "scientific american": "Q3",
+  "statistics in medicine": "Q3",
+  // Q4 Journals
+  "international journal of electronics": "Q4",
+  "marine technology society journal": "Q4",
+  "international journal of electronics letters": "Q4",
+  "international journal of computer applications": "Q4",
+  "international journal of computer science and network security": "Unranked"
+};
+function getAuthoritativeQuartile(venue) {
+  const clean = (venue || "").toLowerCase().trim();
+  if (!clean || clean === "academic venue" || clean === "unranked") return void 0;
+  if (AUTHORITATIVE_JOURNAL_QUARTILES[clean]) return AUTHORITATIVE_JOURNAL_QUARTILES[clean];
+  const simplified = clean.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
+  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
+    const vSimplified = vKey.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
+    if (simplified === vSimplified) return val;
+  }
+  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
+    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) return val;
+  }
+  return void 0;
 }
-function matchesNameSet(name, set) {
-  const clean = normalizeResearcherKey(name);
-  if (!clean) return false;
-  if (set.has(clean)) return true;
-  for (const candidate of set) {
-    if (areSimilarResearcherNames(clean, candidate)) return true;
+function getJournalImpactFactor(venue, type, explicitIf) {
+  if (type === "Conference" || type === "Preprint" || type === "Book Chapter") {
+    return void 0;
+  }
+  const clean = (venue || "").toLowerCase().trim();
+  if (!clean || clean === "academic venue" || clean === "unranked") {
+    return void 0;
+  }
+  if (AUTHORITATIVE_JOURNAL_IMPACT_FACTORS[clean] !== void 0) {
+    return AUTHORITATIVE_JOURNAL_IMPACT_FACTORS[clean];
+  }
+  const simplified = clean.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
+  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
+    const vSimplified = vKey.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
+    if (simplified === vSimplified) {
+      return val;
+    }
+  }
+  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
+    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) {
+      return val;
+    }
+  }
+  if (explicitIf !== void 0 && explicitIf !== null && typeof explicitIf === "number" && explicitIf > 0) {
+    return Number(explicitIf.toFixed(1));
+  }
+  return void 0;
+}
+function normalizePublicationsVenueConsistency(publications) {
+  const byVenue = /* @__PURE__ */ new Map();
+  for (const p of publications) {
+    const key = (p.venue || "").toLowerCase().trim();
+    if (!key) continue;
+    if (!byVenue.has(key)) byVenue.set(key, []);
+    byVenue.get(key).push(p);
+  }
+  const canonicalMap = /* @__PURE__ */ new Map();
+  for (const [key, pubs] of byVenue.entries()) {
+    const qCounts = /* @__PURE__ */ new Map();
+    const tCounts = /* @__PURE__ */ new Map();
+    for (const p of pubs) {
+      qCounts.set(p.quartile, (qCounts.get(p.quartile) || 0) + 1);
+      tCounts.set(p.type, (tCounts.get(p.type) || 0) + 1);
+    }
+    const bestQuartile = [...qCounts.entries()].sort((a, b) => {
+      if (a[0] === "Unranked" && b[0] !== "Unranked") return 1;
+      if (b[0] === "Unranked" && a[0] !== "Unranked") return -1;
+      return b[1] - a[1] || QUARTILE_PRIORITY_RANK[a[0]] - QUARTILE_PRIORITY_RANK[b[0]];
+    })[0][0];
+    const bestType = [...tCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    canonicalMap.set(key, {
+      venue: pubs[0].venue,
+      quartile: bestQuartile,
+      type: bestType
+    });
+  }
+  return publications.map((p) => {
+    const key = (p.venue || "").toLowerCase().trim();
+    const canon = canonicalMap.get(key);
+    const targetVenue = canon ? canon.venue : p.venue;
+    const targetType = canon ? canon.type : p.type;
+    const isJournalType = targetType === "Journal" || targetType === "Review";
+    const authoritativeQ = isJournalType ? getAuthoritativeQuartile(targetVenue) : void 0;
+    const targetQuartile = isJournalType ? authoritativeQ || (canon ? canon.quartile : p.quartile) : "Unranked";
+    const impactFactor = getJournalImpactFactor(targetVenue, targetType, p.impactFactor);
+    if (!canon && p.impactFactor === impactFactor) {
+      return p;
+    }
+    if (p.venue === targetVenue && p.quartile === targetQuartile && p.type === targetType && p.impactFactor === impactFactor) {
+      return p;
+    }
+    return {
+      ...p,
+      venue: targetVenue,
+      quartile: targetQuartile,
+      type: targetType,
+      impactFactor
+    };
+  });
+}
+function parseGoogleScholarInput(rawInput) {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      error: "Paste a Google Scholar profile link (https://scholar.google.com/citations?user=...) or researcher name."
+    };
+  }
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.includes("scholar.google.")) {
+    try {
+      const urlString = trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
+      const url = new URL(urlString);
+      const isScholarDomain = /^scholar\.google\.[a-z.]+$/i.test(url.hostname);
+      if (!isScholarDomain) {
+        return {
+          valid: false,
+          error: "URL must be from a Google Scholar domain (scholar.google.com/citations?user=...)."
+        };
+      }
+      const userId = url.searchParams.get("user");
+      if (!userId || userId.trim().length < 3) {
+        return {
+          valid: false,
+          error: 'Google Scholar link is missing the "?user=" profile identifier.'
+        };
+      }
+      const cleanId = userId.trim();
+      return {
+        valid: true,
+        userId: cleanId,
+        normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+          cleanId
+        )}&hl=en`
+      };
+    } catch {
+      return {
+        valid: false,
+        error: "Invalid Google Scholar URL format."
+      };
+    }
+  }
+  if (trimmed.includes("/") || trimmed.includes(".com") || trimmed.includes(".org")) {
+    return {
+      valid: false,
+      error: "Enter a valid Google Scholar URL (https://scholar.google.com/citations?user=...)."
+    };
+  }
+  if (/^[A-Za-z0-9_-]{6,20}$/.test(trimmed) && !trimmed.includes(" ")) {
+    return {
+      valid: true,
+      userId: trimmed,
+      normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+        trimmed
+      )}&hl=en`
+    };
+  }
+  if (trimmed.length >= 3) {
+    const cleanQueryId = trimmed.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12);
+    return {
+      valid: true,
+      userId: cleanQueryId || "scholar_query",
+      queryName: trimmed,
+      normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+        cleanQueryId || "scholar_query"
+      )}&hl=en`
+    };
+  }
+  return {
+    valid: false,
+    error: "Input is too short. Paste a valid Google Scholar profile link."
+  };
+}
+function parseStrictGoogleScholarProfileInput(rawInput) {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      error: "Please enter your Google Scholar profile link (https://scholar.google.com/citations?user=...) or 12-character Scholar ID."
+    };
+  }
+  const looksLikeUrl = trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.includes("scholar.google.") || trimmed.includes("/") || trimmed.includes(".");
+  if (looksLikeUrl) {
+    const parsed = parseGoogleScholarInput(trimmed);
+    if (!parsed.valid || !parsed.userId || parsed.queryName) {
+      return {
+        valid: false,
+        error: parsed.error || "Enter a valid Google Scholar profile link (e.g. https://scholar.google.com/citations?user=JicYPdAAAAAJ)."
+      };
+    }
+    if (!/^[A-Za-z0-9_-]{8,24}$/.test(parsed.userId)) {
+      return {
+        valid: false,
+        error: 'The Google Scholar "?user=" identifier appears invalid.'
+      };
+    }
+    return parsed;
+  }
+  if (/^[A-Za-z0-9_-]{12}$/.test(trimmed)) {
+    return {
+      valid: true,
+      userId: trimmed,
+      normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+        trimmed
+      )}&hl=en`
+    };
+  }
+  return {
+    valid: false,
+    error: "Enter a full Google Scholar profile link (https://scholar.google.com/citations?user=...) or a 12-character Scholar ID."
+  };
+}
+function calculateHIndex(citations) {
+  const sorted = [...citations].sort((a, b) => b - a);
+  let h = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i] >= i + 1) {
+      h = i + 1;
+    } else {
+      break;
+    }
+  }
+  return h;
+}
+function getPublicationPortfolioCategory(pub) {
+  if (pub.quartile === "Q1") return "Q1";
+  if (pub.quartile === "Q2") return "Q2";
+  if (pub.quartile === "Q3") return "Q3";
+  if (pub.quartile === "Q4") return "Q4";
+  if (pub.type === "Conference") return "Conference";
+  return "Non-Indexed";
+}
+var stripHonorificsCache = /* @__PURE__ */ new Map();
+function stripAcademicHonorifics(rawName) {
+  const input = String(rawName || "");
+  const cached = stripHonorificsCache.get(input);
+  if (cached !== void 0) return cached;
+  const cleaned = input.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ").replace(/\borcid(?:\.org)?[:\s/.\w-]*[\d-Xx]+\b/gi, " ").replace(/;.*$/g, " ").replace(
+    /,\s*(?:phd|ph\.d\.|smieee|mieee|fieee|freng|fiet|ceng|cmgr|pe|pdf|mrsc|dr\.?|prof\.?|eng\.?|ir\.?|ts\.?|clarivate|world|top|highly|cited)\b.*/gi,
+    " "
+  ).replace(
+    /\b(?:prof(?:essor)?|assoc(?:iate)?\s+prof(?:essor)?|assist(?:ant)?\s+prof(?:essor)?|dr|engr|eng|ir|ts|mr|mrs|ms|md\s+dr|phd|ph\.d\.|msc|b\.sc|fi?eee|smieee|mieee|freng|fiet|ceng|cmgr|pdf|mrsc)\b\.?/gi,
+    " "
+  ).replace(/\s+[A-Z](?:\s+[A-Z]){1,2}$/, "").replace(/\s+/g, " ").trim();
+  stripHonorificsCache.set(input, cleaned);
+  return cleaned;
+}
+var NAME_PREFIX_TOKENS = /* @__PURE__ */ new Set([
+  "md",
+  "mohammad",
+  "muhammad",
+  "mohammed",
+  "mohamed",
+  "al",
+  "ul",
+  "ur",
+  "bin",
+  "binti",
+  "abdul",
+  "abdullah",
+  "abdulla",
+  "syed",
+  "sk",
+  "sheikh",
+  "dewan",
+  "mir",
+  "kazi",
+  "shah"
+]);
+function isSameResearcherName(candidateName, targetName) {
+  if (!candidateName || !targetName) return false;
+  const c = stripAcademicHonorifics(candidateName).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+  const t = stripAcademicHonorifics(targetName).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+  if (!c || !t) return false;
+  if (c === t) return true;
+  const cNorm = c.replace(/v|w/g, "b");
+  const tNorm = t.replace(/v|w/g, "b");
+  if (cNorm === tNorm) return true;
+  const cTokens = c.split(/\s+/).filter(Boolean);
+  const tTokens = t.split(/\s+/).filter(Boolean);
+  if (cTokens.length >= 2 && cTokens.length === tTokens.length && [...cTokens].sort().join(" ") === [...tTokens].sort().join(" ")) {
+    return true;
+  }
+  const tLast = tTokens[tTokens.length - 1];
+  const cLast = cTokens[cTokens.length - 1];
+  if (tLast && cLast && (tLast === cLast || tLast.replace(/v|w/g, "b") === cLast.replace(/v|w/g, "b"))) {
+    const tFirst = tTokens[0] || "";
+    const cFirst = cTokens[0] || "";
+    const cMid = cTokens.slice(1, -1);
+    const tMid = tTokens.slice(1, -1);
+    const hasConflictingMiddleWords = cMid.length > 0 && tMid.length > 0 && cMid.some(
+      (cm) => cm.length >= 2 && !NAME_PREFIX_TOKENS.has(cm) && !tMid.some((tm) => tm === cm || tm[0] === cm[0])
+    );
+    if (tFirst && cFirst && !hasConflictingMiddleWords) {
+      if (tFirst === cFirst && !NAME_PREFIX_TOKENS.has(tFirst)) return true;
+      if (tFirst[0] === cFirst[0] && (tFirst.length === 1 || cFirst.length === 1)) {
+        return true;
+      }
+    }
   }
   return false;
 }
-function buildFeedNetworkSets(params) {
-  const viewerUid = String(params.viewerUid || "").trim();
-  const viewerNames = /* @__PURE__ */ new Set();
-  if (params.viewerName) viewerNames.add(normalizeResearcherKey(params.viewerName));
-  const viewerScholarIds = /* @__PURE__ */ new Set();
-  if (params.viewerScholarUserId) {
-    viewerScholarIds.add(String(params.viewerScholarUserId).trim());
-  }
-  const connectedUids = /* @__PURE__ */ new Set();
-  if (viewerUid) connectedUids.add(viewerUid);
-  for (const uid of params.acceptedUids || []) {
-    if (uid) connectedUids.add(String(uid).trim());
-  }
-  const connectedScholarIds = /* @__PURE__ */ new Set();
-  const connectedNames = /* @__PURE__ */ new Set();
-  for (const user of params.registeredUsers || []) {
-    if (connectedUids.has(user.uid)) {
-      if (user.scholarUserId) {
-        connectedScholarIds.add(user.scholarUserId.trim());
-      }
-      if (user.name) {
-        connectedNames.add(normalizeResearcherKey(user.name));
-      }
+
+// src/utils/departmentAnalytics.ts
+var QUARTILE_RANK = {
+  Q1: 1,
+  Q2: 2,
+  Q3: 3,
+  Q4: 4,
+  Unranked: 5
+};
+function slugifyDepartmentId(universityName, departmentName, suffix) {
+  const slugPart = (val, max) => String(val || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, max);
+  const uni = slugPart(universityName, 36) || "univ";
+  const dept = slugPart(departmentName, 36) || "dept";
+  const rand = suffix || Math.random().toString(36).slice(2, 7);
+  return `dept_${uni}_${dept}_${rand}`.slice(0, 120);
+}
+function normalizeDoiKey(doi) {
+  return String(doi || "").trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/\s+/g, "");
+}
+function normalizeTitleKey(title) {
+  return String(title || "").toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 110);
+}
+function isGenericVenueName(venue) {
+  const v = String(venue || "").trim().toLowerCase();
+  return !v || v === "google scholar" || v === "peer-reviewed publication" || v === "peer-reviewed research" || v === "unknown venue" || v === "preprint";
+}
+function mergeCoAuthors(existing, incoming) {
+  const merged = [...existing];
+  for (const cand of incoming) {
+    const dupIdx = merged.findIndex(
+      (m) => cand.scholarUserId && m.scholarUserId && cand.scholarUserId.toLowerCase() === m.scholarUserId.toLowerCase() || isSameResearcherName(m.name, cand.name)
+    );
+    if (dupIdx === -1) {
+      merged.push(cand);
+    } else {
+      const cur = merged[dupIdx];
+      merged[dupIdx] = {
+        ...cur,
+        universityName: cur.universityName && !/unlisted/i.test(cur.universityName) ? cur.universityName : cand.universityName,
+        country: cur.country && cur.country !== "Global" ? cur.country : cand.country,
+        scholarUserId: cur.scholarUserId || cand.scholarUserId,
+        orcid: cur.orcid || cand.orcid,
+        avatarUrl: cur.avatarUrl || cand.avatarUrl
+      };
     }
   }
-  const isViewer = (name, sid) => {
-    const cleanSid = String(sid || "").trim();
-    if (cleanSid && viewerScholarIds.size > 0) {
-      if (viewerScholarIds.has(cleanSid)) return true;
+  return merged;
+}
+function mergePublicationRecords(primary, secondary) {
+  const priCit = Number(primary.citations || 0);
+  const secCit = Number(secondary.citations || 0);
+  const duplicateCitationsRemoved = Math.min(priCit, secCit);
+  const bestCit = Math.max(priCit, secCit);
+  const priRank = QUARTILE_RANK[primary.quartile] ?? 5;
+  const secRank = QUARTILE_RANK[secondary.quartile] ?? 5;
+  const bestQuartile = secRank < priRank ? secondary.quartile : primary.quartile;
+  const bestVenue = !isGenericVenueName(primary.venue) ? primary.venue : !isGenericVenueName(secondary.venue) ? secondary.venue : primary.venue || secondary.venue;
+  const merged = {
+    ...primary,
+    citations: bestCit,
+    quartile: bestQuartile,
+    venue: bestVenue,
+    year: primary.year > 0 ? primary.year : secondary.year,
+    doi: primary.doi || secondary.doi,
+    url: primary.url || secondary.url,
+    openAccess: Boolean(primary.openAccess || secondary.openAccess),
+    impactFactor: primary.impactFactor !== void 0 && secondary.impactFactor !== void 0 ? Math.max(primary.impactFactor, secondary.impactFactor) : primary.impactFactor ?? secondary.impactFactor,
+    coAuthors: mergeCoAuthors(primary.coAuthors || [], secondary.coAuthors || [])
+  };
+  return { merged, duplicateCitationsRemoved };
+}
+function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewerUid) {
+  const facultyAnalytics = [];
+  const dedupedPublications = [];
+  const doiIndex = /* @__PURE__ */ new Map();
+  const titleIndex = /* @__PURE__ */ new Map();
+  let combinedPublicationsRaw = 0;
+  let sharedDuplicateCitationsRemoved = 0;
+  let facultyCombinedCitations = 0;
+  const fieldFrequency = /* @__PURE__ */ new Map();
+  const locationCandidates = [];
+  const rawYearlyCitations = /* @__PURE__ */ new Map();
+  const rawYearlyPapers = /* @__PURE__ */ new Map();
+  for (const entry of facultyEntries) {
+    const rec = entry.record;
+    const prof = entry.profile;
+    if (!prof) {
+      facultyAnalytics.push({
+        ...rec,
+        fields: [],
+        totalCitations: 0,
+        hIndex: 0,
+        i10Index: 0,
+        publicationCount: 0,
+        q1Count: 0,
+        q2Count: 0,
+        conferenceCount: 0,
+        lastSyncedAt: entry.syncedAt,
+        syncStatus: "unavailable"
+      });
+      continue;
+    }
+    const pubs = normalizePublicationsVenueConsistency(prof.publications || []);
+    combinedPublicationsRaw += pubs.length;
+    const pubSumForFaculty = pubs.reduce((acc, p) => acc + (p.citations || 0), 0);
+    const officialTotal = prof.officialMetrics?.totalCitations ?? pubSumForFaculty;
+    const facultyTotalCitations = Math.max(officialTotal, pubSumForFaculty);
+    facultyCombinedCitations += facultyTotalCitations;
+    const facultyHIndex = prof.officialMetrics?.hIndex ?? calculateHIndex(pubs.map((p) => p.citations || 0));
+    const facultyI10Index = prof.officialMetrics?.i10Index ?? pubs.filter((p) => (p.citations || 0) >= 10).length;
+    let q1Count = 0;
+    let q2Count = 0;
+    let conferenceCount = 0;
+    for (const pub of pubs) {
+      const cat = getPublicationPortfolioCategory(pub);
+      if (cat === "Q1") q1Count++;
+      else if (cat === "Q2") q2Count++;
+      else if (cat === "Conference") conferenceCount++;
+      const doiKey = normalizeDoiKey(pub.doi);
+      const tKey = normalizeTitleKey(pub.title);
+      let matchIdx;
+      if (doiKey && doiIndex.has(doiKey)) {
+        matchIdx = doiIndex.get(doiKey);
+      } else if (tKey && titleIndex.has(tKey)) {
+        const candidates = titleIndex.get(tKey);
+        matchIdx = candidates.find((idx) => {
+          const existingPub = dedupedPublications[idx];
+          if (!existingPub.year || !pub.year) return true;
+          return Math.abs(existingPub.year - pub.year) <= 1;
+        });
+      }
+      if (matchIdx !== void 0) {
+        const { merged, duplicateCitationsRemoved } = mergePublicationRecords(
+          dedupedPublications[matchIdx],
+          pub
+        );
+        dedupedPublications[matchIdx] = merged;
+        sharedDuplicateCitationsRemoved += duplicateCitationsRemoved;
+        if (doiKey && !doiIndex.has(doiKey)) {
+          doiIndex.set(doiKey, matchIdx);
+        }
+      } else {
+        const nextIdx = dedupedPublications.length;
+        const normalizedCopy = {
+          ...pub,
+          id: `${prof.scholarUserId || rec.scholarUserId}__${pub.id}`,
+          coAuthors: [...pub.coAuthors || []]
+        };
+        dedupedPublications.push(normalizedCopy);
+        if (doiKey) doiIndex.set(doiKey, nextIdx);
+        if (tKey) {
+          const arr = titleIndex.get(tKey) || [];
+          arr.push(nextIdx);
+          titleIndex.set(tKey, arr);
+        }
+      }
+    }
+    for (const f of prof.fields || []) {
+      const cleanField = String(f || "").trim();
+      if (cleanField) {
+        fieldFrequency.set(cleanField, (fieldFrequency.get(cleanField) || 0) + 1);
+      }
+    }
+    if (prof.homeUniversity || prof.homeCountry) {
+      locationCandidates.push({
+        homeUniversityId: prof.homeUniversityId,
+        homeUniversity: prof.homeUniversity,
+        homeCity: prof.homeCity,
+        homeCountry: prof.homeCountry,
+        homeLat: prof.homeLat,
+        homeLng: prof.homeLng,
+        verifiedDomain: prof.verifiedDomain
+      });
+    }
+    if (prof.officialMetrics?.citationsByYear) {
+      for (const [yrStr, val] of Object.entries(prof.officialMetrics.citationsByYear)) {
+        const yr = Number(yrStr);
+        if (Number.isFinite(yr) && yr > 1950) {
+          rawYearlyCitations.set(yr, (rawYearlyCitations.get(yr) || 0) + Number(val || 0));
+        }
+      }
+    }
+    facultyAnalytics.push({
+      ...rec,
+      name: prof.name || rec.name,
+      affiliation: prof.affiliation || rec.affiliation || "",
+      avatarUrl: prof.avatarUrl || rec.avatarUrl || "",
+      scholarUrl: prof.scholarUrl || rec.scholarUrl || "",
+      homeUniversity: prof.homeUniversity,
+      homeCountry: prof.homeCountry,
+      fields: prof.fields || [],
+      totalCitations: facultyTotalCitations,
+      hIndex: facultyHIndex,
+      i10Index: facultyI10Index,
+      publicationCount: pubs.length,
+      q1Count,
+      q2Count,
+      conferenceCount,
+      lastSyncedAt: entry.syncedAt,
+      syncStatus: "live"
+    });
+  }
+  dedupedPublications.sort((a, b) => (b.citations || 0) - (a.citations || 0) || (b.year || 0) - (a.year || 0));
+  facultyAnalytics.sort((a, b) => b.totalCitations - a.totalCitations || b.hIndex - a.hIndex);
+  const dedupPubCitSum = dedupedPublications.reduce(
+    (sum, p) => sum + (p.citations || 0),
+    0
+  );
+  const deduplicatedCitations = facultyEntries.length === 1 && facultyAnalytics[0]?.syncStatus === "live" ? Math.max(dedupPubCitSum, facultyCombinedCitations) : Math.max(
+    dedupPubCitSum,
+    Math.max(0, facultyCombinedCitations - sharedDuplicateCitationsRemoved)
+  );
+  const departmentHIndex = facultyEntries.length === 1 && facultyAnalytics[0]?.syncStatus === "live" ? Math.max(
+    facultyAnalytics[0].hIndex,
+    calculateHIndex(dedupedPublications.map((p) => p.citations || 0))
+  ) : calculateHIndex(dedupedPublications.map((p) => p.citations || 0));
+  const departmentI10Index = facultyEntries.length === 1 && facultyAnalytics[0]?.syncStatus === "live" ? Math.max(
+    facultyAnalytics[0].i10Index,
+    dedupedPublications.filter((p) => (p.citations || 0) >= 10).length
+  ) : dedupedPublications.filter((p) => (p.citations || 0) >= 10).length;
+  for (const pub of dedupedPublications) {
+    if (pub.year > 1950 && pub.year <= (/* @__PURE__ */ new Date()).getFullYear() + 1) {
+      rawYearlyPapers.set(pub.year, (rawYearlyPapers.get(pub.year) || 0) + 1);
+    }
+  }
+  const dedupRatio = facultyCombinedCitations > 0 && deduplicatedCitations < facultyCombinedCitations ? deduplicatedCitations / facultyCombinedCitations : 1;
+  const citationsByYear = {};
+  for (const [yr, count] of rawYearlyCitations.entries()) {
+    citationsByYear[yr] = Math.round(count * dedupRatio);
+  }
+  const papersByYear = {};
+  for (const [yr, count] of rawYearlyPapers.entries()) {
+    papersByYear[yr] = count;
+  }
+  const normDeptUni = department.universityName.toLowerCase().trim();
+  const bestLocation = locationCandidates.find(
+    (loc) => loc.homeUniversity.toLowerCase().includes(normDeptUni) || normDeptUni.includes(loc.homeUniversity.toLowerCase())
+  ) || locationCandidates[0] || {
+    homeUniversityId: department.departmentId,
+    homeUniversity: department.universityName,
+    homeCity: department.city || "Global",
+    homeCountry: department.country || "Global",
+    homeLat: 20,
+    homeLng: 0,
+    verifiedDomain: department.website || ""
+  };
+  const topFields = Array.from(fieldFrequency.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([field]) => field);
+  const officialMetrics = {
+    totalCitations: deduplicatedCitations,
+    hIndex: departmentHIndex,
+    i10Index: departmentI10Index,
+    citationsByYear,
+    papersByYear
+  };
+  const aggregatedProfile = {
+    id: `dept-${department.departmentId}`,
+    scholarUserId: department.departmentId,
+    scholarUrl: department.website || "",
+    name: department.departmentName,
+    affiliation: department.universityName,
+    homeUniversityId: bestLocation.homeUniversityId || department.departmentId,
+    homeUniversity: department.universityName || bestLocation.homeUniversity,
+    homeCity: department.city || bestLocation.homeCity || "Global",
+    homeCountry: department.country || bestLocation.homeCountry || "Global",
+    homeLat: bestLocation.homeLat || 20,
+    homeLng: bestLocation.homeLng || 0,
+    verifiedDomain: department.website || bestLocation.verifiedDomain || "",
+    fields: topFields,
+    officialMetrics,
+    publications: dedupedPublications
+  };
+  const lastUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  return {
+    department: {
+      ...department,
+      country: department.country || bestLocation.homeCountry || "",
+      city: department.city || bestLocation.homeCity || "",
+      facultyCount: facultyAnalytics.length
+    },
+    aggregatedProfile,
+    facultyAnalytics,
+    metrics: {
+      facultyCount: facultyAnalytics.length,
+      deduplicatedPublications: dedupedPublications.length,
+      combinedPublicationsRaw,
+      deduplicatedCitations,
+      facultyCombinedCitations,
+      departmentHIndex,
+      departmentI10Index
+    },
+    lastUpdatedAt,
+    isOwner: Boolean(viewerUid && department.ownerUid === viewerUid)
+  };
+}
+
+// src/server/departmentStore.ts
+var DepartmentValidationError = class extends Error {
+  constructor() {
+    super(...arguments);
+    this.statusCode = 400;
+  }
+};
+var DepartmentForbiddenError = class extends Error {
+  constructor() {
+    super(...arguments);
+    this.statusCode = 403;
+  }
+};
+var DepartmentNotFoundError = class extends Error {
+  constructor() {
+    super(...arguments);
+    this.statusCode = 404;
+  }
+};
+var DepartmentStore = class {
+  constructor(options) {
+    this.mirror = { departments: {}, faculty: {} };
+    this.firestoreDocBase = options.firestoreDocBase.replace(/\/$/, "");
+    this.getBridgeToken = options.getBridgeToken;
+    this.mirrorFilePath = options.mirrorFilePath || path2.join(process.cwd(), "src/data/departmentsStore.json");
+    this.loadMirrorFromDisk();
+  }
+  loadMirrorFromDisk() {
+    try {
+      if (fs2.existsSync(this.mirrorFilePath)) {
+        const parsed = JSON.parse(fs2.readFileSync(this.mirrorFilePath, "utf8"));
+        if (parsed && typeof parsed === "object") {
+          if (parsed.departments && typeof parsed.departments === "object") {
+            this.mirror.departments = parsed.departments;
+          }
+          if (parsed.faculty && typeof parsed.faculty === "object") {
+            this.mirror.faculty = parsed.faculty;
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  persistMirrorToDisk() {
+    try {
+      const dir = path2.dirname(this.mirrorFilePath);
+      if (!fs2.existsSync(dir)) {
+        fs2.mkdirSync(dir, { recursive: true });
+      }
+      fs2.writeFileSync(this.mirrorFilePath, JSON.stringify(this.mirror, null, 2), "utf8");
+    } catch {
+    }
+  }
+  async upsertFirestoreDoc(docPath, data) {
+    try {
+      const token = await this.getBridgeToken();
+      if (!token) return false;
+      const fields = {};
+      for (const [k, v] of Object.entries(data)) {
+        if (v !== void 0) fields[k] = toFirestoreValue(v);
+      }
+      const resp = await fetch(`${this.firestoreDocBase}/${docPath}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ fields })
+      });
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => "");
+        console.warn(`[DepartmentStore] Firestore PATCH ${docPath} failed (${resp.status}):`, text.slice(0, 200));
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn(`[DepartmentStore] Firestore PATCH ${docPath} error:`, err);
       return false;
     }
-    if (cleanSid && viewerScholarIds.has(cleanSid)) return true;
-    return matchesNameSet(name, viewerNames);
-  };
-  const coAuthorScholarIds = /* @__PURE__ */ new Set();
-  const coAuthorNames = /* @__PURE__ */ new Set();
-  const registerCoAuthor = (name, sid) => {
-    const cleanSid = String(sid || "").trim();
-    const cleanName = normalizeResearcherKey(name);
-    if (isViewer(name, sid)) return;
-    if (cleanSid && !connectedScholarIds.has(cleanSid)) {
-      coAuthorScholarIds.add(cleanSid);
-    }
-    if (cleanName && !matchesNameSet(cleanName, connectedNames)) {
-      coAuthorNames.add(cleanName);
-    }
-  };
-  for (const digest of Object.values(params.digests || {})) {
-    const digestSid = String(digest.scholarUserId || "").trim();
-    const viewerDigest = digestSid && viewerScholarIds.size > 0 ? viewerScholarIds.has(digestSid) : matchesNameSet(digest.name, viewerNames);
-    if (viewerDigest) {
-      for (const ca of digest.coAuthors || []) {
-        registerCoAuthor(ca.name, ca.scholarUserId);
-      }
-      for (const work of digest.works || []) {
-        for (const name of work.coAuthorNames || []) {
-          registerCoAuthor(name);
-        }
-      }
-      continue;
-    }
-    let viewerAppearsOnDigest = false;
-    for (const ca of digest.coAuthors || []) {
-      if (isViewer(ca.name, ca.scholarUserId)) {
-        viewerAppearsOnDigest = true;
-        break;
-      }
-    }
-    if (!viewerAppearsOnDigest) {
-      for (const work of digest.works || []) {
-        if ((work.coAuthorNames || []).some((n) => isViewer(n))) {
-          viewerAppearsOnDigest = true;
-          break;
-        }
-      }
-    }
-    if (viewerAppearsOnDigest) {
-      registerCoAuthor(digest.name, digest.scholarUserId);
+  }
+  async getFirestoreDoc(docPath) {
+    try {
+      const token = await this.getBridgeToken();
+      if (!token) return "UNAVAILABLE";
+      const resp = await fetch(`${this.firestoreDocBase}/${docPath}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (resp.status === 404) return null;
+      if (!resp.ok) return "UNAVAILABLE";
+      const doc = await resp.json();
+      return fromFirestoreFields(doc.fields);
+    } catch {
+      return "UNAVAILABLE";
     }
   }
-  const secondDegreeScholarIds = /* @__PURE__ */ new Set();
-  const secondDegreeNames = /* @__PURE__ */ new Set();
-  const registerSecondDegree = (name, sid) => {
-    const cleanSid = String(sid || "").trim();
-    const cleanName = normalizeResearcherKey(name);
-    if (isViewer(name, sid)) return;
-    if (cleanSid && connectedScholarIds.has(cleanSid)) return;
-    if (cleanSid && coAuthorScholarIds.has(cleanSid)) return;
-    if (cleanName && matchesNameSet(cleanName, connectedNames)) return;
-    if (cleanName && matchesNameSet(cleanName, coAuthorNames)) return;
-    if (cleanSid) secondDegreeScholarIds.add(cleanSid);
-    if (cleanName) secondDegreeNames.add(cleanName);
-  };
-  for (const digest of Object.values(params.digests || {})) {
-    const digestSid = String(digest.scholarUserId || "").trim();
-    const isDirectCoAuthorDigest = digestSid && coAuthorScholarIds.has(digestSid) || matchesNameSet(digest.name, coAuthorNames);
-    if (isDirectCoAuthorDigest) {
-      for (const ca of digest.coAuthors || []) {
-        registerSecondDegree(ca.name, ca.scholarUserId);
-      }
-      for (const work of digest.works || []) {
-        for (const name of work.coAuthorNames || []) {
-          registerSecondDegree(name);
-        }
-      }
-      continue;
-    }
-    let directCoAuthorOnDigest = false;
-    for (const work of digest.works || []) {
-      const workHasDirectCoAuthor = (work.coAuthorNames || []).some(
-        (n) => matchesNameSet(n, coAuthorNames)
-      );
-      if (workHasDirectCoAuthor) {
-        directCoAuthorOnDigest = true;
-        for (const sibling of work.coAuthorNames || []) {
-          registerSecondDegree(sibling);
-        }
-      }
-    }
-    if (directCoAuthorOnDigest) {
-      registerSecondDegree(digest.name, digest.scholarUserId);
+  async listFirestoreCollection(collectionPath) {
+    try {
+      const token = await this.getBridgeToken();
+      if (!token) return "UNAVAILABLE";
+      const resp = await fetch(`${this.firestoreDocBase}/${collectionPath}?pageSize=200`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (resp.status === 404) return [];
+      if (!resp.ok) return "UNAVAILABLE";
+      const json = await resp.json();
+      const docs = Array.isArray(json.documents) ? json.documents : [];
+      return docs.map((d) => ({
+        id: String(d.name || "").split("/").pop() || "",
+        data: fromFirestoreFields(d.fields)
+      }));
+    } catch {
+      return "UNAVAILABLE";
     }
   }
-  return {
-    viewerUid,
-    viewerNames,
-    viewerScholarIds,
-    connectedUids,
-    connectedScholarIds,
-    connectedNames,
-    coAuthorScholarIds,
-    coAuthorNames,
-    secondDegreeScholarIds,
-    secondDegreeNames
-  };
-}
-function classifyFeedItemPriority(item, network) {
-  const authorUid = String(item.author?.uid || "").trim();
-  const authorSid = String(item.author?.scholarUserId || "").trim();
-  const authorName = item.author?.name;
-  const isViewerAuthor = authorUid && authorUid === network.viewerUid || authorSid && network.viewerScholarIds.has(authorSid) || matchesNameSet(authorName, network.viewerNames) && (!authorSid || network.viewerScholarIds.size === 0 || network.viewerScholarIds.has(authorSid));
-  if (isViewerAuthor) {
+  async deleteFirestoreDoc(docPath) {
+    try {
+      const token = await this.getBridgeToken();
+      if (!token) return false;
+      const resp = await fetch(`${this.firestoreDocBase}/${docPath}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      return resp.ok || resp.status === 404;
+    } catch {
+      return false;
+    }
+  }
+  sanitizeLogoUrl(raw) {
+    const val = String(raw || "").trim();
+    if (!val) return "";
+    if (val.startsWith("https://") || val.startsWith("http://") || val.startsWith("data:image/") || val.startsWith("/api/") || val.startsWith("/assets/")) {
+      return val.slice(0, 15e4);
+    }
+    return "";
+  }
+  mapRawDepartment(raw, idFallback) {
+    const logoUrl = typeof raw.logoUrl === "string" ? this.sanitizeLogoUrl(raw.logoUrl) : "";
     return {
-      tier: 1,
-      reason: "connected",
-      label: "Your Update"
+      departmentId: String(raw.departmentId || idFallback),
+      departmentName: String(raw.departmentName || "").trim(),
+      universityName: String(raw.universityName || "").trim(),
+      ...logoUrl ? { logoUrl } : {},
+      ...typeof raw.country === "string" && raw.country ? { country: raw.country } : {},
+      ...typeof raw.city === "string" && raw.city ? { city: raw.city } : {},
+      ...typeof raw.website === "string" && raw.website ? { website: raw.website } : {},
+      ownerUid: String(raw.ownerUid || ""),
+      ownerName: String(raw.ownerName || "Department Admin"),
+      facultyCount: Number(raw.facultyCount || 0),
+      createdAt: String(raw.createdAt || (/* @__PURE__ */ new Date()).toISOString()),
+      updatedAt: String(raw.updatedAt || raw.createdAt || (/* @__PURE__ */ new Date()).toISOString())
     };
   }
-  if (authorUid && network.connectedUids.has(authorUid) || authorSid && network.connectedScholarIds.has(authorSid) || matchesNameSet(authorName, network.connectedNames)) {
+  mapRawFaculty(raw, idFallback, deptId) {
     return {
-      tier: 1,
-      reason: "connected",
-      label: "Connected"
+      scholarUserId: String(raw.scholarUserId || idFallback),
+      departmentId: String(raw.departmentId || deptId),
+      ...typeof raw.ownerUid === "string" && raw.ownerUid ? { ownerUid: raw.ownerUid } : {},
+      name: String(raw.name || idFallback).trim(),
+      ...typeof raw.designation === "string" && raw.designation ? { designation: raw.designation } : {},
+      ...typeof raw.affiliation === "string" && raw.affiliation ? { affiliation: raw.affiliation } : {},
+      ...typeof raw.avatarUrl === "string" && raw.avatarUrl ? { avatarUrl: raw.avatarUrl } : {},
+      ...typeof raw.scholarUrl === "string" && raw.scholarUrl ? { scholarUrl: raw.scholarUrl } : {},
+      ...typeof raw.addedByUid === "string" && raw.addedByUid ? { addedByUid: raw.addedByUid } : {},
+      ...typeof raw.addedAt === "string" && raw.addedAt ? { addedAt: raw.addedAt } : {},
+      ...typeof raw.updatedAt === "string" && raw.updatedAt ? { updatedAt: raw.updatedAt } : {}
     };
   }
-  const taggedList = (item.taggedCoAuthors || []).map((t) => t.name || "");
-  const workCoAuthors = item.work?.coAuthorNames || [];
-  if (authorSid && network.coAuthorScholarIds.has(authorSid) || matchesNameSet(authorName, network.coAuthorNames) || taggedList.some((n) => matchesNameSet(n, network.viewerNames)) || workCoAuthors.some((n) => matchesNameSet(n, network.viewerNames))) {
-    return {
-      tier: 2,
-      reason: "coauthor",
-      label: "Co-Author"
-    };
-  }
-  if (authorSid && network.secondDegreeScholarIds.has(authorSid) || matchesNameSet(authorName, network.secondDegreeNames) || taggedList.some(
-    (n) => matchesNameSet(n, network.coAuthorNames) || matchesNameSet(n, network.secondDegreeNames)
-  ) || workCoAuthors.some(
-    (n) => matchesNameSet(n, network.coAuthorNames) || matchesNameSet(n, network.secondDegreeNames)
-  )) {
-    return {
-      tier: 3,
-      reason: "coauthor_coauthor",
-      label: "Co-Author's Co-Author"
-    };
-  }
-  return {
-    tier: 4,
-    reason: "community",
-    label: "Community"
-  };
-}
-function sortAndRankFeedItems(items, network) {
-  const annotated = items.map((item) => {
-    const classification = classifyFeedItemPriority(item, network);
-    return {
-      ...item,
-      networkTier: classification.tier,
-      suggestionReason: classification.reason,
-      suggestionLabel: classification.label
-    };
-  });
-  annotated.sort((a, b) => {
-    const tierDiff = (a.networkTier || 4) - (b.networkTier || 4);
-    if (tierDiff !== 0) return tierDiff;
-    if (a.kind !== b.kind && Math.abs(b.sortScore - a.sortScore) < 30 * 86400 * 1e3) {
-      return a.kind === "post" ? -1 : 1;
-    }
-    return b.sortScore - a.sortScore;
-  });
-  return annotated;
-}
-function sliceEndlessFeed(rankedItems, offset, limit, allowInfiniteRepeat) {
-  const total = rankedItems.length;
-  if (total === 0) {
-    return { items: [], hasMore: false };
-  }
-  if (!allowInfiniteRepeat) {
-    const paged = rankedItems.slice(offset, offset + limit);
-    return {
-      items: paged,
-      hasMore: offset + paged.length < total
-    };
-  }
-  const out = [];
-  for (let i = 0; i < limit; i++) {
-    const absIndex = offset + i;
-    const cycle = Math.floor(absIndex / total);
-    const baseItem = rankedItems[absIndex % total];
-    out.push(
-      cycle === 0 ? baseItem : {
-        ...baseItem,
-        feedId: `${baseItem.feedId}__c${cycle}_${absIndex}`
+  async listDepartments(query) {
+    const q = String(query || "").trim().toLowerCase();
+    const remote = await this.listFirestoreCollection("departments");
+    let departments;
+    if (remote !== "UNAVAILABLE") {
+      departments = remote.map((row) => this.mapRawDepartment(row.data, row.id)).filter((d) => d.departmentId && d.departmentName && d.universityName);
+      for (const d of departments) {
+        this.mirror.departments[d.departmentId] = d;
       }
+      this.persistMirrorToDisk();
+    } else {
+      departments = Object.values(this.mirror.departments);
+    }
+    const withFaculty = await Promise.all(
+      departments.map(async (dept) => {
+        const fac = await this.listDepartmentFaculty(dept.departmentId);
+        return {
+          ...dept,
+          facultyCount: fac.length || dept.facultyCount,
+          faculty: fac
+        };
+      })
     );
+    const filtered = q ? withFaculty.filter((d) => {
+      const hay = [
+        d.departmentName,
+        d.universityName,
+        d.country,
+        d.city,
+        ...(d.faculty || []).flatMap((f) => [f.name, f.scholarUserId, f.designation])
+      ].filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    }) : withFaculty;
+    return filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
-  return { items: out, hasMore: true };
-}
+  async getDepartment(departmentId) {
+    const cleanId = departmentId.trim();
+    if (!/^[a-zA-Z0-9_-]{2,128}$/.test(cleanId)) return null;
+    const remote = await this.getFirestoreDoc(`departments/${encodeURIComponent(cleanId)}`);
+    let dept = null;
+    if (remote && remote !== "UNAVAILABLE") {
+      dept = this.mapRawDepartment(remote, cleanId);
+      this.mirror.departments[cleanId] = dept;
+    } else if (remote === "UNAVAILABLE") {
+      dept = this.mirror.departments[cleanId] || null;
+    } else {
+      delete this.mirror.departments[cleanId];
+      return null;
+    }
+    if (!dept) return null;
+    const faculty = await this.listDepartmentFaculty(cleanId);
+    return {
+      ...dept,
+      facultyCount: faculty.length,
+      faculty
+    };
+  }
+  async listDepartmentFaculty(departmentId) {
+    const cleanId = departmentId.trim();
+    if (!cleanId) return [];
+    const remote = await this.listFirestoreCollection(
+      `departments/${encodeURIComponent(cleanId)}/faculty`
+    );
+    if (remote !== "UNAVAILABLE") {
+      const list = remote.map((row) => this.mapRawFaculty(row.data, row.id, cleanId)).filter((f) => Boolean(f.scholarUserId));
+      const map = {};
+      for (const f of list) map[f.scholarUserId] = f;
+      this.mirror.faculty[cleanId] = map;
+      this.persistMirrorToDisk();
+      return list;
+    }
+    return Object.values(this.mirror.faculty[cleanId] || {});
+  }
+  async createDepartment(input) {
+    const departmentName = String(input.departmentName || "").trim().slice(0, 160);
+    const universityName = String(input.universityName || "").trim().slice(0, 180);
+    if (departmentName.length < 2) {
+      throw new DepartmentValidationError("Department name must be at least 2 characters.");
+    }
+    if (universityName.length < 2) {
+      throw new DepartmentValidationError("University name must be at least 2 characters.");
+    }
+    const ownerUid = String(input.ownerUid || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+    if (!ownerUid) {
+      throw new DepartmentValidationError("Valid owner UID is required.");
+    }
+    const dedupFaculty = /* @__PURE__ */ new Map();
+    for (const f of input.faculty || []) {
+      const sid = String(f.scholarUserId || "").trim();
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sid)) continue;
+      if (!dedupFaculty.has(sid)) dedupFaculty.set(sid, { ...f, scholarUserId: sid });
+    }
+    if (dedupFaculty.size === 0) {
+      throw new DepartmentValidationError("Add at least one valid Google Scholar faculty profile.");
+    }
+    if (dedupFaculty.size > 500) {
+      throw new DepartmentValidationError("Departments may link up to 500 faculty profiles.");
+    }
+    const departmentId = slugifyDepartmentId(universityName, departmentName);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const sanitizedLogo = this.sanitizeLogoUrl(input.logoUrl);
+    const deptDoc = {
+      departmentId,
+      departmentName,
+      universityName,
+      ...sanitizedLogo ? { logoUrl: sanitizedLogo } : {},
+      ...input.country?.trim() ? { country: input.country.trim().slice(0, 100) } : {},
+      ...input.city?.trim() ? { city: input.city.trim().slice(0, 100) } : {},
+      ...input.website?.trim() ? { website: input.website.trim().slice(0, 300) } : {},
+      ownerUid,
+      ownerName: String(input.ownerName || "Department Coordinator").trim().slice(0, 160),
+      facultyCount: dedupFaculty.size,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    const { faculty: _ignored, ...firestoreDeptPayload } = deptDoc;
+    await this.upsertFirestoreDoc(`departments/${encodeURIComponent(departmentId)}`, firestoreDeptPayload);
+    this.mirror.departments[departmentId] = deptDoc;
+    this.mirror.faculty[departmentId] = {};
+    const createdFaculty = [];
+    for (const f of dedupFaculty.values()) {
+      const facDoc = {
+        scholarUserId: f.scholarUserId,
+        departmentId,
+        ownerUid,
+        name: String(f.name || f.scholarUserId).trim().slice(0, 160),
+        ...f.designation?.trim() ? { designation: f.designation.trim().slice(0, 120) } : {},
+        ...f.affiliation?.trim() ? { affiliation: f.affiliation.trim().slice(0, 220) } : {},
+        ...f.avatarUrl?.trim() ? { avatarUrl: f.avatarUrl.trim().slice(0, 1500) } : {},
+        ...f.scholarUrl?.trim() ? { scholarUrl: f.scholarUrl.trim().slice(0, 500) } : {},
+        addedByUid: ownerUid,
+        addedAt: nowIso,
+        updatedAt: nowIso
+      };
+      await this.upsertFirestoreDoc(
+        `departments/${encodeURIComponent(departmentId)}/faculty/${encodeURIComponent(facDoc.scholarUserId)}`,
+        { ...facDoc }
+      );
+      this.mirror.faculty[departmentId][facDoc.scholarUserId] = facDoc;
+      createdFaculty.push(facDoc);
+    }
+    this.persistMirrorToDisk();
+    return { ...deptDoc, faculty: createdFaculty };
+  }
+  async updateDepartment(departmentId, actorUid, updates) {
+    const existing = await this.getDepartment(departmentId);
+    if (!existing) {
+      throw new DepartmentNotFoundError("Department not found.");
+    }
+    if (existing.ownerUid !== actorUid) {
+      throw new DepartmentForbiddenError("Only the department creator can update department details.");
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const nextLogoUrl = updates.logoUrl !== void 0 ? this.sanitizeLogoUrl(updates.logoUrl) : existing.logoUrl;
+    const nextDeptBase = {
+      departmentId: existing.departmentId,
+      departmentName: updates.departmentName !== void 0 && updates.departmentName.trim().length >= 2 ? updates.departmentName.trim().slice(0, 160) : existing.departmentName,
+      universityName: updates.universityName !== void 0 && updates.universityName.trim().length >= 2 ? updates.universityName.trim().slice(0, 180) : existing.universityName,
+      ...nextLogoUrl ? { logoUrl: nextLogoUrl } : {},
+      ...updates.country !== void 0 ? updates.country.trim() ? { country: updates.country.trim().slice(0, 100) } : {} : existing.country ? { country: existing.country } : {},
+      ...updates.city !== void 0 ? updates.city.trim() ? { city: updates.city.trim().slice(0, 100) } : {} : existing.city ? { city: existing.city } : {},
+      ...updates.website !== void 0 ? updates.website.trim() ? { website: updates.website.trim().slice(0, 300) } : {} : existing.website ? { website: existing.website } : {},
+      ownerUid: existing.ownerUid,
+      ownerName: existing.ownerName,
+      facultyCount: existing.facultyCount,
+      createdAt: existing.createdAt,
+      updatedAt: nowIso
+    };
+    await this.upsertFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}`,
+      { ...nextDeptBase }
+    );
+    this.mirror.departments[existing.departmentId] = nextDeptBase;
+    this.persistMirrorToDisk();
+    return { ...nextDeptBase, faculty: existing.faculty };
+  }
+  async addFacultyMember(departmentId, actorUid, member) {
+    const existing = await this.getDepartment(departmentId);
+    if (!existing) {
+      throw new DepartmentNotFoundError("Department not found.");
+    }
+    if (existing.ownerUid !== actorUid) {
+      throw new DepartmentForbiddenError("Only the department creator can add faculty members.");
+    }
+    const sid = String(member.scholarUserId || "").trim();
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sid)) {
+      throw new DepartmentValidationError("Valid Google Scholar User ID is required.");
+    }
+    const currentFaculty = existing.faculty || [];
+    if (currentFaculty.length >= 500 && !currentFaculty.some((f) => f.scholarUserId === sid)) {
+      throw new DepartmentValidationError("Maximum department faculty capacity reached.");
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const prevMember = currentFaculty.find((f) => f.scholarUserId === sid);
+    const facDoc = {
+      scholarUserId: sid,
+      departmentId: existing.departmentId,
+      ownerUid: existing.ownerUid,
+      name: String(member.name || sid).trim().slice(0, 160),
+      ...member.designation?.trim() ? { designation: member.designation.trim().slice(0, 120) } : {},
+      ...member.affiliation?.trim() ? { affiliation: member.affiliation.trim().slice(0, 220) } : {},
+      ...member.avatarUrl?.trim() ? { avatarUrl: member.avatarUrl.trim().slice(0, 1500) } : {},
+      ...member.scholarUrl?.trim() ? { scholarUrl: member.scholarUrl.trim().slice(0, 500) } : {},
+      addedByUid: prevMember?.addedByUid || actorUid,
+      addedAt: prevMember?.addedAt || nowIso,
+      updatedAt: nowIso
+    };
+    await this.upsertFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}/faculty/${encodeURIComponent(sid)}`,
+      { ...facDoc }
+    );
+    if (!this.mirror.faculty[existing.departmentId]) {
+      this.mirror.faculty[existing.departmentId] = {};
+    }
+    this.mirror.faculty[existing.departmentId][sid] = facDoc;
+    const updatedFaculty = prevMember ? currentFaculty.map((f) => f.scholarUserId === sid ? facDoc : f) : [...currentFaculty, facDoc];
+    const updatedDept = {
+      ...existing,
+      facultyCount: updatedFaculty.length,
+      updatedAt: nowIso
+    };
+    const { faculty: _fac, ...firestoreDeptPayload } = updatedDept;
+    await this.upsertFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}`,
+      firestoreDeptPayload
+    );
+    this.mirror.departments[existing.departmentId] = updatedDept;
+    this.persistMirrorToDisk();
+    return { ...updatedDept, faculty: updatedFaculty };
+  }
+  async addFacultyMembersBatch(departmentId, actorUid, members) {
+    const existing = await this.getDepartment(departmentId);
+    if (!existing) {
+      throw new DepartmentNotFoundError("Department not found.");
+    }
+    if (existing.ownerUid !== actorUid) {
+      throw new DepartmentForbiddenError("Only the department creator can add faculty members.");
+    }
+    const currentFaculty = [...existing.faculty || []];
+    const existingMap = new Map(currentFaculty.map((f) => [f.scholarUserId, f]));
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    if (!this.mirror.faculty[existing.departmentId]) {
+      this.mirror.faculty[existing.departmentId] = {};
+    }
+    for (const member of members) {
+      const sid = String(member.scholarUserId || "").trim();
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sid)) {
+        throw new DepartmentValidationError("Valid Google Scholar User ID is required.");
+      }
+      if (!existingMap.has(sid) && existingMap.size >= 500) {
+        throw new DepartmentValidationError("Maximum department faculty capacity reached.");
+      }
+      const prevMember = existingMap.get(sid);
+      const facDoc = {
+        scholarUserId: sid,
+        departmentId: existing.departmentId,
+        ownerUid: existing.ownerUid,
+        name: String(member.name || sid).trim().slice(0, 160),
+        ...member.designation?.trim() ? { designation: member.designation.trim().slice(0, 120) } : {},
+        ...member.affiliation?.trim() ? { affiliation: member.affiliation.trim().slice(0, 220) } : {},
+        ...member.avatarUrl?.trim() ? { avatarUrl: member.avatarUrl.trim().slice(0, 1500) } : {},
+        ...member.scholarUrl?.trim() ? { scholarUrl: member.scholarUrl.trim().slice(0, 500) } : {},
+        addedByUid: prevMember?.addedByUid || actorUid,
+        addedAt: prevMember?.addedAt || nowIso,
+        updatedAt: nowIso
+      };
+      await this.upsertFirestoreDoc(
+        `departments/${encodeURIComponent(existing.departmentId)}/faculty/${encodeURIComponent(sid)}`,
+        { ...facDoc }
+      );
+      this.mirror.faculty[existing.departmentId][sid] = facDoc;
+      existingMap.set(sid, facDoc);
+    }
+    const updatedFaculty = Array.from(existingMap.values());
+    const { faculty: _oldFac, ...existingDeptFields } = existing;
+    const updatedDept = {
+      ...existingDeptFields,
+      facultyCount: updatedFaculty.length,
+      updatedAt: nowIso
+    };
+    await this.upsertFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}`,
+      { ...updatedDept }
+    );
+    this.mirror.departments[existing.departmentId] = updatedDept;
+    this.persistMirrorToDisk();
+    return { ...updatedDept, faculty: updatedFaculty };
+  }
+  async removeFacultyMember(departmentId, actorUid, scholarUserId) {
+    const existing = await this.getDepartment(departmentId);
+    if (!existing) {
+      throw new DepartmentNotFoundError("Department not found.");
+    }
+    if (existing.ownerUid !== actorUid) {
+      throw new DepartmentForbiddenError("Only the department creator can remove faculty members.");
+    }
+    const sid = scholarUserId.trim();
+    await this.deleteFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}/faculty/${encodeURIComponent(sid)}`
+    );
+    if (this.mirror.faculty[existing.departmentId]) {
+      delete this.mirror.faculty[existing.departmentId][sid];
+    }
+    const remaining = (existing.faculty || []).filter((f) => f.scholarUserId !== sid);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const updatedDept = {
+      ...existing,
+      facultyCount: remaining.length,
+      updatedAt: nowIso
+    };
+    const { faculty: _fac, ...firestoreDeptPayload } = updatedDept;
+    await this.upsertFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}`,
+      firestoreDeptPayload
+    );
+    this.mirror.departments[existing.departmentId] = updatedDept;
+    this.persistMirrorToDisk();
+    return { ...updatedDept, faculty: remaining };
+  }
+  async deleteDepartment(departmentId, actorUid) {
+    const existing = await this.getDepartment(departmentId);
+    if (!existing) {
+      throw new DepartmentNotFoundError("Department not found.");
+    }
+    if (existing.ownerUid !== actorUid) {
+      throw new DepartmentForbiddenError("Only the department creator can delete this department.");
+    }
+    for (const f of existing.faculty || []) {
+      await this.deleteFirestoreDoc(
+        `departments/${encodeURIComponent(existing.departmentId)}/faculty/${encodeURIComponent(
+          f.scholarUserId
+        )}`
+      );
+    }
+    await this.deleteFirestoreDoc(`departments/${encodeURIComponent(existing.departmentId)}`);
+    delete this.mirror.departments[existing.departmentId];
+    delete this.mirror.faculty[existing.departmentId];
+    this.persistMirrorToDisk();
+  }
+  async syncFacultySnapshots(departmentId, snapshots) {
+    const dept = await this.getDepartment(departmentId);
+    if (!dept) return;
+    const byId = new Map((dept.faculty || []).map((f) => [f.scholarUserId, f]));
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    let changed = false;
+    for (const snap of snapshots) {
+      const existing = byId.get(snap.scholarUserId);
+      if (!existing) continue;
+      const nextName = snap.name?.trim() || existing.name;
+      const nextAff = snap.affiliation?.trim() || existing.affiliation || "";
+      const nextAvatar = snap.avatarUrl?.trim() || existing.avatarUrl || "";
+      const nextUrl = snap.scholarUrl?.trim() || existing.scholarUrl || "";
+      if (nextName !== existing.name || nextAff !== (existing.affiliation || "") || nextAvatar !== (existing.avatarUrl || "") || nextUrl !== (existing.scholarUrl || "")) {
+        const updated = {
+          ...existing,
+          name: nextName.slice(0, 160),
+          ...nextAff ? { affiliation: nextAff.slice(0, 220) } : {},
+          ...nextAvatar ? { avatarUrl: nextAvatar.slice(0, 1500) } : {},
+          ...nextUrl ? { scholarUrl: nextUrl.slice(0, 500) } : {},
+          updatedAt: nowIso
+        };
+        await this.upsertFirestoreDoc(
+          `departments/${encodeURIComponent(departmentId)}/faculty/${encodeURIComponent(
+            snap.scholarUserId
+          )}`,
+          { ...updated }
+        );
+        if (!this.mirror.faculty[departmentId]) this.mirror.faculty[departmentId] = {};
+        this.mirror.faculty[departmentId][snap.scholarUserId] = updated;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.persistMirrorToDisk();
+    }
+  }
+};
 
 // src/server/openAlexDisambiguation.ts
 var AFFIL_STOPWORDS = /* @__PURE__ */ new Set([
@@ -2990,8 +4178,8 @@ function collectScholarStoreIdentityAndEvidence(params) {
   };
   for (const reg of params.registeredUsers || []) {
     if (String(reg?.scholarUserId || "").trim() === targetId && reg?.name) {
-      recordName(reg.name, "registered-user", 100);
-      recordAffilVote(reg.affiliation, void 0, 1e3);
+      recordName(reg.name, "registered-user", 10);
+      recordAffilVote(reg.affiliation, void 0, 50);
     }
   }
   for (const snapVal of Object.values(params.verifiedSnapshot || {})) {
@@ -3703,488 +4891,6 @@ function detectFirstAuthorFromGsText(authorsText, targetName, isSameNameFn) {
   return isSameNameFn(firstAuthor, targetName) ? "First Author" : "Co-Author";
 }
 
-// src/utils/scholarAnalytics.ts
-var QUARTILE_PRIORITY_RANK = {
-  Q1: 1,
-  Q2: 2,
-  Q3: 3,
-  Q4: 4,
-  Unranked: 5
-};
-var AUTHORITATIVE_JOURNAL_IMPACT_FACTORS = {
-  // Multidisciplinary / General Science
-  "nature": 50.5,
-  "science": 44.7,
-  "nature communications": 14.7,
-  "scientific reports": 4.3,
-  "science advances": 11.7,
-  "pnas": 9.5,
-  "proceedings of the national academy of sciences": 9.5,
-  "heliyon": 3.4,
-  "plos one": 3.7,
-  // Medical / Neuroscience / Life Sciences
-  "jama": 63.1,
-  "the lancet": 98.4,
-  "neuron": 16.9,
-  "nature reviews. neuroscience": 28.7,
-  "nature reviews neuroscience": 28.7,
-  "nature biomedical engineering": 27.8,
-  "embo reports": 7.4,
-  "development": 4.6,
-  "biomed research international": 2.6,
-  "frontiers in plant science": 4.5,
-  "statistics in medicine": 2.4,
-  "int j pharm": 5.8,
-  "international journal of pharmaceutics": 5.8,
-  "neuroimage": 5.7,
-  // AI / Computer Science / Vision / Robotics
-  "ieee transactions on pattern analysis and machine intelligence": 20.8,
-  "ieee transactions on neural networks": 10.4,
-  "ieee transactions on neural networks and learning systems": 10.4,
-  "ieee transactions on communications": 8.3,
-  "ieee/acm transactions on audio speech and language processing": 4.3,
-  "expert systems with applications": 8.5,
-  "knowledge-based systems": 8.8,
-  "neural networks": 7.8,
-  "journal of machine learning research": 6,
-  "neural computation": 2.7,
-  "cognitive science": 2.6,
-  "trends in cognitive sciences": 16.7,
-  "communications of the acm": 11.1,
-  "artificial intelligence": 9.1,
-  "ieee signal processing magazine": 12.3,
-  "computer speech & language": 3.2,
-  "scholarpedia": 2.8,
-  "array": 3.2,
-  "electronics": 2.6,
-  "applied sciences": 2.5,
-  "international journal of computer applications": 1.5,
-  "ieee access": 3.4,
-  "sensors": 3.4,
-  // Materials / Polymers / Composites / Manufacturing
-  "materials": 3.1,
-  "materials & design": 7.6,
-  "materials and design": 7.6,
-  "polymer testing": 5.1,
-  "food hydrocolloids": 10.7,
-  "journal of cleaner production": 9.7,
-  "sustainable materials and technologies": 8.6,
-  "composites part b: engineering": 12.7,
-  "composites part b engineering": 12.7,
-  "composites science and technology": 8.3,
-  "advanced materials": 27.4,
-  "acs applied materials & interfaces": 8.3,
-  "acs applied materials and interfaces": 8.3,
-  "nanomaterials": 4.4,
-  "polymers": 4.7,
-  "coatings": 2.9,
-  "biomacromolecules": 5.5,
-  "carbohydrate polymers": 10.7,
-  "international journal of biological macromolecules": 7.7,
-  "biomedical materials": 3.7,
-  "fuel": 6.7,
-  "energy & fuels": 5.2,
-  "energy and fuels": 5.2,
-  "applied thermal engineering": 6.1,
-  "chemical engineering journal": 13.3,
-  "journal of hazardous materials": 12.2,
-  "bioresource technology": 9.7,
-  "desalination": 8.3,
-  "environmental and sustainability indicators": 4.2,
-  "analytical chemistry": 7.9,
-  "trac trends in analytical chemistry": 11.8,
-  "ieee journal of biomedical and health informatics": 6.7,
-  "multimedia tools and applications": 3,
-  "ieee transactions on geoscience and remote sensing": 7.5,
-  "journal of chemical information and modeling": 5.6,
-  "bioinformatics": 4.4,
-  "nucleic acids research": 16.6,
-  // Energy / Renewable / Engineering / Physics / Materials
-  "renewable and sustainable energy reviews": 18,
-  "applied energy": 10.1,
-  "proceedings of the ieee": 20.6,
-  "energy": 9,
-  "ieee transactions on power electronics": 6,
-  "ieee transactions on industrial electronics": 7.5,
-  "ieee transactions on smart grid": 8.6,
-  "ieee transactions on sustainable energy": 8.6,
-  "renewable energy": 9,
-  "journal of energy storage": 9.4,
-  "sustainable energy technologies and assessments": 8,
-  "case studies in thermal engineering": 6.4,
-  "composite structures": 6.3,
-  "energy conversion and management: x": 7.5,
-  "energy conversion and management": 10.4,
-  "energy reports": 5.2,
-  "results in engineering": 7.9,
-  "remote sensing": 4.2,
-  "international journal of thermofluids": 4.2,
-  "wind energy": 3.6,
-  "energy science & engineering": 4,
-  "sustainability": 3.3,
-  "energies": 3.2,
-  "physica scripta": 2.9,
-  "world electric vehicle journal": 2.6,
-  "iet generation transmission & distribution": 2.5,
-  "symmetry": 2.7,
-  "vehicles": 2.6,
-  "energy exploration & exploitation": 2.1,
-  "journal of renewable and sustainable energy": 2.5,
-  "physica d nonlinear phenomena": 2.1,
-  "the journal of engineering": 1.5,
-  "international journal of electronics": 1.1,
-  "data in brief": 1.9,
-  "marine technology society journal": 1,
-  "international journal of electronics letters": 1.2,
-  "international journal of computer science and network security": 0.5,
-  "international journal of scientific & engineering research": 1.4,
-  "the international journal of scientific and engineering research": 1.4,
-  "psychological review": 7.6,
-  "cognition": 2.8,
-  "scientific american": 2.3,
-  "topics in cognitive science": 2.4,
-  "perception": 1.6,
-  "journal of motor behavior": 1.1,
-  "metals": 2.6,
-  "data": 2.6
-};
-var AUTHORITATIVE_JOURNAL_QUARTILES = {
-  // Q1 Journals
-  "nature": "Q1",
-  "science": "Q1",
-  "nature communications": "Q1",
-  "science advances": "Q1",
-  "pnas": "Q1",
-  "proceedings of the national academy of sciences": "Q1",
-  "neuron": "Q1",
-  "jama": "Q1",
-  "the lancet": "Q1",
-  "nature reviews neuroscience": "Q1",
-  "nature reviews. neuroscience": "Q1",
-  "nature biomedical engineering": "Q1",
-  "embo reports": "Q1",
-  "development": "Q1",
-  "ieee transactions on pattern analysis and machine intelligence": "Q1",
-  "ieee transactions on neural networks": "Q1",
-  "ieee transactions on neural networks and learning systems": "Q1",
-  "ieee transactions on communications": "Q1",
-  "expert systems with applications": "Q1",
-  "knowledge-based systems": "Q1",
-  "neural networks": "Q1",
-  "journal of machine learning research": "Q1",
-  "neural computation": "Q1",
-  "advances in neural information processing systems": "Q1",
-  "cognitive science": "Q1",
-  "trends in cognitive sciences": "Q1",
-  "communications of the acm": "Q1",
-  "artificial intelligence": "Q1",
-  "ieee signal processing magazine": "Q1",
-  "materials": "Q1",
-  "materials & design": "Q1",
-  "materials and design": "Q1",
-  "polymer testing": "Q1",
-  "food hydrocolloids": "Q1",
-  "journal of cleaner production": "Q1",
-  "sustainable materials and technologies": "Q1",
-  "composites part b: engineering": "Q1",
-  "composites part b engineering": "Q1",
-  "composites science and technology": "Q1",
-  "advanced materials": "Q1",
-  "acs applied materials & interfaces": "Q1",
-  "acs applied materials and interfaces": "Q1",
-  "nanomaterials": "Q1",
-  "polymers": "Q1",
-  "biomacromolecules": "Q1",
-  "carbohydrate polymers": "Q1",
-  "international journal of biological macromolecules": "Q1",
-  "fuel": "Q1",
-  "energy & fuels": "Q1",
-  "energy and fuels": "Q1",
-  "applied thermal engineering": "Q1",
-  "chemical engineering journal": "Q1",
-  "journal of hazardous materials": "Q1",
-  "bioresource technology": "Q1",
-  "desalination": "Q1",
-  "environmental and sustainability indicators": "Q1",
-  "analytical chemistry": "Q1",
-  "trac trends in analytical chemistry": "Q1",
-  "ieee journal of biomedical and health informatics": "Q1",
-  "multimedia tools and applications": "Q1",
-  "ieee transactions on geoscience and remote sensing": "Q1",
-  "journal of chemical information and modeling": "Q1",
-  "bioinformatics": "Q1",
-  "nucleic acids research": "Q1",
-  "applied energy": "Q1",
-  "renewable and sustainable energy reviews": "Q1",
-  "proceedings of the ieee": "Q1",
-  "energy": "Q1",
-  "ieee transactions on power electronics": "Q1",
-  "ieee transactions on industrial electronics": "Q1",
-  "ieee transactions on smart grid": "Q1",
-  "ieee transactions on sustainable energy": "Q1",
-  "renewable energy": "Q1",
-  "journal of energy storage": "Q1",
-  "sustainable energy technologies and assessments": "Q1",
-  "case studies in thermal engineering": "Q1",
-  "composite structures": "Q1",
-  "energy conversion and management: x": "Q1",
-  "energy conversion and management": "Q1",
-  "remote sensing": "Q1",
-  "energies": "Q1",
-  "data in brief": "Q1",
-  "results in engineering": "Q1",
-  "psychological review": "Q1",
-  // Q2 Journals
-  "biomedical materials": "Q2",
-  "coatings": "Q2",
-  "ieee access": "Q2",
-  "sustainability": "Q2",
-  "energy reports": "Q2",
-  "vehicles": "Q2",
-  "international journal of thermofluids": "Q2",
-  "wind energy": "Q2",
-  "energy science & engineering": "Q2",
-  "physica scripta": "Q2",
-  "world electric vehicle journal": "Q2",
-  "iet generation transmission & distribution": "Q2",
-  "symmetry": "Q2",
-  "electronics": "Q2",
-  "applied sciences": "Q2",
-  "sensors": "Q2",
-  "plos one": "Q2",
-  "scientific reports": "Q2",
-  "heliyon": "Q2",
-  "frontiers in plant science": "Q2",
-  "biomed research international": "Q2",
-  "computer speech & language": "Q2",
-  "ieee/acm transactions on audio speech and language processing": "Q2",
-  "cognition": "Q2",
-  "topics in cognitive science": "Q2",
-  "physica d nonlinear phenomena": "Q2",
-  "metals": "Q2",
-  "data": "Q2",
-  "array": "Q2",
-  // Q3 Journals
-  "energy exploration & exploitation": "Q3",
-  "journal of renewable and sustainable energy": "Q3",
-  "the journal of engineering": "Q3",
-  "perception": "Q3",
-  "journal of motor behavior": "Q3",
-  "scientific american": "Q3",
-  "statistics in medicine": "Q3",
-  // Q4 Journals
-  "international journal of electronics": "Q4",
-  "marine technology society journal": "Q4",
-  "international journal of electronics letters": "Q4",
-  "international journal of computer applications": "Q4",
-  "international journal of computer science and network security": "Unranked"
-};
-function getAuthoritativeQuartile(venue) {
-  const clean = (venue || "").toLowerCase().trim();
-  if (!clean || clean === "academic venue" || clean === "unranked") return void 0;
-  if (AUTHORITATIVE_JOURNAL_QUARTILES[clean]) return AUTHORITATIVE_JOURNAL_QUARTILES[clean];
-  const simplified = clean.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
-    const vSimplified = vKey.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
-    if (simplified === vSimplified) return val;
-  }
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
-    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) return val;
-  }
-  return void 0;
-}
-function getJournalImpactFactor(venue, type, explicitIf) {
-  if (type === "Conference" || type === "Preprint" || type === "Book Chapter") {
-    return void 0;
-  }
-  const clean = (venue || "").toLowerCase().trim();
-  if (!clean || clean === "academic venue" || clean === "unranked") {
-    return void 0;
-  }
-  if (AUTHORITATIVE_JOURNAL_IMPACT_FACTORS[clean] !== void 0) {
-    return AUTHORITATIVE_JOURNAL_IMPACT_FACTORS[clean];
-  }
-  const simplified = clean.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
-    const vSimplified = vKey.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
-    if (simplified === vSimplified) {
-      return val;
-    }
-  }
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
-    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) {
-      return val;
-    }
-  }
-  if (explicitIf !== void 0 && explicitIf !== null && typeof explicitIf === "number" && explicitIf > 0) {
-    return Number(explicitIf.toFixed(1));
-  }
-  return void 0;
-}
-function normalizePublicationsVenueConsistency(publications) {
-  const byVenue = /* @__PURE__ */ new Map();
-  for (const p of publications) {
-    const key = (p.venue || "").toLowerCase().trim();
-    if (!key) continue;
-    if (!byVenue.has(key)) byVenue.set(key, []);
-    byVenue.get(key).push(p);
-  }
-  const canonicalMap = /* @__PURE__ */ new Map();
-  for (const [key, pubs] of byVenue.entries()) {
-    const qCounts = /* @__PURE__ */ new Map();
-    const tCounts = /* @__PURE__ */ new Map();
-    for (const p of pubs) {
-      qCounts.set(p.quartile, (qCounts.get(p.quartile) || 0) + 1);
-      tCounts.set(p.type, (tCounts.get(p.type) || 0) + 1);
-    }
-    const bestQuartile = [...qCounts.entries()].sort((a, b) => {
-      if (a[0] === "Unranked" && b[0] !== "Unranked") return 1;
-      if (b[0] === "Unranked" && a[0] !== "Unranked") return -1;
-      return b[1] - a[1] || QUARTILE_PRIORITY_RANK[a[0]] - QUARTILE_PRIORITY_RANK[b[0]];
-    })[0][0];
-    const bestType = [...tCounts.entries()].sort((a, b) => b[1] - a[1])[0][0];
-    canonicalMap.set(key, {
-      venue: pubs[0].venue,
-      quartile: bestQuartile,
-      type: bestType
-    });
-  }
-  return publications.map((p) => {
-    const key = (p.venue || "").toLowerCase().trim();
-    const canon = canonicalMap.get(key);
-    const targetVenue = canon ? canon.venue : p.venue;
-    const targetType = canon ? canon.type : p.type;
-    const isJournalType = targetType === "Journal" || targetType === "Review";
-    const authoritativeQ = isJournalType ? getAuthoritativeQuartile(targetVenue) : void 0;
-    const targetQuartile = isJournalType ? authoritativeQ || (canon ? canon.quartile : p.quartile) : "Unranked";
-    const impactFactor = getJournalImpactFactor(targetVenue, targetType, p.impactFactor);
-    if (!canon && p.impactFactor === impactFactor) {
-      return p;
-    }
-    if (p.venue === targetVenue && p.quartile === targetQuartile && p.type === targetType && p.impactFactor === impactFactor) {
-      return p;
-    }
-    return {
-      ...p,
-      venue: targetVenue,
-      quartile: targetQuartile,
-      type: targetType,
-      impactFactor
-    };
-  });
-}
-function parseGoogleScholarInput(rawInput) {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
-    return {
-      valid: false,
-      error: "Paste a Google Scholar profile link (https://scholar.google.com/citations?user=...) or researcher name."
-    };
-  }
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.includes("scholar.google.")) {
-    try {
-      const urlString = trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
-      const url = new URL(urlString);
-      const isScholarDomain = /^scholar\.google\.[a-z.]+$/i.test(url.hostname);
-      if (!isScholarDomain) {
-        return {
-          valid: false,
-          error: "URL must be from a Google Scholar domain (scholar.google.com/citations?user=...)."
-        };
-      }
-      const userId = url.searchParams.get("user");
-      if (!userId || userId.trim().length < 3) {
-        return {
-          valid: false,
-          error: 'Google Scholar link is missing the "?user=" profile identifier.'
-        };
-      }
-      const cleanId = userId.trim();
-      return {
-        valid: true,
-        userId: cleanId,
-        normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
-          cleanId
-        )}&hl=en`
-      };
-    } catch {
-      return {
-        valid: false,
-        error: "Invalid Google Scholar URL format."
-      };
-    }
-  }
-  if (trimmed.includes("/") || trimmed.includes(".com") || trimmed.includes(".org")) {
-    return {
-      valid: false,
-      error: "Enter a valid Google Scholar URL (https://scholar.google.com/citations?user=...)."
-    };
-  }
-  if (/^[A-Za-z0-9_-]{6,20}$/.test(trimmed) && !trimmed.includes(" ")) {
-    return {
-      valid: true,
-      userId: trimmed,
-      normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
-        trimmed
-      )}&hl=en`
-    };
-  }
-  if (trimmed.length >= 3) {
-    const cleanQueryId = trimmed.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12);
-    return {
-      valid: true,
-      userId: cleanQueryId || "scholar_query",
-      queryName: trimmed,
-      normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
-        cleanQueryId || "scholar_query"
-      )}&hl=en`
-    };
-  }
-  return {
-    valid: false,
-    error: "Input is too short. Paste a valid Google Scholar profile link."
-  };
-}
-function parseStrictGoogleScholarProfileInput(rawInput) {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
-    return {
-      valid: false,
-      error: "Please enter your Google Scholar profile link (https://scholar.google.com/citations?user=...) or 12-character Scholar ID."
-    };
-  }
-  const looksLikeUrl = trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.includes("scholar.google.") || trimmed.includes("/") || trimmed.includes(".");
-  if (looksLikeUrl) {
-    const parsed = parseGoogleScholarInput(trimmed);
-    if (!parsed.valid || !parsed.userId || parsed.queryName) {
-      return {
-        valid: false,
-        error: parsed.error || "Enter a valid Google Scholar profile link (e.g. https://scholar.google.com/citations?user=JicYPdAAAAAJ)."
-      };
-    }
-    if (!/^[A-Za-z0-9_-]{8,24}$/.test(parsed.userId)) {
-      return {
-        valid: false,
-        error: 'The Google Scholar "?user=" identifier appears invalid.'
-      };
-    }
-    return parsed;
-  }
-  if (/^[A-Za-z0-9_-]{12}$/.test(trimmed)) {
-    return {
-      valid: true,
-      userId: trimmed,
-      normalizedUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
-        trimmed
-      )}&hl=en`
-    };
-  }
-  return {
-    valid: false,
-    error: "Enter a full Google Scholar profile link (https://scholar.google.com/citations?user=...) or a 12-character Scholar ID."
-  };
-}
-
 // server.ts
 dotenv.config();
 function slugifyInstitution(name) {
@@ -4349,8 +5055,8 @@ async function fetchOpenAlexJson(url, timeoutMs = 3800) {
           }
         }
         autoItems.sort((a, b) => {
-          const aNameMatch = a?.display_name && isSameResearcherName(a.display_name, decoded) ? 1 : 0;
-          const bNameMatch = b?.display_name && isSameResearcherName(b.display_name, decoded) ? 1 : 0;
+          const aNameMatch = a?.display_name && isSameResearcherName2(a.display_name, decoded) ? 1 : 0;
+          const bNameMatch = b?.display_name && isSameResearcherName2(b.display_name, decoded) ? 1 : 0;
           if (aNameMatch !== bNameMatch) return bNameMatch - aNameMatch;
           return Number(b?.cited_by_count || 0) - Number(a?.cited_by_count || 0);
         });
@@ -5584,7 +6290,7 @@ function classifyQuartileFromOfficialMetrics(type, venue, sourceMetrics) {
   }
   return "Unranked";
 }
-function stripAcademicHonorifics(rawName) {
+function stripAcademicHonorifics2(rawName) {
   return rawName.replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ").replace(/\borcid[:\s/.\w-]*[\d-Xx]+\b/gi, " ").replace(/\b\d{4}-\d{4}-\d{4}-\d{3}[\dX]\b/gi, " ").replace(
     /[,;|/]\s*(?:phd|ph\.?d\.?|smieee|mieee|fieee|fiet|dr\.?|prof\.?|eng\.?|ir\.?|ts\.?|ceng|pe|clarivate\b|highly\s+cited\b|top\s+\d|stanford\b|scopus\b|orcid\b|fellow\b|twas\b|fasc\b|member\b).*/gi,
     " "
@@ -5593,10 +6299,10 @@ function stripAcademicHonorifics(rawName) {
     " "
   ).replace(/[,;|]+/g, " ").replace(/\s+/g, " ").trim();
 }
-function isSameResearcherName(candidateName, targetName) {
+function isSameResearcherName2(candidateName, targetName) {
   return isSameResearcherNameMatch(
-    stripAcademicHonorifics(candidateName),
-    stripAcademicHonorifics(targetName)
+    stripAcademicHonorifics2(candidateName),
+    stripAcademicHonorifics2(targetName)
   );
 }
 async function resolveScholarIdViaWikidata(scholarId) {
@@ -5825,7 +6531,7 @@ async function fetchDuckDuckGoHtmlWithQueue(query, timeoutMs = 2400) {
   }
 }
 async function findCandidateScholarIdsViaDdg(researcherName, affiliationHint) {
-  const clean = stripAcademicHonorifics(researcherName).trim();
+  const clean = stripAcademicHonorifics2(researcherName).trim();
   if (!clean || clean.length < 3) return [];
   const queries = buildYahooScholarSearchQueries(clean, affiliationHint).slice(
     0,
@@ -5853,7 +6559,7 @@ async function findCandidateScholarIdsViaDdg(researcherName, affiliationHint) {
   return found;
 }
 async function resolveGoogleScholarIdByName(researcherName, affiliationHint) {
-  const clean = stripAcademicHonorifics(researcherName).trim();
+  const clean = stripAcademicHonorifics2(researcherName).trim();
   if (!clean || clean.length < 3) return null;
   const knownColleague = lookupColleagueAvatarMeta(clean, affiliationHint);
   if (knownColleague?.userId && isValidScholarId(knownColleague.userId)) {
@@ -6136,7 +6842,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     scrapeGoogleScholarFullProfile(effectiveUserId),
     new Promise((resolve) => setTimeout(() => resolve(null), 1e4))
   ]) : null;
-  if (scraped && effectiveQueryName && !isSameResearcherName(scraped.name, effectiveQueryName)) {
+  if (scraped && effectiveQueryName && !isSameResearcherName2(scraped.name, effectiveQueryName)) {
     scraped = null;
   }
   if (!scraped && !effectiveQueryName && effectiveUserId && !isValidScholarId(effectiveUserId)) {
@@ -6159,10 +6865,10 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       };
     }
   }
-  const resolvedCandidateName = (scraped && (!effectiveQueryName || isSameResearcherName(scraped.name, effectiveQueryName)) ? scraped.name : "") || effectiveQueryName || (fallbackIdentity?.name && (!effectiveQueryName || isSameResearcherName(fallbackIdentity.name, effectiveQueryName)) ? fallbackIdentity.name : "") || "";
+  const resolvedCandidateName = (scraped && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.name : "") || effectiveQueryName || (fallbackIdentity?.name && (!effectiveQueryName || isSameResearcherName2(fallbackIdentity.name, effectiveQueryName)) ? fallbackIdentity.name : "") || "";
   const targetName = resolvedCandidateName || (!isValidScholarId(effectiveUserId) || /^[a-z]{6,14}$/.test(effectiveUserId) ? effectiveUserId : "");
   if (!targetName) return null;
-  const cleanScholarId = (scraped?.userId && (!effectiveQueryName || isSameResearcherName(scraped.name, effectiveQueryName)) ? scraped.userId : "") || (isValidScholarId(effectiveUserId) ? effectiveUserId : "") || (isValidScholarId(userIdInput) && !effectiveQueryName ? userIdInput : "") || slugifyInstitution(targetName).slice(0, 12);
+  const cleanScholarId = (scraped?.userId && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.userId : "") || (isValidScholarId(effectiveUserId) ? effectiveUserId : "") || (isValidScholarId(userIdInput) && !effectiveQueryName ? userIdInput : "") || slugifyInstitution(targetName).slice(0, 12);
   const orcidHint = extractEmbeddedOrcid(scraped?.name || "") || extractEmbeddedOrcid(effectiveQueryName) || fallbackIdentity?.orcid || extractEmbeddedOrcid(fallbackIdentity?.name || "") || "";
   const domainResolvedHome = await resolveInstitutionByVerifiedDomain(
     scraped?.verifiedDomain
@@ -6183,7 +6889,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   let weakFallbackScore = -1;
   let weakFallbackCountryMatched = false;
   let openAlexCandidateCount = 0;
-  const cleanSearchName = stripAcademicHonorifics(targetName) || targetName;
+  const cleanSearchName = stripAcademicHonorifics2(targetName) || targetName;
   const affilTokens = extractAffiliationKeywords(rawAffilHintText);
   const hasAnyDisambigSignal = Boolean(
     scraped && scraped.publications.length > 0 || orcidHint || affilTokens.length > 0 || effectiveCountryHint || fastStoreEvidence.knownWorkTitles.length > 0
@@ -6212,7 +6918,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       const oaDispNormTokens = String(orcidAuthor?.display_name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[\s\u2010-\u2015-]+/).filter((t) => t.length >= 2);
       const matchesByHyphenToken = cleanTokensForHyphen.length >= 2 && cleanTokensForHyphen.every((t) => oaDispNormTokens.includes(t));
       if (orcidAuthor?.id && (!cleanSearchName || matchesByHyphenToken || orcidCandidateNames.some(
-        (nm) => isSameResearcherName(nm, cleanSearchName)
+        (nm) => isSameResearcherName2(nm, cleanSearchName)
       ))) {
         const shortId = String(orcidAuthor.id).replace("https://openalex.org/", "").trim();
         if (shortId) {
@@ -6234,7 +6940,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
             const candId = String(item?.id || "").replace("https://openalex.org/", "").trim();
             if (!candId || openAlexAuthorIds.includes(candId)) continue;
             const itemName = String(item?.display_name || "").trim();
-            if (itemName && !isSameResearcherName(itemName, cleanSearchName)) {
+            if (itemName && !isSameResearcherName2(itemName, cleanSearchName)) {
               continue;
             }
             const extOrcid = extractEmbeddedOrcid(String(item?.external_id || ""));
@@ -6283,7 +6989,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         cleanSearchName,
         affilTokens,
         effectiveCountryHint,
-        isSameResearcherName
+        isSameResearcherName2
       )
     ).filter((x) => Boolean(x)).sort((x, y) => y.score - x.score || y.worksCount - x.worksCount);
     let scoredCandidates = lockedByOrcid ? [] : scoreCandidateList(rawResults);
@@ -6433,7 +7139,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         cleanSearchName,
         affilTokens,
         effectiveCountryHint,
-        isSameResearcherName,
+        isSameResearcherName2,
         matchGsTitleToOpenAlexWork,
         fastStoreEvidence.knownCollaboratorNames
       );
@@ -6545,7 +7251,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         const sameInstIds = extractSameInstitutionAuthorIds(
           Array.isArray(splitAuthorsData?.results) ? splitAuthorsData.results : [],
           cleanSearchName,
-          isSameResearcherName,
+          isSameResearcherName2,
           8,
           primaryOrcid || void 0
         );
@@ -6666,7 +7372,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
             title,
             authors,
             targetName,
-            isSameName: isSameResearcherName,
+            isSameName: isSameResearcherName2,
             affilTokens,
             candidateTitles: disambigCandidateTitles
           })) {
@@ -6789,7 +7495,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
             const hasTargetAuthor = authorships.some((au) => {
               const auName = String(au?.author?.display_name || "").trim();
               const auId = String(au?.author?.id || "").replace("https://openalex.org/", "").trim();
-              return auId && openAlexAuthorIds.includes(auId) || auName && isSameResearcherName(auName, targetName);
+              return auId && openAlexAuthorIds.includes(auId) || auName && isSameResearcherName2(auName, targetName);
             });
             return hasTargetAuthor ? { gIdx, matched } : null;
           } catch {
@@ -7038,7 +7744,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     for (const a of w.authorships || []) {
       const aId = String(a.author?.id || "").trim();
       const aName = String(a.author?.display_name || "").trim();
-      const isTargetAuthorship = primaryOaFullId && aId === primaryOaFullId || aId && openAlexAuthorIds.includes(aId.replace("https://openalex.org/", "")) || aName && isSameResearcherName(aName, cleanSearchName);
+      const isTargetAuthorship = primaryOaFullId && aId === primaryOaFullId || aId && openAlexAuthorIds.includes(aId.replace("https://openalex.org/", "")) || aName && isSameResearcherName2(aName, cleanSearchName);
       if (!isTargetAuthorship) continue;
       for (const ins of a.institutions || []) {
         if (!ins?.display_name) continue;
@@ -7466,7 +8172,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         "https://openalex.org/",
         ""
       );
-      if (!aName || isSameResearcherName(aName, targetName)) continue;
+      if (!aName || isSameResearcherName2(aName, targetName)) continue;
       const authorOrcid = (a.author?.orcid ? String(a.author.orcid).replace(/^https?:\/\/orcid\.org\//i, "").trim() : "") || (aId ? coAuthorOrcidByOaId.get(aId) : "") || "";
       const colMeta = lookupColleagueAvatarMeta(aName);
       for (const inst of a.institutions || []) {
@@ -7556,7 +8262,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         ""
       );
       const aName = String(a.author?.display_name || "");
-      return openAlexAuthorIds.includes(aId) || isSameResearcherName(aName, targetName);
+      return openAlexAuthorIds.includes(aId) || isSameResearcherName2(aName, targetName);
     });
     if (selfAuthorship?.author_position === "first") {
       authorshipRole = "First Author";
@@ -7612,7 +8318,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       );
       if (!aName || /\b(?:university|universidad|universite|universitat|institute|society|academy|association|foundation|consortium|committee|editorial|collaboration|council|ministry|department|faculty|laboratory|hospital|publishing)\b/i.test(
         aName
-      ) || aId && openAlexAuthorIds.includes(aId) || isSameResearcherName(aName, targetName)) {
+      ) || aId && openAlexAuthorIds.includes(aId) || isSameResearcherName2(aName, targetName)) {
         continue;
       }
       const cleanOrcid = (a.author?.orcid ? String(a.author.orcid).replace(/^https?:\/\/orcid\.org\//i, "").trim() : "") || (aId ? coAuthorOrcidByOaId.get(aId) : "") || "";
@@ -7758,7 +8464,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     };
   }
   function parseScholarCoAuthors(authorsText) {
-    const rawAuthorParts = authorsText.split(",").map((s) => s.trim()).filter((s) => s && s !== "..." && !isSameResearcherName(s, targetName));
+    const rawAuthorParts = authorsText.split(",").map((s) => s.trim()).filter((s) => s && s !== "..." && !isSameResearcherName2(s, targetName));
     const coAuthors = [];
     const seenCoAuthorNames = /* @__PURE__ */ new Set();
     for (const rawAuth of rawAuthorParts) {
@@ -8080,7 +8786,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
           authorshipRole: detectFirstAuthorFromGsText(
             gsPub.authorsText,
             targetName,
-            isSameResearcherName
+            isSameResearcherName2
           ),
           openAccess: Boolean(srcMetrics?.is_in_doaj),
           doi: crossref?.doi,
@@ -8101,7 +8807,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     }
     const effectiveLookupId = cleanScholarId || userIdInput || effectiveUserId;
     const storeDigest2 = bundledMirrorDigests[effectiveLookupId] || (effectiveLookupId ? bundledMirrorDigests[`scholar-${effectiveLookupId}`] : void 0);
-    const isStoreDigestMatching = storeDigest2?.authorName && targetName ? isSameResearcherName(storeDigest2.authorName, targetName) : true;
+    const isStoreDigestMatching = storeDigest2?.authorName && targetName ? isSameResearcherName2(storeDigest2.authorName, targetName) : true;
     const candidateStoreWorks = (isStoreDigestMatching ? storeDigest2?.works : []) || [];
     for (let sIdx = 0; sIdx < candidateStoreWorks.length; sIdx++) {
       const sw = candidateStoreWorks[sIdx];
@@ -8120,7 +8826,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
           venue: sVenue,
           quartile: sQuartile,
           type: sType,
-          authorshipRole: sw.authorshipRole || (Array.isArray(sw.coAuthorNames) && sw.coAuthorNames[0] && isSameResearcherName(sw.coAuthorNames[0], targetName) ? "First Author" : "Co-Author"),
+          authorshipRole: sw.authorshipRole || (Array.isArray(sw.coAuthorNames) && sw.coAuthorNames[0] && isSameResearcherName2(sw.coAuthorNames[0], targetName) ? "First Author" : "Co-Author"),
           openAccess: Boolean(sw.openAccess),
           doi: sw.doi,
           url: sw.url || (sw.doi ? `https://doi.org/${sw.doi}` : void 0),
@@ -8223,7 +8929,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         for (const ca of pub.coAuthors || []) {
           if (ca.scholarUserId) continue;
           const matchUser = registeredList.find(
-            (ru) => ru.scholarUserId && isSameResearcherName(ca.name, ru.name)
+            (ru) => ru.scholarUserId && isSameResearcherName2(ca.name, ru.name)
           );
           if (matchUser?.scholarUserId) {
             ca.scholarUserId = matchUser.scholarUserId;
@@ -8233,7 +8939,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     }
   } catch {
   }
-  const resolvedProfileName = (scraped && (!effectiveQueryName || isSameResearcherName(scraped.name, effectiveQueryName)) ? scraped.name : "") || (primaryOpenAlexAuthor?.display_name && (!effectiveQueryName || isSameResearcherName(primaryOpenAlexAuthor.display_name, effectiveQueryName)) ? primaryOpenAlexAuthor.display_name : "") || cleanSearchName || targetName;
+  const resolvedProfileName = (scraped && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.name : "") || (primaryOpenAlexAuthor?.display_name && (!effectiveQueryName || isSameResearcherName2(primaryOpenAlexAuthor.display_name, effectiveQueryName)) ? primaryOpenAlexAuthor.display_name : "") || cleanSearchName || targetName;
   const profile = {
     id: `scholar-${cleanScholarId}`,
     scholarUserId: cleanScholarId,
@@ -8246,7 +8952,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       resolvedProfileName
     )}&uni=${encodeURIComponent(homeMapped.universityName)}${orcidRaw ? `&orcid=${encodeURIComponent(orcidRaw)}` : ""}`,
     name: resolvedProfileName,
-    affiliation: (scraped && (!effectiveQueryName || isSameResearcherName(scraped.name, effectiveQueryName)) ? scraped.affiliation : "") || `${homeMapped.universityName} (${homeMapped.country})`,
+    affiliation: (scraped && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.affiliation : "") || `${homeMapped.universityName} (${homeMapped.country})`,
     homeUniversityId: homeMapped.universityId,
     homeUniversity: homeMapped.universityName,
     homeCity: homeMapped.city,
@@ -8255,7 +8961,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     homeLng: homeMapped.lng,
     verifiedDomain: scraped?.verifiedDomain || "",
     orcid: orcidRaw,
-    fields: scraped && scraped.fields && scraped.fields.length > 0 && (!effectiveQueryName || isSameResearcherName(scraped.name, effectiveQueryName)) ? scraped.fields : openAlexTopics.length > 0 ? openAlexTopics : verifiedStoreFields && verifiedStoreFields.length > 0 ? verifiedStoreFields : [],
+    fields: scraped && scraped.fields && scraped.fields.length > 0 && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.fields : openAlexTopics.length > 0 ? openAlexTopics : verifiedStoreFields && verifiedStoreFields.length > 0 ? verifiedStoreFields : [],
     officialMetrics: finalOfficialMetrics,
     publications: normalizedPublications
   };
@@ -8317,12 +9023,28 @@ app.post("/api/auth/send-verification-code", async (req, res) => {
     // Returned for instant, fail-safe verification in preview environments
   });
 });
-app.post("/api/auth/verify-code", (req, res) => {
+app.post("/api/auth/verify-code", async (req, res) => {
   const email = String(req.body?.email || "").trim().toLowerCase();
   const code = String(req.body?.code || "").trim();
+  const rawScholarInput = String(req.body?.scholarInput || "").trim();
   if (!email || !code) {
     res.status(400).json({ error: "Email and verification code are required." });
     return;
+  }
+  let scholarUserId = "";
+  let scholarUrl = "";
+  let resolvedScholarName = "";
+  let resolvedAvatar = "";
+  if (rawScholarInput) {
+    const parsed = parseStrictGoogleScholarProfileInput(rawScholarInput);
+    if (!parsed.valid || !parsed.userId) {
+      res.status(400).json({
+        error: parsed.error || "Enter a valid Google Scholar profile link or ID."
+      });
+      return;
+    }
+    scholarUserId = parsed.userId;
+    scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
   }
   const record = emailOtpStore.get(email);
   if (!record) {
@@ -8353,20 +9075,94 @@ app.post("/api/auth/verify-code", (req, res) => {
     return;
   }
   emailOtpStore.delete(email);
+  if (scholarUserId) {
+    try {
+      const built = await Promise.race([
+        resolveCachedOrLiveScholarProfile(scholarUserId, false),
+        new Promise((resolve) => setTimeout(() => resolve(null), 1e4))
+      ]);
+      if (built?.profile) {
+        resolvedScholarName = built.profile.name || "";
+        resolvedAvatar = built.profile.avatarUrl || "";
+      }
+    } catch {
+    }
+  }
   const namePrefix = email.split("@")[0].replace(/[._-]+/g, " ");
   const formattedName = namePrefix.split(" ").filter(Boolean).map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join(" ");
   const uid = `email_${Buffer.from(email).toString("base64").replace(/[^a-zA-Z0-9]/g, "").slice(0, 24)}`;
+  const userRecord = await getOrcidStore().upsertAuthenticatedUser({
+    uid,
+    name: resolvedScholarName || formattedName || "Researcher",
+    emailOrId: email,
+    photoURL: resolvedAvatar || "",
+    scholarUrl,
+    scholarUserId,
+    verified: true,
+    provider: "email"
+  });
+  setOrcidSessionCookie(res, getPublicBaseUrl(req), userRecord);
   res.json({
     success: true,
-    user: {
-      uid,
-      name: formattedName || "Researcher",
-      emailOrId: email,
-      photoURL: "",
-      scholarUrl: "",
-      provider: "email"
-    }
+    user: userRecord
   });
+});
+app.post("/api/auth/google-session", async (req, res) => {
+  const idToken = String(req.body?.idToken || "").trim();
+  const rawScholarInput = String(req.body?.scholarInput || "").trim();
+  if (!idToken) {
+    res.status(400).json({ error: "Firebase ID token is required." });
+    return;
+  }
+  let scholarUserId = "";
+  let scholarUrl = "";
+  if (rawScholarInput) {
+    const parsed = parseStrictGoogleScholarProfileInput(rawScholarInput);
+    if (!parsed.valid || !parsed.userId) {
+      res.status(400).json({
+        error: parsed.error || "Enter a valid Google Scholar profile link or ID."
+      });
+      return;
+    }
+    scholarUserId = parsed.userId;
+    scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
+  }
+  try {
+    const lookupResp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebase_applet_config_default.apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(4500)
+      }
+    );
+    if (!lookupResp.ok) {
+      res.status(401).json({ error: "Invalid Firebase authentication token." });
+      return;
+    }
+    const data = await lookupResp.json();
+    const fbUser = data?.users?.[0];
+    if (!fbUser?.localId || fbUser.emailVerified === false) {
+      res.status(401).json({ error: "Verified Google account required." });
+      return;
+    }
+    const safeUid = fbUser.localId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+    const userRecord = await getOrcidStore().upsertAuthenticatedUser({
+      uid: safeUid,
+      name: (fbUser.displayName || fbUser.email || "Researcher").trim().slice(0, 160),
+      emailOrId: (fbUser.email || safeUid).trim(),
+      photoURL: fbUser.photoUrl || "",
+      scholarUrl,
+      scholarUserId,
+      verified: true,
+      provider: "google"
+    });
+    setOrcidSessionCookie(res, getPublicBaseUrl(req), userRecord);
+    res.json({ success: true, user: userRecord });
+  } catch {
+    res.status(502).json({ error: "Could not verify Google authentication session." });
+  }
 });
 var avatarBufferCache = /* @__PURE__ */ new Map();
 var scholarColleagueList = [];
@@ -8942,7 +9738,7 @@ async function extractWikidataClaimsMeta(qid) {
 }
 async function resolveVerifiedWikidataAvatarOrId(researcherName, orcidParam) {
   const cleanOrcid = normalizeOrcidId(orcidParam || "");
-  const clean = stripAcademicHonorifics(researcherName).trim();
+  const clean = stripAcademicHonorifics2(researcherName).trim();
   const cacheKey = cleanOrcid ? `orcid:${cleanOrcid}` : clean.toLowerCase();
   if (!cacheKey || !cleanOrcid && clean.length < 4) return null;
   const cached = wikidataAvatarLookupCache.get(cacheKey);
@@ -9074,7 +9870,7 @@ async function resolveOrcidInstitutionalPortrait(orcidParam) {
 }
 var wikipediaPortraitCache = /* @__PURE__ */ new Map();
 async function resolveWikipediaPortraitUrl(researcherName, universityHint) {
-  const cleanName = stripAcademicHonorifics(researcherName).trim();
+  const cleanName = stripAcademicHonorifics2(researcherName).trim();
   if (!cleanName || cleanName.split(/\s+/).length < 2) return null;
   const cacheKey = cleanName.toLowerCase();
   const cached = wikipediaPortraitCache.get(cacheKey);
@@ -9239,7 +10035,7 @@ async function resolveCoAuthorPhotoBuffer(params) {
       const html = queries[0] ? await fetchDuckDuckGoHtmlWithQueue(queries[0], 3e3) : null;
       const candidateIds = html ? extractCandidateScholarIdsFromSearchHtml(
         html,
-        stripAcademicHonorifics(cleanName),
+        stripAcademicHonorifics2(cleanName),
         uni,
         isStrictSameResearcherForAvatar
       ).filter((id) => isValidScholarId(id) && id !== params.skipScholarId) : [];
@@ -9262,7 +10058,7 @@ async function resolveCoAuthorPhotoBuffer(params) {
       }
     }
     if (cleanName && Date.now() < deadlineAt - 1200) {
-      const facultyQuery = uni ? `"${stripAcademicHonorifics(cleanName)}" "${uni}"` : `"${stripAcademicHonorifics(cleanName)}" professor OR faculty`;
+      const facultyQuery = uni ? `"${stripAcademicHonorifics2(cleanName)}" "${uni}"` : `"${stripAcademicHonorifics2(cleanName)}" professor OR faculty`;
       const ddgHtml = await fetchDuckDuckGoHtmlWithQueue(facultyQuery, 2800);
       if (ddgHtml) {
         const urls = extractGeneralUrlsFromDdgHtml(ddgHtml).filter(
@@ -9359,11 +10155,11 @@ function enrichAndPrewarmProfileCoAuthors(publications) {
   }, 10);
   return enriched;
 }
-var SCHOLAR_CLAIMS_FILE = path2.resolve(process.cwd(), "src/data/scholarClaims.json");
+var SCHOLAR_CLAIMS_FILE = path3.resolve(process.cwd(), "src/data/scholarClaims.json");
 var scholarClaimsData = { claims: {}, users: {} };
 try {
-  if (fs2.existsSync(SCHOLAR_CLAIMS_FILE)) {
-    const raw = fs2.readFileSync(SCHOLAR_CLAIMS_FILE, "utf-8");
+  if (fs3.existsSync(SCHOLAR_CLAIMS_FILE)) {
+    const raw = fs3.readFileSync(SCHOLAR_CLAIMS_FILE, "utf-8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       scholarClaimsData.claims = parsed.claims || {};
@@ -9377,7 +10173,7 @@ try {
 function persistScholarClaimsToDisk() {
   try {
     if (process.env.VERCEL || process.env.READ_ONLY_FS === "true") return;
-    fs2.writeFileSync(
+    fs3.writeFileSync(
       SCHOLAR_CLAIMS_FILE,
       JSON.stringify(scholarClaimsData, null, 2),
       "utf-8"
@@ -9435,7 +10231,7 @@ function getOrcidStore() {
   }
   return _orcidStore;
 }
-var SOCIAL_STORE_FILE = path2.resolve(process.cwd(), "src/data/scholarSocial.json");
+var SOCIAL_STORE_FILE = path3.resolve(process.cwd(), "src/data/scholarSocial.json");
 var _socialStore = null;
 function getSocialStore() {
   if (!_socialStore) {
@@ -9456,6 +10252,18 @@ function getSocialStore() {
   }
   return _socialStore;
 }
+var DEPARTMENTS_STORE_FILE = path3.resolve(process.cwd(), "src/data/departmentsStore.json");
+var _departmentStore = null;
+function getDepartmentStore() {
+  if (!_departmentStore) {
+    _departmentStore = new DepartmentStore({
+      firestoreDocBase: FIRESTORE_DOC_BASE,
+      getBridgeToken: getBridgeIdToken,
+      mirrorFilePath: DEPARTMENTS_STORE_FILE
+    });
+  }
+  return _departmentStore;
+}
 function buildWorksDigestFromProfile(profile) {
   const cleanId = String(profile.scholarUserId || "").trim();
   if (!cleanId || !Array.isArray(profile.publications)) return null;
@@ -9469,13 +10277,13 @@ function buildWorksDigestFromProfile(profile) {
     type: p.type,
     ...p.doi ? { doi: p.doi } : {},
     ...p.url ? { url: p.url } : {},
-    coAuthorNames: (p.coAuthors || []).map((c) => c.name).filter((n) => Boolean(n && !isSameResearcherName(n, profile.name))).slice(0, 8)
+    coAuthorNames: (p.coAuthors || []).map((c) => c.name).filter((n) => Boolean(n && !isSameResearcherName2(n, profile.name))).slice(0, 8)
   }));
   const coAuthorMap = /* @__PURE__ */ new Map();
   for (const pub of profile.publications) {
     for (const ca of pub.coAuthors || []) {
       const cleanName = String(ca.name || "").trim();
-      if (!cleanName || isSameResearcherName(cleanName, profile.name)) continue;
+      if (!cleanName || isSameResearcherName2(cleanName, profile.name)) continue;
       const key = normalizeResearcherKey(cleanName);
       if (!key) continue;
       const existing = coAuthorMap.get(key);
@@ -9541,23 +10349,60 @@ function clearAuthCookie(res, name, baseUrl) {
 async function verifySessionUserFromRequest(req) {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[ORCID_SESSION_COOKIE_NAME];
-  if (!rawToken) return null;
-  const session = verifySignedSessionToken(rawToken, getAuthSecret());
-  if (!session?.uid) return null;
-  const lookup = await getOrcidStore().getUserLookupResult(session.uid);
-  if (lookup.status === "FOUND") {
-    return lookup.user;
+  if (rawToken) {
+    const session = verifySignedSessionToken(rawToken, getAuthSecret());
+    if (session?.uid) {
+      const lookup = await getOrcidStore().getUserLookupResult(session.uid);
+      if (lookup.status === "FOUND") {
+        return lookup.user;
+      }
+      if (lookup.status === "UNAVAILABLE") {
+        const canonicalOrcid = normalizeOrcidId(session.orcidId) || void 0;
+        return {
+          uid: session.uid,
+          name: session.name || canonicalOrcid || "Researcher",
+          emailOrId: canonicalOrcid || session.uid,
+          ...canonicalOrcid ? { orcidId: canonicalOrcid } : {},
+          verified: Boolean(canonicalOrcid || session.provider !== "email"),
+          provider: session.provider
+        };
+      }
+    }
   }
-  if (lookup.status === "UNAVAILABLE") {
-    const canonicalOrcid = normalizeOrcidId(session.orcidId) || void 0;
-    return {
-      uid: session.uid,
-      name: session.name || canonicalOrcid || "ORCID Researcher",
-      emailOrId: canonicalOrcid || session.uid,
-      ...canonicalOrcid ? { orcidId: canonicalOrcid } : {},
-      verified: Boolean(canonicalOrcid),
-      provider: session.provider
-    };
+  const authHeader = String(req.headers.authorization || "").trim();
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    const idToken = authHeader.slice(7).trim();
+    if (idToken) {
+      try {
+        const resp = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebase_applet_config_default.apiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idToken }),
+            signal: AbortSignal.timeout(3500)
+          }
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          const fbUser = data?.users?.[0];
+          if (fbUser?.localId && fbUser.emailVerified !== false) {
+            const safeUid = fbUser.localId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+            const lookup = await getOrcidStore().getUserLookupResult(safeUid);
+            if (lookup.status === "FOUND") return lookup.user;
+            return {
+              uid: safeUid,
+              name: fbUser.displayName || fbUser.email || "Researcher",
+              emailOrId: fbUser.email || safeUid,
+              photoURL: fbUser.photoUrl || "",
+              verified: true,
+              provider: "google"
+            };
+          }
+        }
+      } catch {
+      }
+    }
   }
   return null;
 }
@@ -9675,7 +10520,7 @@ var NAME_PREFIX_WORDS = /* @__PURE__ */ new Set([
   "shah"
 ]);
 function verifyAuthenticityBetweenOrcidAndScholar(orcidData, scholarProfile) {
-  const scholarNameClean = stripAcademicHonorifics(scholarProfile.name).toLowerCase().trim();
+  const scholarNameClean = stripAcademicHonorifics2(scholarProfile.name).toLowerCase().trim();
   const scholarTokens = scholarNameClean.split(/\s+/).filter((w) => w.length >= 2);
   const cleanScholarId = scholarProfile.scholarUserId.toLowerCase().trim();
   let matchedDirectUrl = false;
@@ -9689,7 +10534,7 @@ function verifyAuthenticityBetweenOrcidAndScholar(orcidData, scholarProfile) {
   let bestNameMatch;
   let nameMatchScore = 0;
   for (const rawOrcidName of orcidData.names) {
-    const cleanOrcidName = stripAcademicHonorifics(rawOrcidName).toLowerCase().trim();
+    const cleanOrcidName = stripAcademicHonorifics2(rawOrcidName).toLowerCase().trim();
     if (!cleanOrcidName) continue;
     if (isStrictSameResearcherForAvatar(cleanOrcidName, scholarNameClean)) {
       nameMatchScore = Math.max(nameMatchScore, 95);
@@ -10691,86 +11536,109 @@ app.get("/api/scholar/claim-status", async (req, res) => {
     verifiedAt: claim.createdAt
   });
 });
-function sendSocialError(res, err) {
-  if (err instanceof SocialValidationError || err instanceof SocialForbiddenError || err instanceof SocialNotFoundError) {
+var PROFILE_FRESH_TTL_MS = 15 * 60 * 1e3;
+var inFlightProfileResolves = /* @__PURE__ */ new Map();
+async function resolveCachedOrLiveScholarProfile(scholarUserId, forceRefresh = false) {
+  const cleanId = scholarUserId.trim();
+  if (!isValidScholarId(cleanId)) return null;
+  const cacheKey = `${cleanId.toLowerCase()}::`;
+  const cached = profileCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.timestamp < PROFILE_FRESH_TTL_MS) {
+    return cached.data;
+  }
+  const inflightKey = `${cacheKey}:${forceRefresh ? "refresh" : "normal"}`;
+  const existingFlight = inFlightProfileResolves.get(inflightKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+  const promise = (async () => {
+    try {
+      const built = await buildLiveResearcherProfile(cleanId, "");
+      if (!built?.profile) return null;
+      built.profile.publications = enrichAndPrewarmProfileCoAuthors(
+        built.profile.publications || []
+      );
+      profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
+      const digest = buildWorksDigestFromProfile(built.profile);
+      if (digest) {
+        void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {
+        });
+      }
+      return built;
+    } finally {
+      inFlightProfileResolves.delete(inflightKey);
+    }
+  })();
+  inFlightProfileResolves.set(inflightKey, promise);
+  return promise;
+}
+async function buildLiveDepartmentDashboardPayload(department, options) {
+  const facultyList = department.faculty || [];
+  const concurrency = 4;
+  const results = new Array(facultyList.length);
+  const snapshotsToSync = [];
+  for (let i = 0; i < facultyList.length; i += concurrency) {
+    const chunk = facultyList.slice(i, i + concurrency);
+    await Promise.all(
+      chunk.map(async (fac, offset) => {
+        const idx = i + offset;
+        const syncedAt = (/* @__PURE__ */ new Date()).toISOString();
+        try {
+          const live = await resolveCachedOrLiveScholarProfile(
+            fac.scholarUserId,
+            Boolean(options?.forceRefresh)
+          );
+          if (live?.profile) {
+            const p = live.profile;
+            const resolved = {
+              ...p,
+              avatarUrl: p.avatarUrl || `/api/scholar/avatar?userId=${encodeURIComponent(p.scholarUserId)}&name=${encodeURIComponent(
+                p.name
+              )}`
+            };
+            results[idx] = { record: fac, profile: resolved, syncedAt };
+            snapshotsToSync.push({
+              scholarUserId: fac.scholarUserId,
+              name: p.name || fac.name,
+              affiliation: p.affiliation || fac.affiliation || "",
+              avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(fac.scholarUserId)}&name=${encodeURIComponent(
+                p.name || fac.name
+              )}`,
+              scholarUrl: p.scholarUrl || `https://scholar.google.com/citations?user=${encodeURIComponent(fac.scholarUserId)}&hl=en`
+            });
+            return;
+          }
+        } catch {
+        }
+        results[idx] = { record: fac, profile: null, syncedAt };
+      })
+    );
+  }
+  if (snapshotsToSync.length > 0) {
+    void getDepartmentStore().syncFacultySnapshots(department.departmentId, snapshotsToSync).catch(() => {
+    });
+  }
+  return aggregateDepartmentResearcherProfiles(
+    department,
+    results,
+    options?.viewerUid || null
+  );
+}
+function sendDepartmentError(res, err) {
+  if (err instanceof DepartmentValidationError || err instanceof DepartmentForbiddenError || err instanceof DepartmentNotFoundError) {
     res.status(err.statusCode).json({ error: err.message });
     return;
   }
-  res.status(500).json({ error: String(err?.message || "Internal social service error.") });
+  res.status(500).json({ error: String(err?.message || "Department service error.") });
 }
-function enrichResearchersWithDigests(researchers, digests) {
-  return researchers.map((r) => {
-    const sid = String(r.scholarUserId || "").trim();
-    const digest = sid ? digests[sid] : void 0;
-    const cachedProf = sid ? profileCache.get(`${sid.toLowerCase()}::`)?.data?.profile : void 0;
-    return {
-      ...r,
-      ...r.photoURL ? { photoURL: r.photoURL } : sid ? { photoURL: `/api/scholar/avatar?userId=${encodeURIComponent(sid)}` } : {},
-      affiliation: cachedProf?.homeUniversity || cachedProf?.affiliation || digest?.affiliation || r.affiliation || "",
-      country: cachedProf?.homeCountry || digest?.country || r.country || "",
-      totalCitations: cachedProf?.officialMetrics?.totalCitations ?? digest?.totalCitations ?? r.totalCitations ?? 0,
-      hIndex: cachedProf?.officialMetrics?.hIndex ?? digest?.hIndex ?? r.hIndex ?? 0,
-      publicationCount: cachedProf?.publications?.length ?? digest?.publicationCount ?? r.publicationCount ?? 0
-    };
-  });
-}
-app.get("/api/social/summary", async (req, res) => {
+app.get("/api/scholar/search", async (req, res) => {
   try {
-    const sessionUser = await verifySessionUserFromRequest(req);
-    if (!sessionUser) {
-      res.json({
-        authenticated: false,
-        unreadMessagesCount: 0,
-        pendingConnectionsCount: 0,
-        acceptedConnectionsCount: 0
-      });
-      return;
-    }
-    const store = getSocialStore();
-    const [conn, convos] = await Promise.all([
-      store.getConnectionsOverview(sessionUser.uid),
-      store.listConversationsForUser(sessionUser.uid)
-    ]);
-    const unreadMessagesCount = convos.reduce(
-      (sum, c) => sum + Number(c.unreadBy?.[sessionUser.uid] || 0),
-      0
-    );
-    res.json({
-      authenticated: true,
-      unreadMessagesCount,
-      pendingConnectionsCount: conn.incomingRequests.length,
-      acceptedConnectionsCount: conn.acceptedUids.length
-    });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.get("/api/social/researchers", async (req, res) => {
-  try {
-    const store = getSocialStore();
     const q = String(req.query.q || "").trim().toLowerCase();
-    const [sessionUser, registered, digests] = await Promise.all([
-      verifySessionUserFromRequest(req),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests()
+    const [digests, departments] = await Promise.all([
+      getSocialStore().listResearcherWorksDigests(),
+      q ? getDepartmentStore().listDepartments(q) : Promise.resolve([])
     ]);
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    let statusByUid = {};
-    if (sessionUser) {
-      const conn = await store.getConnectionsOverview(sessionUser.uid);
-      statusByUid = conn.statusByUid;
-    }
-    const items = enriched.filter((r) => {
-      if (!q) return true;
-      return r.name.toLowerCase().includes(q) || (r.affiliation || "").toLowerCase().includes(q) || (r.country || "").toLowerCase().includes(q) || (r.orcidId || "").toLowerCase().includes(q) || (r.scholarUserId || "").toLowerCase().includes(q);
-    }).map((r) => ({
-      ...r,
-      isSelf: Boolean(sessionUser && r.uid === sessionUser.uid),
-      connectionStatus: statusByUid[r.uid] || "none"
-    }));
-    const seenScholarIds = new Set(
-      items.map((r) => String(r.scholarUserId || "").trim().toLowerCase()).filter(Boolean)
-    );
+    const seenScholarIds = /* @__PURE__ */ new Set();
     const scholarProfiles = [];
     if (q) {
       for (const digest of Object.values(digests || {})) {
@@ -10780,8 +11648,7 @@ app.get("/api/social/researchers", async (req, res) => {
         const name = String(digest?.name || "").trim();
         const affiliation = String(digest?.affiliation || "").trim();
         const country = String(digest?.country || "").trim();
-        const orcid = String(digest?.orcid || "").trim();
-        if (name.toLowerCase().includes(q) || affiliation.toLowerCase().includes(q) || country.toLowerCase().includes(q) || orcid.toLowerCase().includes(q) || sidLower.includes(q)) {
+        if (name.toLowerCase().includes(q) || affiliation.toLowerCase().includes(q) || country.toLowerCase().includes(q) || sidLower.includes(q)) {
           seenScholarIds.add(sidLower);
           scholarProfiles.push({
             scholarUserId: sid,
@@ -10840,625 +11707,351 @@ app.get("/api/social/researchers", async (req, res) => {
       }
     }
     res.json({
-      currentUid: sessionUser?.uid || null,
-      researchers: items,
-      scholarProfiles: scholarProfiles.slice(0, 8)
+      scholarProfiles: scholarProfiles.slice(0, 8),
+      departments: departments.slice(0, 8)
     });
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
   }
 });
-app.get("/api/social/connections", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in to manage your researcher connections." });
-    return;
-  }
+app.get("/api/departments", async (req, res) => {
   try {
-    const store = getSocialStore();
-    const [overview, registered, digests] = await Promise.all([
-      store.getConnectionsOverview(sessionUser.uid),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests()
-    ]);
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    const byUid = new Map(enriched.map((r) => [r.uid, r]));
-    res.json({
-      currentUid: sessionUser.uid,
-      accepted: overview.acceptedUids.map((uid) => byUid.get(uid)).filter(Boolean),
-      incoming: overview.incomingRequests.map((edge) => ({
-        ...edge,
-        researcher: byUid.get(edge.requesterUid) || { uid: edge.requesterUid, name: "Researcher" }
-      })),
-      outgoing: overview.outgoingRequests.map((edge) => ({
-        ...edge,
-        researcher: byUid.get(edge.recipientUid) || { uid: edge.recipientUid, name: "Researcher" }
-      })),
-      statusByUid: overview.statusByUid,
-      allResearchers: enriched.map((r) => ({
-        ...r,
-        isSelf: r.uid === sessionUser.uid,
-        connectionStatus: overview.statusByUid[r.uid] || "none"
-      }))
+    const q = String(req.query.q || "").trim();
+    const departments = await getDepartmentStore().listDepartments(q);
+    res.json({ departments });
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+app.post("/api/departments/validate-scholar", async (req, res) => {
+  const rawInput = String(req.body?.scholarInput || "").trim();
+  const parsed = parseStrictGoogleScholarProfileInput(rawInput);
+  if (!parsed.valid || !parsed.userId) {
+    res.status(400).json({
+      error: parsed.error || "Enter a valid Google Scholar profile URL or User ID."
     });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.post("/api/social/connections/request", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in to connect with researchers." });
     return;
   }
   try {
-    const targetUid = String(req.body?.targetUid || "").trim();
-    const note = typeof req.body?.note === "string" ? req.body.note : void 0;
-    const result = await getSocialStore().sendConnectionRequest(sessionUser.uid, targetUid, note);
-    res.json(result);
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.post("/api/social/connections/respond", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Authentication required." });
-    return;
-  }
-  try {
-    const requesterUid = String(req.body?.requesterUid || "").trim();
-    const action = req.body?.action === "decline" ? "decline" : "accept";
-    const result = await getSocialStore().respondConnectionRequest(
-      sessionUser.uid,
-      requesterUid,
-      action
-    );
-    res.json(result);
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.delete("/api/social/connections/:otherUid", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Authentication required." });
-    return;
-  }
-  try {
-    const otherUid = String(req.params.otherUid || "").trim();
-    const result = await getSocialStore().removeConnection(sessionUser.uid, otherUid);
-    res.json(result);
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.get("/api/social/messages/conversations", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in to view your messages." });
-    return;
-  }
-  try {
-    const store = getSocialStore();
-    const [convos, registered, digests] = await Promise.all([
-      store.listConversationsForUser(sessionUser.uid),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests()
-    ]);
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    const byUid = new Map(enriched.map((r) => [r.uid, r]));
-    const conversations = convos.map((c) => {
-      const partnerUid = c.participants.find((id) => id !== sessionUser.uid) || c.participants[0];
-      return {
-        threadId: c.threadId,
-        partnerUid,
-        partner: byUid.get(partnerUid) || { uid: partnerUid, name: "Researcher" },
-        lastMessageText: c.lastMessageText,
-        lastMessageAt: c.lastMessageAt,
-        lastSenderUid: c.lastSenderUid,
-        unreadCount: Number(c.unreadBy?.[sessionUser.uid] || 0)
-      };
-    });
-    const totalUnread = conversations.reduce((acc, c) => acc + c.unreadCount, 0);
-    res.json({ currentUid: sessionUser.uid, conversations, totalUnread });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.get("/api/social/messages/thread/:partnerUid", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in to view messages." });
-    return;
-  }
-  try {
-    const partnerUid = String(req.params.partnerUid || "").trim();
-    const store = getSocialStore();
-    const [thread, registered, digests] = await Promise.all([
-      store.getThreadWithUser(sessionUser.uid, partnerUid),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests()
-    ]);
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    const partner = enriched.find((r) => r.uid === partnerUid) || {
-      uid: partnerUid,
-      name: "Researcher"
-    };
-    res.json({ currentUid: sessionUser.uid, partner, thread });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.post("/api/social/messages", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in to send messages." });
-    return;
-  }
-  try {
-    const recipientUid = String(req.body?.recipientUid || "").trim();
-    const text = String(req.body?.text || "");
-    const message = await getSocialStore().sendMessage(sessionUser.uid, recipientUid, text);
-    res.status(201).json({ message });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-var openAlexFeedAuthorCache = /* @__PURE__ */ new Map();
-async function fetchOpenAlexFeedWorksForAuthor(authorName, scholarUserId) {
-  const cleanName = String(authorName || "").trim();
-  if (!cleanName || cleanName.length < 3) return [];
-  const cacheKey = normalizeResearcherKey(cleanName);
-  const cached = openAlexFeedAuthorCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < 6 * 60 * 60 * 1e3) {
-    return cached.works;
-  }
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2800);
-    const resp = await fetch(
-      `https://api.openalex.org/works?search=${encodeURIComponent(
-        cleanName
-      )}&sort=publication_year:desc&per-page=15`,
-      {
-        headers: { Accept: "application/json", "User-Agent": "ScholarLens/1.0" },
-        signal: controller.signal
-      }
-    );
-    clearTimeout(timer);
-    if (!resp.ok) {
-      openAlexFeedAuthorCache.set(cacheKey, { timestamp: Date.now(), works: [] });
-      return [];
+    const live = await resolveCachedOrLiveScholarProfile(parsed.userId, false);
+    if (!live?.profile) {
+      res.status(404).json({
+        error: `Could not locate a public Google Scholar profile for ID "${parsed.userId}".`
+      });
+      return;
     }
-    const json = await resp.json();
-    const results = Array.isArray(json?.results) ? json.results : [];
-    const matchedWorks = [];
-    for (const w of results) {
-      const title = String(w?.title || "").trim();
-      if (!title) continue;
-      const authorships = Array.isArray(w?.authorships) ? w.authorships : [];
-      const primaryAuth = authorships.find(
-        (a) => isSameResearcherName(String(a?.author?.display_name || ""), cleanName)
-      );
-      if (!primaryAuth) continue;
-      const year = Number(w?.publication_year || 0);
-      const citations = Number(w?.cited_by_count || 0);
-      const venue = String(w?.primary_location?.source?.display_name || "").trim() || "Peer-Reviewed Research";
-      const doiRaw = String(w?.doi || "").replace(/^https?:\/\/doi\.org\//i, "").trim();
-      const workUrl = String(w?.primary_location?.landing_page_url || "").trim() || (doiRaw ? `https://doi.org/${doiRaw}` : String(w?.id || "").trim());
-      const aff = String(primaryAuth?.institutions?.[0]?.display_name || "").trim() || "Academic Researcher";
-      const countryCode = String(
-        primaryAuth?.institutions?.[0]?.country_code || ""
+    const p = live.profile;
+    const pubCitSum = (p.publications || []).reduce((acc, item) => acc + (item.citations || 0), 0);
+    res.json({
+      faculty: {
+        scholarUserId: p.scholarUserId || parsed.userId,
+        name: p.name || parsed.userId,
+        affiliation: p.affiliation || p.homeUniversity || "",
+        country: p.homeCountry || "",
+        avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+          p.scholarUserId || parsed.userId
+        )}&name=${encodeURIComponent(p.name || "")}`,
+        scholarUrl: p.scholarUrl || `https://scholar.google.com/citations?user=${encodeURIComponent(
+          p.scholarUserId || parsed.userId
+        )}&hl=en`,
+        totalCitations: Math.max(p.officialMetrics?.totalCitations ?? 0, pubCitSum),
+        hIndex: p.officialMetrics?.hIndex ?? 0,
+        publicationCount: (p.publications || []).length
+      }
+    });
+  } catch {
+    res.status(502).json({ error: "Unable to validate Google Scholar profile right now." });
+  }
+});
+app.post("/api/departments", async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: "Please sign in to create a department profile." });
+    return;
+  }
+  try {
+    const rawFaculty = Array.isArray(req.body?.faculty) ? req.body.faculty : [];
+    const parsedItems = [];
+    const seenIds = /* @__PURE__ */ new Set();
+    for (const item of rawFaculty) {
+      const rawIdOrUrl = String(
+        typeof item === "string" ? item : item?.scholarUserId || item?.scholarUrl || item?.scholarInput || ""
       ).trim();
-      const coAuthorNames = authorships.map((a) => String(a?.author?.display_name || "").trim()).filter((n) => Boolean(n && !isSameResearcherName(n, cleanName))).slice(0, 8);
-      const oaId = String(w?.id || "").split("/").pop() || `${Date.now()}_${matchedWorks.length}`;
-      matchedWorks.push({
-        feedId: `feed_oa_${cacheKey.replace(/\s+/g, "_")}_${oaId}`,
-        kind: "work",
-        createdAt: `${Math.max(2e3, year || (/* @__PURE__ */ new Date()).getFullYear())}-01-15T00:00:00.000Z`,
-        sortScore: new Date(Math.max(1995, Math.min(2027, year || 2024)), 0, 15).getTime() + Math.min(citations, 500) * 1e5,
-        author: {
-          uid: "",
-          name: cleanName,
-          photoURL: scholarUserId ? `/api/scholar/avatar?userId=${encodeURIComponent(scholarUserId)}` : "",
-          scholarUserId: scholarUserId || "",
-          affiliation: aff,
-          country: countryCode,
-          verified: false,
-          connectionStatus: "none",
-          isSelf: false
-        },
-        work: {
-          id: `oa_${oaId}`,
-          title,
-          venue,
-          year: year || (/* @__PURE__ */ new Date()).getFullYear(),
-          citations,
-          type: w?.type === "proceedings-article" ? "Conference" : "Journal",
-          ...doiRaw ? { doi: doiRaw } : {},
-          ...workUrl ? { url: workUrl } : {},
-          coAuthorNames
-        }
+      if (!rawIdOrUrl) continue;
+      const parsed = parseStrictGoogleScholarProfileInput(rawIdOrUrl);
+      if (!parsed.valid || !parsed.userId) {
+        res.status(400).json({
+          error: `Invalid Google Scholar profile entry: "${rawIdOrUrl}".`
+        });
+        return;
+      }
+      const sid = parsed.userId;
+      if (seenIds.has(sid)) continue;
+      seenIds.add(sid);
+      parsedItems.push({
+        sid,
+        designation: typeof item === "object" && item?.designation ? String(item.designation).trim() : void 0,
+        name: typeof item === "object" && item?.name ? String(item.name).trim() : "",
+        affiliation: typeof item === "object" && item?.affiliation ? String(item.affiliation).trim() : ""
       });
     }
-    openAlexFeedAuthorCache.set(cacheKey, {
-      timestamp: Date.now(),
-      works: matchedWorks
-    });
-    return matchedWorks;
-  } catch {
-    return [];
-  }
-}
-app.get("/api/social/feed", async (req, res) => {
-  try {
-    const filterMode = String(req.query.filter || "all").toLowerCase();
-    const queryText = String(req.query.q || "").trim().toLowerCase();
-    const activeScholarParam = String(req.query.scholarId || "").trim();
-    const offset = Math.max(0, Number(req.query.offset) || 0);
-    const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 15));
-    const store = getSocialStore();
-    const [sessionUser, posts, registered, storedDigests] = await Promise.all([
-      verifySessionUserFromRequest(req),
-      store.listPosts(100),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests()
-    ]);
-    const digests = { ...storedDigests };
-    for (const [, entry] of profileCache.entries()) {
-      const prof = entry?.data?.profile;
-      const sid = String(prof?.scholarUserId || "").trim();
-      if (prof && sid) {
-        const d = buildWorksDigestFromProfile(prof);
-        if (d) digests[sid] = d;
-      }
-    }
-    let acceptedSet = /* @__PURE__ */ new Set();
-    let statusByUid = {};
-    if (sessionUser) {
-      const conn = await store.getConnectionsOverview(sessionUser.uid);
-      acceptedSet = new Set(conn.acceptedUids);
-      statusByUid = conn.statusByUid;
-    }
-    const viewerScholarId = String(sessionUser?.scholarUserId || activeScholarParam || "").trim();
-    const viewerName = String(
-      sessionUser?.name || (viewerScholarId ? digests[viewerScholarId]?.name : "") || ""
-    ).trim();
-    const sidsToHydrate = [];
-    if (viewerScholarId && !digests[viewerScholarId]) {
-      sidsToHydrate.push(viewerScholarId);
-    }
-    for (const r of registered) {
-      const sid = String(r.scholarUserId || "").trim();
-      if (sid && !digests[sid] && !sidsToHydrate.includes(sid)) {
-        sidsToHydrate.push(sid);
-      }
-    }
-    const initialNetwork = buildFeedNetworkSets({
-      viewerUid: sessionUser?.uid,
-      viewerName,
-      viewerScholarUserId: viewerScholarId,
-      acceptedUids: acceptedSet,
-      registeredUsers: registered,
-      digests
-    });
-    for (const coSid of initialNetwork.coAuthorScholarIds) {
-      if (!digests[coSid] && !sidsToHydrate.includes(coSid)) {
-        sidsToHydrate.push(coSid);
-      }
-    }
-    if (offset > 0) {
-      for (const secSid of initialNetwork.secondDegreeScholarIds) {
-        if (!digests[secSid] && !sidsToHydrate.includes(secSid)) {
-          sidsToHydrate.push(secSid);
-        }
-      }
-    }
-    const hydrateBatch = sidsToHydrate.slice(0, offset > 0 ? 3 : 2);
-    if (hydrateBatch.length > 0 && !queryText) {
-      await Promise.race([
-        Promise.allSettled(
-          hydrateBatch.map(async (sid) => {
-            const built = await buildLiveResearcherProfile(sid, "");
-            if (built?.profile) {
-              profileCache.set(`${sid.toLowerCase()}::`, {
-                timestamp: Date.now(),
-                data: built
-              });
-              const d = buildWorksDigestFromProfile(built.profile);
-              if (d) {
-                digests[sid] = d;
-                void store.recordResearcherWorksDigest(d).catch(() => {
-                });
-              }
-            }
-          })
-        ),
-        new Promise((resolve) => setTimeout(resolve, 3600))
-      ]);
-    }
-    const networkSets = buildFeedNetworkSets({
-      viewerUid: sessionUser?.uid,
-      viewerName,
-      viewerScholarUserId: viewerScholarId,
-      acceptedUids: acceptedSet,
-      registeredUsers: registered,
-      digests
-    });
-    const enrichedUsers = enrichResearchersWithDigests(registered, digests);
-    const userByUid = new Map(enrichedUsers.map((u) => [u.uid, u]));
-    const userByScholarId = /* @__PURE__ */ new Map();
-    for (const u of enrichedUsers) {
-      if (u.scholarUserId) userByScholarId.set(u.scholarUserId.trim(), u);
-    }
-    const postFeedItems = posts.map((post) => {
-      const author = userByUid.get(post.authorUid) || {
-        uid: post.authorUid,
-        name: "Researcher"
-      };
-      return {
-        feedId: `feed_post_${post.id}`,
-        kind: "post",
-        postId: post.id,
-        createdAt: post.createdAt,
-        sortScore: new Date(post.createdAt).getTime() || Date.now(),
-        author: {
-          ...author,
-          connectionStatus: statusByUid[author.uid] || "none",
-          isSelf: Boolean(sessionUser && author.uid === sessionUser.uid)
-        },
-        caption: post.caption,
-        mentionedWork: post.mentionedWork || null,
-        taggedCoAuthors: post.taggedCoAuthors || [],
-        images: post.images || [],
-        video: post.video || null,
-        likesCount: (post.likes || []).length,
-        likedByMe: Boolean(sessionUser && (post.likes || []).includes(sessionUser.uid)),
-        comments: (post.comments || []).map((c) => {
-          const cAuthor = userByUid.get(c.authorUid);
-          return {
-            ...c,
-            authorName: cAuthor?.name || "Researcher",
-            authorPhoto: cAuthor?.photoURL || "",
-            authorScholarUserId: cAuthor?.scholarUserId || ""
+    const normalizedFaculty = new Array(parsedItems.length);
+    const chunkSize = 4;
+    for (let i = 0; i < parsedItems.length; i += chunkSize) {
+      const chunk = parsedItems.slice(i, i + chunkSize);
+      await Promise.all(
+        chunk.map(async (entry, offset) => {
+          let resolvedName = entry.name || "";
+          let resolvedAff = entry.affiliation || "";
+          const live = await resolveCachedOrLiveScholarProfile(entry.sid, false);
+          if (live?.profile) {
+            resolvedName = live.profile.name || resolvedName || entry.sid;
+            resolvedAff = live.profile.affiliation || live.profile.homeUniversity || resolvedAff;
+          }
+          normalizedFaculty[i + offset] = {
+            scholarUserId: entry.sid,
+            name: resolvedName || entry.sid,
+            designation: entry.designation,
+            affiliation: resolvedAff || void 0,
+            avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+              entry.sid
+            )}&name=${encodeURIComponent(resolvedName || entry.sid)}`,
+            scholarUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+              entry.sid
+            )}&hl=en`
           };
         })
-      };
+      );
+    }
+    const created = await getDepartmentStore().createDepartment({
+      departmentName: String(req.body?.departmentName || ""),
+      universityName: String(req.body?.universityName || ""),
+      logoUrl: typeof req.body?.logoUrl === "string" ? req.body.logoUrl : "",
+      country: typeof req.body?.country === "string" ? req.body.country : "",
+      city: typeof req.body?.city === "string" ? req.body.city : "",
+      website: typeof req.body?.website === "string" ? req.body.website : "",
+      ownerUid: sessionUser.uid,
+      ownerName: sessionUser.name,
+      faculty: normalizedFaculty
     });
-    const seenWorkKeys = /* @__PURE__ */ new Set();
-    const workFeedItems = [];
-    const appendWorkItem = (item) => {
-      const tKey = String(item?.work?.title || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 56);
-      const aKey = normalizeResearcherKey(item?.author?.name);
-      const wKey = `${tKey}::${item?.author?.scholarUserId || aKey}`;
-      if (!tKey || seenWorkKeys.has(wKey)) return;
-      seenWorkKeys.add(wKey);
-      workFeedItems.push(item);
-    };
-    for (const digest of Object.values(digests)) {
-      const regUser = userByScholarId.get(digest.scholarUserId);
-      const authorUid = regUser?.uid || "";
-      const authorPhoto = regUser?.photoURL || digest.avatarUrl || `/api/scholar/avatar?userId=${encodeURIComponent(digest.scholarUserId)}`;
-      const cachedEntryProfile = profileCache.get(
-        `${String(digest.scholarUserId || "").toLowerCase()}::`
-      )?.data?.profile;
-      const cachedFullPubs = cachedEntryProfile?.scholarUserId === digest.scholarUserId ? cachedEntryProfile?.publications : void 0;
-      const sourceWorks = Array.isArray(cachedFullPubs) ? cachedFullPubs.map((p) => ({
-        id: p.id,
-        title: p.title,
-        venue: p.venue,
-        year: p.year,
-        citations: p.citations || 0,
-        quartile: p.quartile,
-        type: p.type,
-        doi: p.doi,
-        url: p.url,
-        coAuthorNames: (p.coAuthors || []).map((c) => c.name).filter((n) => Boolean(n && !isSameResearcherName(n, digest.name))).slice(0, 8)
-      })) : digest.works || [];
-      for (const work of sourceWorks) {
-        const syntheticTs = new Date(
-          Math.max(1995, Math.min(2027, work.year || 2024)),
-          0,
-          15
-        ).getTime() + Math.min(work.citations || 0, 500) * 1e5;
-        appendWorkItem({
-          feedId: `feed_work_${digest.scholarUserId}_${work.id}`,
-          kind: "work",
-          createdAt: `${work.year || (/* @__PURE__ */ new Date()).getFullYear()}-01-15T00:00:00.000Z`,
-          sortScore: syntheticTs,
-          author: {
-            uid: authorUid,
-            name: regUser?.name || digest.name,
-            photoURL: authorPhoto,
-            scholarUserId: digest.scholarUserId,
-            orcidId: regUser?.orcidId || digest.orcid,
-            affiliation: regUser?.affiliation || digest.affiliation,
-            country: regUser?.country || digest.country,
-            verified: Boolean(regUser?.verified),
-            connectionStatus: authorUid ? statusByUid[authorUid] || "none" : "none",
-            isSelf: Boolean(sessionUser && authorUid && authorUid === sessionUser.uid)
-          },
-          work
-        });
-      }
-    }
-    if (!queryText && filterMode !== "posts") {
-      const candidateAuthors = [];
-      const seenCandidateNames = /* @__PURE__ */ new Set();
-      const pushCandidate = (name, sid) => {
-        const norm = normalizeResearcherKey(name);
-        if (!norm || seenCandidateNames.has(norm)) return;
-        seenCandidateNames.add(norm);
-        candidateAuthors.push({ name, sid });
-      };
-      for (const digest of Object.values(digests)) {
-        for (const ca of digest.coAuthors || []) {
-          const norm = normalizeResearcherKey(ca.name);
-          if (networkSets.coAuthorNames.has(norm)) {
-            pushCandidate(ca.name, ca.scholarUserId);
-          }
-        }
-      }
-      for (const coName of networkSets.coAuthorNames) {
-        pushCandidate(coName);
-      }
-      for (const secName of networkSets.secondDegreeNames) {
-        pushCandidate(secName);
-      }
-      const oaBatchStart = Math.max(0, Math.floor(offset / 20) * 2);
-      const oaSlice = candidateAuthors.slice(oaBatchStart, oaBatchStart + 3);
-      if (oaSlice.length > 0 && (offset > 0 || workFeedItems.length < 30)) {
-        const oaResults = await Promise.race([
-          Promise.allSettled(
-            oaSlice.map((c) => fetchOpenAlexFeedWorksForAuthor(c.name, c.sid))
-          ),
-          new Promise((resolve) => setTimeout(() => resolve([]), 2400))
-        ]);
-        for (const resItem of oaResults) {
-          if (resItem && typeof resItem === "object" && resItem.status === "fulfilled") {
-            for (const w of resItem.value || []) {
-              appendWorkItem(w);
-            }
-          }
-        }
-      }
-    }
-    let combined;
-    if (filterMode === "posts") {
-      combined = postFeedItems;
-    } else if (filterMode === "works") {
-      combined = workFeedItems;
-    } else if (filterMode === "connections" && sessionUser) {
-      combined = [
-        ...postFeedItems.filter(
-          (i) => i.author.uid === sessionUser.uid || acceptedSet.has(i.author.uid)
-        ),
-        ...workFeedItems.filter(
-          (i) => i.author.uid && acceptedSet.has(i.author.uid)
-        )
-      ];
-    } else {
-      combined = [...postFeedItems, ...workFeedItems];
-    }
-    combined = sortAndRankFeedItems(combined, networkSets);
-    if (queryText) {
-      combined = combined.filter((item) => {
-        const hay = [
-          item.author?.name,
-          item.author?.affiliation,
-          item.caption,
-          item.mentionedWork?.title,
-          item.mentionedWork?.venue,
-          item.work?.title,
-          item.work?.venue,
-          ...(item.taggedCoAuthors || []).map((t) => t.name),
-          ...item.work?.coAuthorNames || []
-        ].filter(Boolean).join(" ").toLowerCase();
-        return hay.includes(queryText);
-      });
-    }
-    const totalCount = combined.length;
-    const allowEndless = !queryText && totalCount > 0;
-    const { items: paged, hasMore } = sliceEndlessFeed(
-      combined,
-      offset,
-      limit,
-      allowEndless
-    );
-    res.json({
-      items: paged,
-      totalCount,
-      hasMore,
-      researchersCount: enrichedUsers.length
+    const dashboard = await buildLiveDepartmentDashboardPayload(created, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid
     });
+    res.status(201).json(dashboard);
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
   }
 });
-app.post("/api/social/posts", async (req, res) => {
+app.get("/api/departments/:departmentId", async (req, res) => {
+  try {
+    const departmentId = String(req.params.departmentId || "").trim();
+    const forceRefresh = req.query.refresh === "1";
+    const [sessionUser, dept] = await Promise.all([
+      verifySessionUserFromRequest(req),
+      getDepartmentStore().getDepartment(departmentId)
+    ]);
+    if (!dept) {
+      res.status(404).json({ error: "Department not found." });
+      return;
+    }
+    const dashboard = await buildLiveDepartmentDashboardPayload(dept, {
+      forceRefresh,
+      viewerUid: sessionUser?.uid || null
+    });
+    res.json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+app.patch("/api/departments/:departmentId", async (req, res) => {
   const sessionUser = await verifySessionUserFromRequest(req);
   if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in with ORCID to publish a research post." });
+    res.status(401).json({ error: "Please sign in to edit this department." });
     return;
   }
   try {
-    const post = await getSocialStore().createPost(sessionUser.uid, {
-      caption: req.body?.caption,
-      mentionedWork: req.body?.mentionedWork,
-      taggedCoAuthors: req.body?.taggedCoAuthors,
-      images: req.body?.images,
-      videoUrl: req.body?.videoUrl
+    const departmentId = String(req.params.departmentId || "").trim();
+    const updated = await getDepartmentStore().updateDepartment(departmentId, sessionUser.uid, {
+      departmentName: req.body?.departmentName,
+      universityName: req.body?.universityName,
+      logoUrl: req.body?.logoUrl,
+      country: req.body?.country,
+      city: req.body?.city,
+      website: req.body?.website
     });
-    res.status(201).json({ post });
+    const dashboard = await buildLiveDepartmentDashboardPayload(updated, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid
+    });
+    res.json(dashboard);
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
   }
 });
-app.post("/api/social/posts/:postId/like", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in to like posts." });
-    return;
-  }
-  try {
-    const post = await getSocialStore().toggleLikePost(
-      sessionUser.uid,
-      String(req.params.postId || "")
-    );
-    res.json({
-      postId: post.id,
-      likesCount: post.likes.length,
-      likedByMe: post.likes.includes(sessionUser.uid)
-    });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.post("/api/social/posts/:postId/comment", async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: "Please sign in to comment." });
-    return;
-  }
-  try {
-    const post = await getSocialStore().addCommentToPost(
-      sessionUser.uid,
-      String(req.params.postId || ""),
-      String(req.body?.text || "")
-    );
-    const registered = await getSocialStore().listRegisteredResearchers();
-    const userByUid = new Map(registered.map((u) => [u.uid, u]));
-    res.status(201).json({
-      postId: post.id,
-      comments: post.comments.map((c) => {
-        const cAuthor = userByUid.get(c.authorUid);
-        return {
-          ...c,
-          authorName: cAuthor?.name || "Researcher",
-          authorPhoto: cAuthor?.photoURL || "",
-          authorScholarUserId: cAuthor?.scholarUserId || ""
-        };
-      })
-    });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-app.delete("/api/social/posts/:postId", async (req, res) => {
+app.delete("/api/departments/:departmentId", async (req, res) => {
   const sessionUser = await verifySessionUserFromRequest(req);
   if (!sessionUser) {
     res.status(401).json({ error: "Authentication required." });
     return;
   }
   try {
-    await getSocialStore().deletePost(
-      sessionUser.uid,
-      String(req.params.postId || "")
-    );
+    const departmentId = String(req.params.departmentId || "").trim();
+    await getDepartmentStore().deleteDepartment(departmentId, sessionUser.uid);
     res.json({ success: true });
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
+  }
+});
+app.post("/api/departments/:departmentId/faculty", async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: "Please sign in to add faculty members." });
+    return;
+  }
+  try {
+    const departmentId = String(req.params.departmentId || "").trim();
+    const rawScholar = String(
+      req.body?.scholarInput || req.body?.scholarUserId || req.body?.scholarUrl || ""
+    ).trim();
+    const parsed = parseStrictGoogleScholarProfileInput(rawScholar);
+    if (!parsed.valid || !parsed.userId) {
+      res.status(400).json({
+        error: parsed.error || "Enter a valid Google Scholar profile link or User ID."
+      });
+      return;
+    }
+    const sid = parsed.userId;
+    const live = await resolveCachedOrLiveScholarProfile(sid, false);
+    if (!live?.profile) {
+      res.status(404).json({
+        error: `Could not locate a public Google Scholar profile for ID "${sid}".`
+      });
+      return;
+    }
+    const p = live.profile;
+    const updatedDept = await getDepartmentStore().addFacultyMember(
+      departmentId,
+      sessionUser.uid,
+      {
+        scholarUserId: p.scholarUserId || sid,
+        name: p.name || sid,
+        designation: typeof req.body?.designation === "string" ? req.body.designation.trim() : "",
+        affiliation: p.affiliation || p.homeUniversity || "",
+        avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+          p.scholarUserId || sid
+        )}&name=${encodeURIComponent(p.name || sid)}`,
+        scholarUrl: p.scholarUrl || `https://scholar.google.com/citations?user=${encodeURIComponent(sid)}&hl=en`
+      }
+    );
+    const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid
+    });
+    res.status(201).json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+app.post("/api/departments/:departmentId/faculty/batch", async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: "Please sign in to add faculty members." });
+    return;
+  }
+  try {
+    const departmentId = String(req.params.departmentId || "").trim();
+    const rawMembers = Array.isArray(req.body?.members) ? req.body.members : [];
+    if (rawMembers.length === 0) {
+      res.status(400).json({ error: "Add at least one Google Scholar profile link or User ID." });
+      return;
+    }
+    const parsedMembers = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const item of rawMembers.slice(0, 100)) {
+      const rawScholar = String(
+        item?.scholarInput || item?.scholarUserId || item?.scholarUrl || ""
+      ).trim();
+      if (!rawScholar) continue;
+      const parsed = parseStrictGoogleScholarProfileInput(rawScholar);
+      if (!parsed.valid || !parsed.userId) {
+        res.status(400).json({
+          error: parsed.error || `Invalid Google Scholar profile entry: "${rawScholar}".`
+        });
+        return;
+      }
+      if (seen.has(parsed.userId)) continue;
+      seen.add(parsed.userId);
+      parsedMembers.push({
+        sid: parsed.userId,
+        designation: typeof item?.designation === "string" ? item.designation.trim() : ""
+      });
+    }
+    if (parsedMembers.length === 0) {
+      res.status(400).json({ error: "Add at least one Google Scholar profile link or User ID." });
+      return;
+    }
+    const resolvedMembers = new Array(parsedMembers.length);
+    const chunkSize = 4;
+    for (let i = 0; i < parsedMembers.length; i += chunkSize) {
+      const chunk = parsedMembers.slice(i, i + chunkSize);
+      await Promise.all(
+        chunk.map(async (entry, offset) => {
+          const live = await resolveCachedOrLiveScholarProfile(entry.sid, false);
+          if (!live?.profile) {
+            throw new DepartmentValidationError(
+              `Could not locate a public Google Scholar profile for ID "${entry.sid}".`
+            );
+          }
+          const p = live.profile;
+          resolvedMembers[i + offset] = {
+            scholarUserId: p.scholarUserId || entry.sid,
+            name: p.name || entry.sid,
+            designation: entry.designation || void 0,
+            affiliation: p.affiliation || p.homeUniversity || "",
+            avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+              p.scholarUserId || entry.sid
+            )}&name=${encodeURIComponent(p.name || entry.sid)}`,
+            scholarUrl: p.scholarUrl || `https://scholar.google.com/citations?user=${encodeURIComponent(entry.sid)}&hl=en`
+          };
+        })
+      );
+    }
+    const updatedDept = await getDepartmentStore().addFacultyMembersBatch(
+      departmentId,
+      sessionUser.uid,
+      resolvedMembers
+    );
+    const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid
+    });
+    res.status(201).json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+app.delete("/api/departments/:departmentId/faculty/:scholarUserId", async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: "Please sign in to remove faculty members." });
+    return;
+  }
+  try {
+    const departmentId = String(req.params.departmentId || "").trim();
+    const scholarUserId = String(req.params.scholarUserId || "").trim();
+    const updatedDept = await getDepartmentStore().removeFacultyMember(
+      departmentId,
+      sessionUser.uid,
+      scholarUserId
+    );
+    const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid
+    });
+    res.json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
   }
 });
 app.get("/api/scholar/avatar", async (req, res) => {
@@ -11559,7 +12152,7 @@ app.get("/api/scholar/avatar", async (req, res) => {
       return;
     }
   }
-  const initials = stripAcademicHonorifics(fallbackName).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() || "").join("") || "RS";
+  const initials = stripAcademicHonorifics2(fallbackName).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() || "").join("") || "RS";
   const hash = fallbackName.split("").reduce((acc, c) => acc + c.charCodeAt(0), 0);
   const palette = [
     ["#1e3a8a", "#2563eb"],
@@ -11743,10 +12336,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path2.join(process.cwd(), "dist");
+    const distPath = path3.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*all", (_req, res) => {
-      res.sendFile(path2.join(distPath, "index.html"));
+      res.sendFile(path3.join(distPath, "index.html"));
     });
   }
   if (!process.env.VERCEL) {

@@ -1,0 +1,500 @@
+import {
+  calculateHIndex,
+  CoAuthorAffiliation,
+  normalizePublicationsVenueConsistency,
+  OfficialScholarMetrics,
+  PortfolioCategory,
+  Publication,
+  Quartile,
+  ResearcherProfile,
+  getPublicationPortfolioCategory,
+  isSameResearcherName,
+} from './scholarAnalytics';
+
+export interface DepartmentFacultyRecord {
+  scholarUserId: string;
+  departmentId: string;
+  ownerUid?: string;
+  name: string;
+  designation?: string;
+  affiliation?: string;
+  avatarUrl?: string;
+  scholarUrl?: string;
+  addedByUid?: string;
+  addedAt?: string;
+  updatedAt?: string;
+}
+
+export interface DepartmentFacultyAnalytics extends DepartmentFacultyRecord {
+  homeUniversity?: string;
+  homeCountry?: string;
+  fields: string[];
+  totalCitations: number;
+  hIndex: number;
+  i10Index: number;
+  publicationCount: number;
+  q1Count: number;
+  q2Count: number;
+  conferenceCount: number;
+  lastSyncedAt: string;
+  syncStatus: 'live' | 'unavailable';
+}
+
+export interface DepartmentSummary {
+  departmentId: string;
+  departmentName: string;
+  universityName: string;
+  logoUrl?: string;
+  country?: string;
+  city?: string;
+  website?: string;
+  ownerUid: string;
+  ownerName: string;
+  facultyCount: number;
+  createdAt: string;
+  updatedAt: string;
+  faculty?: DepartmentFacultyRecord[];
+}
+
+export interface DepartmentDashboardPayload {
+  department: DepartmentSummary;
+  aggregatedProfile: ResearcherProfile;
+  facultyAnalytics: DepartmentFacultyAnalytics[];
+  metrics: {
+    facultyCount: number;
+    deduplicatedPublications: number;
+    combinedPublicationsRaw: number;
+    deduplicatedCitations: number;
+    facultyCombinedCitations: number;
+    departmentHIndex: number;
+    departmentI10Index: number;
+  };
+  lastUpdatedAt: string;
+  isOwner: boolean;
+}
+
+export interface FacultyProfileWithMeta {
+  record: DepartmentFacultyRecord;
+  profile: ResearcherProfile | null;
+  syncedAt: string;
+}
+
+const QUARTILE_RANK: Record<Quartile, number> = {
+  Q1: 1,
+  Q2: 2,
+  Q3: 3,
+  Q4: 4,
+  Unranked: 5,
+};
+
+export function slugifyDepartmentId(
+  universityName: string,
+  departmentName: string,
+  suffix?: string
+): string {
+  const slugPart = (val: string, max: number) =>
+    String(val || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, max);
+
+  const uni = slugPart(universityName, 36) || 'univ';
+  const dept = slugPart(departmentName, 36) || 'dept';
+  const rand =
+    suffix ||
+    Math.random()
+      .toString(36)
+      .slice(2, 7);
+  return `dept_${uni}_${dept}_${rand}`.slice(0, 120);
+}
+
+function normalizeDoiKey(doi?: string): string {
+  return String(doi || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')
+    .replace(/\s+/g, '');
+}
+
+function normalizeTitleKey(title: string): string {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 110);
+}
+
+function isGenericVenueName(venue?: string): boolean {
+  const v = String(venue || '').trim().toLowerCase();
+  return (
+    !v ||
+    v === 'google scholar' ||
+    v === 'peer-reviewed publication' ||
+    v === 'peer-reviewed research' ||
+    v === 'unknown venue' ||
+    v === 'preprint'
+  );
+}
+
+function mergeCoAuthors(
+  existing: CoAuthorAffiliation[],
+  incoming: CoAuthorAffiliation[]
+): CoAuthorAffiliation[] {
+  const merged: CoAuthorAffiliation[] = [...existing];
+  for (const cand of incoming) {
+    const dupIdx = merged.findIndex(
+      (m) =>
+        (cand.scholarUserId &&
+          m.scholarUserId &&
+          cand.scholarUserId.toLowerCase() === m.scholarUserId.toLowerCase()) ||
+        isSameResearcherName(m.name, cand.name)
+    );
+    if (dupIdx === -1) {
+      merged.push(cand);
+    } else {
+      const cur = merged[dupIdx];
+      merged[dupIdx] = {
+        ...cur,
+        universityName:
+          cur.universityName && !/unlisted/i.test(cur.universityName)
+            ? cur.universityName
+            : cand.universityName,
+        country:
+          cur.country && cur.country !== 'Global' ? cur.country : cand.country,
+        scholarUserId: cur.scholarUserId || cand.scholarUserId,
+        orcid: cur.orcid || cand.orcid,
+        avatarUrl: cur.avatarUrl || cand.avatarUrl,
+      };
+    }
+  }
+  return merged;
+}
+
+function mergePublicationRecords(
+  primary: Publication,
+  secondary: Publication
+): { merged: Publication; duplicateCitationsRemoved: number } {
+  const priCit = Number(primary.citations || 0);
+  const secCit = Number(secondary.citations || 0);
+  const duplicateCitationsRemoved = Math.min(priCit, secCit);
+  const bestCit = Math.max(priCit, secCit);
+
+  const priRank = QUARTILE_RANK[primary.quartile] ?? 5;
+  const secRank = QUARTILE_RANK[secondary.quartile] ?? 5;
+  const bestQuartile = secRank < priRank ? secondary.quartile : primary.quartile;
+
+  const bestVenue =
+    !isGenericVenueName(primary.venue)
+      ? primary.venue
+      : !isGenericVenueName(secondary.venue)
+      ? secondary.venue
+      : primary.venue || secondary.venue;
+
+  const merged: Publication = {
+    ...primary,
+    citations: bestCit,
+    quartile: bestQuartile,
+    venue: bestVenue,
+    year: primary.year > 0 ? primary.year : secondary.year,
+    doi: primary.doi || secondary.doi,
+    url: primary.url || secondary.url,
+    openAccess: Boolean(primary.openAccess || secondary.openAccess),
+    impactFactor:
+      primary.impactFactor !== undefined && secondary.impactFactor !== undefined
+        ? Math.max(primary.impactFactor, secondary.impactFactor)
+        : primary.impactFactor ?? secondary.impactFactor,
+    coAuthors: mergeCoAuthors(primary.coAuthors || [], secondary.coAuthors || []),
+  };
+
+  return { merged, duplicateCitationsRemoved };
+}
+
+export function aggregateDepartmentResearcherProfiles(
+  department: DepartmentSummary,
+  facultyEntries: FacultyProfileWithMeta[],
+  viewerUid?: string | null
+): DepartmentDashboardPayload {
+  const facultyAnalytics: DepartmentFacultyAnalytics[] = [];
+  const dedupedPublications: Publication[] = [];
+  const doiIndex = new Map<string, number>();
+  const titleIndex = new Map<string, number[]>();
+
+  let combinedPublicationsRaw = 0;
+  let sharedDuplicateCitationsRemoved = 0;
+  let facultyCombinedCitations = 0;
+
+  const fieldFrequency = new Map<string, number>();
+  const locationCandidates: Array<{
+    homeUniversityId: string;
+    homeUniversity: string;
+    homeCity: string;
+    homeCountry: string;
+    homeLat: number;
+    homeLng: number;
+    verifiedDomain: string;
+  }> = [];
+
+  const rawYearlyCitations = new Map<number, number>();
+  const rawYearlyPapers = new Map<number, number>();
+
+  for (const entry of facultyEntries) {
+    const rec = entry.record;
+    const prof = entry.profile;
+
+    if (!prof) {
+      facultyAnalytics.push({
+        ...rec,
+        fields: [],
+        totalCitations: 0,
+        hIndex: 0,
+        i10Index: 0,
+        publicationCount: 0,
+        q1Count: 0,
+        q2Count: 0,
+        conferenceCount: 0,
+        lastSyncedAt: entry.syncedAt,
+        syncStatus: 'unavailable',
+      });
+      continue;
+    }
+
+    const pubs = normalizePublicationsVenueConsistency(prof.publications || []);
+    combinedPublicationsRaw += pubs.length;
+
+    const pubSumForFaculty = pubs.reduce((acc, p) => acc + (p.citations || 0), 0);
+    const officialTotal = prof.officialMetrics?.totalCitations ?? pubSumForFaculty;
+    const facultyTotalCitations = Math.max(officialTotal, pubSumForFaculty);
+    facultyCombinedCitations += facultyTotalCitations;
+
+    const facultyHIndex =
+      prof.officialMetrics?.hIndex ??
+      calculateHIndex(pubs.map((p) => p.citations || 0));
+    const facultyI10Index =
+      prof.officialMetrics?.i10Index ??
+      pubs.filter((p) => (p.citations || 0) >= 10).length;
+
+    let q1Count = 0;
+    let q2Count = 0;
+    let conferenceCount = 0;
+
+    for (const pub of pubs) {
+      const cat: PortfolioCategory = getPublicationPortfolioCategory(pub);
+      if (cat === 'Q1') q1Count++;
+      else if (cat === 'Q2') q2Count++;
+      else if (cat === 'Conference') conferenceCount++;
+
+      // Ensure faculty member appears on co-authors list cleanly if useful for university co-author linking
+      const doiKey = normalizeDoiKey(pub.doi);
+      const tKey = normalizeTitleKey(pub.title);
+
+      let matchIdx: number | undefined;
+      if (doiKey && doiIndex.has(doiKey)) {
+        matchIdx = doiIndex.get(doiKey);
+      } else if (tKey && titleIndex.has(tKey)) {
+        const candidates = titleIndex.get(tKey)!;
+        matchIdx = candidates.find((idx) => {
+          const existingPub = dedupedPublications[idx];
+          if (!existingPub.year || !pub.year) return true;
+          return Math.abs(existingPub.year - pub.year) <= 1;
+        });
+      }
+
+      if (matchIdx !== undefined) {
+        const { merged, duplicateCitationsRemoved } = mergePublicationRecords(
+          dedupedPublications[matchIdx],
+          pub
+        );
+        dedupedPublications[matchIdx] = merged;
+        sharedDuplicateCitationsRemoved += duplicateCitationsRemoved;
+        if (doiKey && !doiIndex.has(doiKey)) {
+          doiIndex.set(doiKey, matchIdx);
+        }
+      } else {
+        const nextIdx = dedupedPublications.length;
+        const normalizedCopy: Publication = {
+          ...pub,
+          id: `${prof.scholarUserId || rec.scholarUserId}__${pub.id}`,
+          coAuthors: [...(pub.coAuthors || [])],
+        };
+        dedupedPublications.push(normalizedCopy);
+        if (doiKey) doiIndex.set(doiKey, nextIdx);
+        if (tKey) {
+          const arr = titleIndex.get(tKey) || [];
+          arr.push(nextIdx);
+          titleIndex.set(tKey, arr);
+        }
+      }
+    }
+
+    for (const f of prof.fields || []) {
+      const cleanField = String(f || '').trim();
+      if (cleanField) {
+        fieldFrequency.set(cleanField, (fieldFrequency.get(cleanField) || 0) + 1);
+      }
+    }
+
+    if (prof.homeUniversity || prof.homeCountry) {
+      locationCandidates.push({
+        homeUniversityId: prof.homeUniversityId,
+        homeUniversity: prof.homeUniversity,
+        homeCity: prof.homeCity,
+        homeCountry: prof.homeCountry,
+        homeLat: prof.homeLat,
+        homeLng: prof.homeLng,
+        verifiedDomain: prof.verifiedDomain,
+      });
+    }
+
+    if (prof.officialMetrics?.citationsByYear) {
+      for (const [yrStr, val] of Object.entries(prof.officialMetrics.citationsByYear)) {
+        const yr = Number(yrStr);
+        if (Number.isFinite(yr) && yr > 1950) {
+          rawYearlyCitations.set(yr, (rawYearlyCitations.get(yr) || 0) + Number(val || 0));
+        }
+      }
+    }
+
+    facultyAnalytics.push({
+      ...rec,
+      name: prof.name || rec.name,
+      affiliation: prof.affiliation || rec.affiliation || '',
+      avatarUrl: prof.avatarUrl || rec.avatarUrl || '',
+      scholarUrl: prof.scholarUrl || rec.scholarUrl || '',
+      homeUniversity: prof.homeUniversity,
+      homeCountry: prof.homeCountry,
+      fields: prof.fields || [],
+      totalCitations: facultyTotalCitations,
+      hIndex: facultyHIndex,
+      i10Index: facultyI10Index,
+      publicationCount: pubs.length,
+      q1Count,
+      q2Count,
+      conferenceCount,
+      lastSyncedAt: entry.syncedAt,
+      syncStatus: 'live',
+    });
+  }
+
+  dedupedPublications.sort((a, b) => (b.citations || 0) - (a.citations || 0) || (b.year || 0) - (a.year || 0));
+  facultyAnalytics.sort((a, b) => b.totalCitations - a.totalCitations || b.hIndex - a.hIndex);
+
+  const dedupPubCitSum = dedupedPublications.reduce(
+    (sum, p) => sum + (p.citations || 0),
+    0
+  );
+
+  const deduplicatedCitations =
+    facultyEntries.length === 1 && facultyAnalytics[0]?.syncStatus === 'live'
+      ? Math.max(dedupPubCitSum, facultyCombinedCitations)
+      : Math.max(
+          dedupPubCitSum,
+          Math.max(0, facultyCombinedCitations - sharedDuplicateCitationsRemoved)
+        );
+
+  const departmentHIndex =
+    facultyEntries.length === 1 && facultyAnalytics[0]?.syncStatus === 'live'
+      ? Math.max(
+          facultyAnalytics[0].hIndex,
+          calculateHIndex(dedupedPublications.map((p) => p.citations || 0))
+        )
+      : calculateHIndex(dedupedPublications.map((p) => p.citations || 0));
+
+  const departmentI10Index =
+    facultyEntries.length === 1 && facultyAnalytics[0]?.syncStatus === 'live'
+      ? Math.max(
+          facultyAnalytics[0].i10Index,
+          dedupedPublications.filter((p) => (p.citations || 0) >= 10).length
+        )
+      : dedupedPublications.filter((p) => (p.citations || 0) >= 10).length;
+
+  for (const pub of dedupedPublications) {
+    if (pub.year > 1950 && pub.year <= new Date().getFullYear() + 1) {
+      rawYearlyPapers.set(pub.year, (rawYearlyPapers.get(pub.year) || 0) + 1);
+    }
+  }
+
+  const dedupRatio =
+    facultyCombinedCitations > 0 && deduplicatedCitations < facultyCombinedCitations
+      ? deduplicatedCitations / facultyCombinedCitations
+      : 1;
+
+  const citationsByYear: Record<number, number> = {};
+  for (const [yr, count] of rawYearlyCitations.entries()) {
+    citationsByYear[yr] = Math.round(count * dedupRatio);
+  }
+  const papersByYear: Record<number, number> = {};
+  for (const [yr, count] of rawYearlyPapers.entries()) {
+    papersByYear[yr] = count;
+  }
+
+  // Pick home university location (prefer matching department universityName)
+  const normDeptUni = department.universityName.toLowerCase().trim();
+  const bestLocation =
+    locationCandidates.find((loc) =>
+      loc.homeUniversity.toLowerCase().includes(normDeptUni) ||
+      normDeptUni.includes(loc.homeUniversity.toLowerCase())
+    ) ||
+    locationCandidates[0] || {
+      homeUniversityId: department.departmentId,
+      homeUniversity: department.universityName,
+      homeCity: department.city || 'Global',
+      homeCountry: department.country || 'Global',
+      homeLat: 20,
+      homeLng: 0,
+      verifiedDomain: department.website || '',
+    };
+
+  const topFields = Array.from(fieldFrequency.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([field]) => field);
+
+  const officialMetrics: OfficialScholarMetrics = {
+    totalCitations: deduplicatedCitations,
+    hIndex: departmentHIndex,
+    i10Index: departmentI10Index,
+    citationsByYear,
+    papersByYear,
+  };
+
+  const aggregatedProfile: ResearcherProfile = {
+    id: `dept-${department.departmentId}`,
+    scholarUserId: department.departmentId,
+    scholarUrl: department.website || '',
+    name: department.departmentName,
+    affiliation: department.universityName,
+    homeUniversityId: bestLocation.homeUniversityId || department.departmentId,
+    homeUniversity: department.universityName || bestLocation.homeUniversity,
+    homeCity: department.city || bestLocation.homeCity || 'Global',
+    homeCountry: department.country || bestLocation.homeCountry || 'Global',
+    homeLat: bestLocation.homeLat || 20,
+    homeLng: bestLocation.homeLng || 0,
+    verifiedDomain: department.website || bestLocation.verifiedDomain || '',
+    fields: topFields,
+    officialMetrics,
+    publications: dedupedPublications,
+  };
+
+  const lastUpdatedAt = new Date().toISOString();
+  return {
+    department: {
+      ...department,
+      country: department.country || bestLocation.homeCountry || '',
+      city: department.city || bestLocation.homeCity || '',
+      facultyCount: facultyAnalytics.length,
+    },
+    aggregatedProfile,
+    facultyAnalytics,
+    metrics: {
+      facultyCount: facultyAnalytics.length,
+      deduplicatedPublications: dedupedPublications.length,
+      combinedPublicationsRaw,
+      deduplicatedCitations,
+      facultyCombinedCitations,
+      departmentHIndex,
+      departmentI10Index,
+    },
+    lastUpdatedAt,
+    isOwner: Boolean(viewerUid && department.ownerUid === viewerUid),
+  };
+}

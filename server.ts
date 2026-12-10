@@ -32,17 +32,20 @@ import {
   DigestCoAuthorSummary,
   DigestWorkItem,
   PublicResearcherSummary,
-  SocialForbiddenError,
   SocialNetworkStore,
-  SocialNotFoundError,
-  SocialValidationError,
 } from './src/server/socialStore';
+import { normalizeResearcherKey } from './src/server/feedRanking';
 import {
-  buildFeedNetworkSets,
-  normalizeResearcherKey,
-  sliceEndlessFeed,
-  sortAndRankFeedItems,
-} from './src/server/feedRanking';
+  DepartmentForbiddenError,
+  DepartmentNotFoundError,
+  DepartmentStore,
+  DepartmentValidationError,
+} from './src/server/departmentStore';
+import {
+  aggregateDepartmentResearcherProfiles,
+  DepartmentSummary,
+  FacultyProfileWithMeta,
+} from './src/utils/departmentAnalytics';
 import {
   areOrcidsConflicting,
   buildYahooScholarSearchQueries,
@@ -5936,13 +5939,31 @@ app.post('/api/auth/send-verification-code', async (req, res) => {
 });
 
 // Verifies the 6-digit code and creates/authenticates the researcher session
-app.post('/api/auth/verify-code', (req, res) => {
+app.post('/api/auth/verify-code', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const code = String(req.body?.code || '').trim();
+  const rawScholarInput = String(req.body?.scholarInput || '').trim();
 
   if (!email || !code) {
     res.status(400).json({ error: 'Email and verification code are required.' });
     return;
+  }
+
+  let scholarUserId = '';
+  let scholarUrl = '';
+  let resolvedScholarName = '';
+  let resolvedAvatar = '';
+
+  if (rawScholarInput) {
+    const parsed = parseStrictGoogleScholarProfileInput(rawScholarInput);
+    if (!parsed.valid || !parsed.userId) {
+      res.status(400).json({
+        error: parsed.error || 'Enter a valid Google Scholar profile link or ID.',
+      });
+      return;
+    }
+    scholarUserId = parsed.userId;
+    scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
   }
 
   const record = emailOtpStore.get(email);
@@ -5980,6 +6001,21 @@ app.post('/api/auth/verify-code', (req, res) => {
 
   emailOtpStore.delete(email);
 
+  if (scholarUserId) {
+    try {
+      const built = await Promise.race([
+        resolveCachedOrLiveScholarProfile(scholarUserId, false),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000)),
+      ]);
+      if (built?.profile) {
+        resolvedScholarName = built.profile.name || '';
+        resolvedAvatar = built.profile.avatarUrl || '';
+      }
+    } catch {
+      // Non-fatal: continue with verified email account
+    }
+  }
+
   const namePrefix = email.split('@')[0].replace(/[._-]+/g, ' ');
   const formattedName = namePrefix
     .split(' ')
@@ -5988,18 +6024,94 @@ app.post('/api/auth/verify-code', (req, res) => {
     .join(' ');
 
   const uid = `email_${Buffer.from(email).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 24)}`;
+  const userRecord = await getOrcidStore().upsertAuthenticatedUser({
+    uid,
+    name: resolvedScholarName || formattedName || 'Researcher',
+    emailOrId: email,
+    photoURL: resolvedAvatar || '',
+    scholarUrl,
+    scholarUserId,
+    verified: true,
+    provider: 'email',
+  });
+
+  setOrcidSessionCookie(res, getPublicBaseUrl(req), userRecord);
 
   res.json({
     success: true,
-    user: {
-      uid,
-      name: formattedName || 'Researcher',
-      emailOrId: email,
-      photoURL: '',
-      scholarUrl: '',
-      provider: 'email',
-    },
+    user: userRecord,
   });
+});
+
+// Exchanges a verified Firebase Google ID token for a server-managed HttpOnly session cookie
+app.post('/api/auth/google-session', async (req, res) => {
+  const idToken = String(req.body?.idToken || '').trim();
+  const rawScholarInput = String(req.body?.scholarInput || '').trim();
+  if (!idToken) {
+    res.status(400).json({ error: 'Firebase ID token is required.' });
+    return;
+  }
+
+  let scholarUserId = '';
+  let scholarUrl = '';
+  if (rawScholarInput) {
+    const parsed = parseStrictGoogleScholarProfileInput(rawScholarInput);
+    if (!parsed.valid || !parsed.userId) {
+      res.status(400).json({
+        error: parsed.error || 'Enter a valid Google Scholar profile link or ID.',
+      });
+      return;
+    }
+    scholarUserId = parsed.userId;
+    scholarUrl = `https://scholar.google.com/citations?user=${encodeURIComponent(scholarUserId)}&hl=en`;
+  }
+
+  try {
+    const lookupResp = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseAppletConfig.apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(4500),
+      }
+    );
+    if (!lookupResp.ok) {
+      res.status(401).json({ error: 'Invalid Firebase authentication token.' });
+      return;
+    }
+    const data = (await lookupResp.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        displayName?: string;
+        photoUrl?: string;
+      }>;
+    };
+    const fbUser = data?.users?.[0];
+    if (!fbUser?.localId || fbUser.emailVerified === false) {
+      res.status(401).json({ error: 'Verified Google account required.' });
+      return;
+    }
+
+    const safeUid = fbUser.localId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+    const userRecord = await getOrcidStore().upsertAuthenticatedUser({
+      uid: safeUid,
+      name: (fbUser.displayName || fbUser.email || 'Researcher').trim().slice(0, 160),
+      emailOrId: (fbUser.email || safeUid).trim(),
+      photoURL: fbUser.photoUrl || '',
+      scholarUrl,
+      scholarUserId,
+      verified: true,
+      provider: 'google',
+    });
+
+    setOrcidSessionCookie(res, getPublicBaseUrl(req), userRecord);
+    res.json({ success: true, user: userRecord });
+  } catch {
+    res.status(502).json({ error: 'Could not verify Google authentication session.' });
+  }
 });
 
 const avatarBufferCache = new Map<
@@ -7264,6 +7376,19 @@ function getSocialStore(): SocialNetworkStore {
   return _socialStore;
 }
 
+const DEPARTMENTS_STORE_FILE = path.resolve(process.cwd(), 'src/data/departmentsStore.json');
+let _departmentStore: DepartmentStore | null = null;
+function getDepartmentStore(): DepartmentStore {
+  if (!_departmentStore) {
+    _departmentStore = new DepartmentStore({
+      firestoreDocBase: FIRESTORE_DOC_BASE,
+      getBridgeToken: getBridgeIdToken,
+      mirrorFilePath: DEPARTMENTS_STORE_FILE,
+    });
+  }
+  return _departmentStore;
+}
+
 function buildWorksDigestFromProfile(profile: ResearcherProfile) {
   const cleanId = String(profile.scholarUserId || '').trim();
   if (!cleanId || !Array.isArray(profile.publications)) return null;
@@ -7367,26 +7492,72 @@ async function verifySessionUserFromRequest(
 ): Promise<AuthenticatedResearcherRecord | null> {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[ORCID_SESSION_COOKIE_NAME];
-  if (!rawToken) return null;
-
-  const session = verifySignedSessionToken(rawToken, getAuthSecret());
-  if (!session?.uid) return null;
-
-  const lookup = await getOrcidStore().getUserLookupResult(session.uid);
-  if (lookup.status === 'FOUND') {
-    return lookup.user;
+  if (rawToken) {
+    const session = verifySignedSessionToken(rawToken, getAuthSecret());
+    if (session?.uid) {
+      const lookup = await getOrcidStore().getUserLookupResult(session.uid);
+      if (lookup.status === 'FOUND') {
+        return lookup.user;
+      }
+      if (lookup.status === 'UNAVAILABLE') {
+        const canonicalOrcid = normalizeOrcidId(session.orcidId) || undefined;
+        return {
+          uid: session.uid,
+          name: session.name || canonicalOrcid || 'Researcher',
+          emailOrId: canonicalOrcid || session.uid,
+          ...(canonicalOrcid ? { orcidId: canonicalOrcid } : {}),
+          verified: Boolean(canonicalOrcid || session.provider !== 'email'),
+          provider: session.provider,
+        };
+      }
+    }
   }
-  if (lookup.status === 'UNAVAILABLE') {
-    const canonicalOrcid = normalizeOrcidId(session.orcidId) || undefined;
-    return {
-      uid: session.uid,
-      name: session.name || canonicalOrcid || 'ORCID Researcher',
-      emailOrId: canonicalOrcid || session.uid,
-      ...(canonicalOrcid ? { orcidId: canonicalOrcid } : {}),
-      verified: Boolean(canonicalOrcid),
-      provider: session.provider,
-    };
+
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    const idToken = authHeader.slice(7).trim();
+    if (idToken) {
+      try {
+        const resp = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseAppletConfig.apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken }),
+            signal: AbortSignal.timeout(3500),
+          }
+        );
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            users?: Array<{
+              localId?: string;
+              email?: string;
+              emailVerified?: boolean;
+              displayName?: string;
+              photoUrl?: string;
+            }>;
+          };
+          const fbUser = data?.users?.[0];
+          if (fbUser?.localId && fbUser.emailVerified !== false) {
+            const safeUid = fbUser.localId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+            const lookup = await getOrcidStore().getUserLookupResult(safeUid);
+            if (lookup.status === 'FOUND') return lookup.user;
+            return {
+              uid: safeUid,
+              name: fbUser.displayName || fbUser.email || 'Researcher',
+              emailOrId: fbUser.email || safeUid,
+              photoURL: fbUser.photoUrl || '',
+              verified: true,
+              provider: 'google',
+            };
+          }
+        }
+      } catch {
+        // Ignore transient token validation failure
+      }
+    }
   }
+
   return null;
 }
 
@@ -8823,134 +8994,148 @@ app.get('/api/scholar/claim-status', async (req, res) => {
 });
 
 // ============================================================================
-// RESEARCHER NETWORK: CONNECTIONS, DIRECT MESSAGING, POSTS & NEWSFEED
+// GLOBAL SCHOLARS & UNIVERSITY DEPARTMENTS DISCOVERY + LIVE AGGREGATION
 // ============================================================================
 
-function sendSocialError(res: express.Response, err: any) {
+const PROFILE_FRESH_TTL_MS = 15 * 60 * 1000;
+const inFlightProfileResolves = new Map<
+  string,
+  Promise<{ profile: ResearcherProfile; source: string } | null>
+>();
+
+async function resolveCachedOrLiveScholarProfile(
+  scholarUserId: string,
+  forceRefresh: boolean = false
+): Promise<{ profile: ResearcherProfile; source: string } | null> {
+  const cleanId = scholarUserId.trim();
+  if (!isValidScholarId(cleanId)) return null;
+  const cacheKey = `${cleanId.toLowerCase()}::`;
+  const cached = profileCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.timestamp < PROFILE_FRESH_TTL_MS) {
+    return cached.data;
+  }
+
+  const inflightKey = `${cacheKey}:${forceRefresh ? 'refresh' : 'normal'}`;
+  const existingFlight = inFlightProfileResolves.get(inflightKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const promise = (async () => {
+    try {
+      const built = await buildLiveResearcherProfile(cleanId, '');
+      if (!built?.profile) return null;
+      built.profile.publications = enrichAndPrewarmProfileCoAuthors(
+        built.profile.publications || []
+      );
+      profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
+      const digest = buildWorksDigestFromProfile(built.profile);
+      if (digest) {
+        void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {});
+      }
+      return built;
+    } finally {
+      inFlightProfileResolves.delete(inflightKey);
+    }
+  })();
+
+  inFlightProfileResolves.set(inflightKey, promise);
+  return promise;
+}
+
+async function buildLiveDepartmentDashboardPayload(
+  department: DepartmentSummary,
+  options?: { forceRefresh?: boolean; viewerUid?: string | null }
+) {
+  const facultyList = department.faculty || [];
+  const concurrency = 4;
+  const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
+  const snapshotsToSync: Array<{
+    scholarUserId: string;
+    name: string;
+    affiliation?: string;
+    avatarUrl?: string;
+    scholarUrl?: string;
+  }> = [];
+
+  for (let i = 0; i < facultyList.length; i += concurrency) {
+    const chunk = facultyList.slice(i, i + concurrency);
+    await Promise.all(
+      chunk.map(async (fac, offset) => {
+        const idx = i + offset;
+        const syncedAt = new Date().toISOString();
+        try {
+          const live = await resolveCachedOrLiveScholarProfile(
+            fac.scholarUserId,
+            Boolean(options?.forceRefresh)
+          );
+          if (live?.profile) {
+            const p = live.profile;
+            const resolved: ResearcherProfile = {
+              ...p,
+              avatarUrl:
+                p.avatarUrl ||
+                `/api/scholar/avatar?userId=${encodeURIComponent(p.scholarUserId)}&name=${encodeURIComponent(
+                  p.name
+                )}`,
+            };
+            results[idx] = { record: fac, profile: resolved, syncedAt };
+            snapshotsToSync.push({
+              scholarUserId: fac.scholarUserId,
+              name: p.name || fac.name,
+              affiliation: p.affiliation || fac.affiliation || '',
+              avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(fac.scholarUserId)}&name=${encodeURIComponent(
+                p.name || fac.name
+              )}`,
+              scholarUrl:
+                p.scholarUrl ||
+                `https://scholar.google.com/citations?user=${encodeURIComponent(fac.scholarUserId)}&hl=en`,
+            });
+            return;
+          }
+        } catch {
+          // Graceful fallback if one faculty profile is temporarily unreachable
+        }
+        results[idx] = { record: fac, profile: null, syncedAt };
+      })
+    );
+  }
+
+  if (snapshotsToSync.length > 0) {
+    void getDepartmentStore()
+      .syncFacultySnapshots(department.departmentId, snapshotsToSync)
+      .catch(() => {});
+  }
+
+  return aggregateDepartmentResearcherProfiles(
+    department,
+    results,
+    options?.viewerUid || null
+  );
+}
+
+function sendDepartmentError(res: express.Response, err: any) {
   if (
-    err instanceof SocialValidationError ||
-    err instanceof SocialForbiddenError ||
-    err instanceof SocialNotFoundError
+    err instanceof DepartmentValidationError ||
+    err instanceof DepartmentForbiddenError ||
+    err instanceof DepartmentNotFoundError
   ) {
     res.status(err.statusCode).json({ error: err.message });
     return;
   }
-  res.status(500).json({ error: String(err?.message || 'Internal social service error.') });
+  res.status(500).json({ error: String(err?.message || 'Department service error.') });
 }
 
-function enrichResearchersWithDigests(
-  researchers: PublicResearcherSummary[],
-  digests: Record<string, any>
-): PublicResearcherSummary[] {
-  return researchers.map((r) => {
-    const sid = String(r.scholarUserId || '').trim();
-    const digest = sid ? digests[sid] : undefined;
-    const cachedProf =
-      sid ? profileCache.get(`${sid.toLowerCase()}::`)?.data?.profile : undefined;
-    return {
-      ...r,
-      ...(r.photoURL
-        ? { photoURL: r.photoURL }
-        : sid
-        ? { photoURL: `/api/scholar/avatar?userId=${encodeURIComponent(sid)}` }
-        : {}),
-      affiliation:
-        cachedProf?.homeUniversity ||
-        cachedProf?.affiliation ||
-        digest?.affiliation ||
-        r.affiliation ||
-        '',
-      country: cachedProf?.homeCountry || digest?.country || r.country || '',
-      totalCitations:
-        cachedProf?.officialMetrics?.totalCitations ??
-        digest?.totalCitations ??
-        r.totalCitations ??
-        0,
-      hIndex:
-        cachedProf?.officialMetrics?.hIndex ??
-        digest?.hIndex ??
-        r.hIndex ??
-        0,
-      publicationCount:
-        cachedProf?.publications?.length ??
-        digest?.publicationCount ??
-        r.publicationCount ??
-        0,
-    };
-  });
-}
-
-app.get('/api/social/summary', async (req, res) => {
+// Unified Global Search across University Departments & Google Scholar Researcher Profiles
+app.get('/api/scholar/search', async (req, res) => {
   try {
-    const sessionUser = await verifySessionUserFromRequest(req);
-    if (!sessionUser) {
-      res.json({
-        authenticated: false,
-        unreadMessagesCount: 0,
-        pendingConnectionsCount: 0,
-        acceptedConnectionsCount: 0,
-      });
-      return;
-    }
-    const store = getSocialStore();
-    const [conn, convos] = await Promise.all([
-      store.getConnectionsOverview(sessionUser.uid),
-      store.listConversationsForUser(sessionUser.uid),
-    ]);
-    const unreadMessagesCount = convos.reduce(
-      (sum, c) => sum + Number(c.unreadBy?.[sessionUser.uid] || 0),
-      0
-    );
-    res.json({
-      authenticated: true,
-      unreadMessagesCount,
-      pendingConnectionsCount: conn.incomingRequests.length,
-      acceptedConnectionsCount: conn.acceptedUids.length,
-    });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.get('/api/social/researchers', async (req, res) => {
-  try {
-    const store = getSocialStore();
     const q = String(req.query.q || '').trim().toLowerCase();
-    const [sessionUser, registered, digests] = await Promise.all([
-      verifySessionUserFromRequest(req),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests(),
+    const [digests, departments] = await Promise.all([
+      getSocialStore().listResearcherWorksDigests(),
+      q ? getDepartmentStore().listDepartments(q) : Promise.resolve([]),
     ]);
 
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    let statusByUid: Record<string, string> = {};
-    if (sessionUser) {
-      const conn = await store.getConnectionsOverview(sessionUser.uid);
-      statusByUid = conn.statusByUid;
-    }
-
-    const items = enriched
-      .filter((r) => {
-        if (!q) return true;
-        return (
-          r.name.toLowerCase().includes(q) ||
-          (r.affiliation || '').toLowerCase().includes(q) ||
-          (r.country || '').toLowerCase().includes(q) ||
-          (r.orcidId || '').toLowerCase().includes(q) ||
-          (r.scholarUserId || '').toLowerCase().includes(q)
-        );
-      })
-      .map((r) => ({
-        ...r,
-        isSelf: Boolean(sessionUser && r.uid === sessionUser.uid),
-        connectionStatus: statusByUid[r.uid] || 'none',
-      }));
-
-    const seenScholarIds = new Set(
-      items
-        .map((r) => String(r.scholarUserId || '').trim().toLowerCase())
-        .filter(Boolean)
-    );
+    const seenScholarIds = new Set<string>();
     const scholarProfiles: Array<{
       scholarUserId: string;
       name: string;
@@ -8969,12 +9154,10 @@ app.get('/api/social/researchers', async (req, res) => {
         const name = String(digest?.name || '').trim();
         const affiliation = String(digest?.affiliation || '').trim();
         const country = String(digest?.country || '').trim();
-        const orcid = String(digest?.orcid || '').trim();
         if (
           name.toLowerCase().includes(q) ||
           affiliation.toLowerCase().includes(q) ||
           country.toLowerCase().includes(q) ||
-          orcid.toLowerCase().includes(q) ||
           sidLower.includes(q)
         ) {
           seenScholarIds.add(sidLower);
@@ -9048,723 +9231,433 @@ app.get('/api/social/researchers', async (req, res) => {
     }
 
     res.json({
-      currentUid: sessionUser?.uid || null,
-      researchers: items,
       scholarProfiles: scholarProfiles.slice(0, 8),
+      departments: departments.slice(0, 8),
     });
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
   }
 });
 
-app.get('/api/social/connections', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in to manage your researcher connections.' });
-    return;
-  }
+// Publicly search & list registered University Departments
+app.get('/api/departments', async (req, res) => {
   try {
-    const store = getSocialStore();
-    const [overview, registered, digests] = await Promise.all([
-      store.getConnectionsOverview(sessionUser.uid),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests(),
-    ]);
+    const q = String(req.query.q || '').trim();
+    const departments = await getDepartmentStore().listDepartments(q);
+    res.json({ departments });
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
 
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    const byUid = new Map(enriched.map((r) => [r.uid, r]));
-
-    res.json({
-      currentUid: sessionUser.uid,
-      accepted: overview.acceptedUids.map((uid) => byUid.get(uid)).filter(Boolean),
-      incoming: overview.incomingRequests
-        .map((edge) => ({
-          ...edge,
-          researcher: byUid.get(edge.requesterUid) || { uid: edge.requesterUid, name: 'Researcher' },
-        })),
-      outgoing: overview.outgoingRequests
-        .map((edge) => ({
-          ...edge,
-          researcher: byUid.get(edge.recipientUid) || { uid: edge.recipientUid, name: 'Researcher' },
-        })),
-      statusByUid: overview.statusByUid,
-      allResearchers: enriched.map((r) => ({
-        ...r,
-        isSelf: r.uid === sessionUser.uid,
-        connectionStatus: overview.statusByUid[r.uid] || 'none',
-      })),
+// Live Google Scholar Faculty Validation before adding to a department
+app.post('/api/departments/validate-scholar', async (req, res) => {
+  const rawInput = String(req.body?.scholarInput || '').trim();
+  const parsed = parseStrictGoogleScholarProfileInput(rawInput);
+  if (!parsed.valid || !parsed.userId) {
+    res.status(400).json({
+      error: parsed.error || 'Enter a valid Google Scholar profile URL or User ID.',
     });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.post('/api/social/connections/request', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in to connect with researchers.' });
     return;
   }
-  try {
-    const targetUid = String(req.body?.targetUid || '').trim();
-    const note = typeof req.body?.note === 'string' ? req.body.note : undefined;
-    const result = await getSocialStore().sendConnectionRequest(sessionUser.uid, targetUid, note);
-    res.json(result);
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.post('/api/social/connections/respond', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  try {
-    const requesterUid = String(req.body?.requesterUid || '').trim();
-    const action = req.body?.action === 'decline' ? 'decline' : 'accept';
-    const result = await getSocialStore().respondConnectionRequest(
-      sessionUser.uid,
-      requesterUid,
-      action
-    );
-    res.json(result);
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.delete('/api/social/connections/:otherUid', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Authentication required.' });
-    return;
-  }
-  try {
-    const otherUid = String(req.params.otherUid || '').trim();
-    const result = await getSocialStore().removeConnection(sessionUser.uid, otherUid);
-    res.json(result);
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.get('/api/social/messages/conversations', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in to view your messages.' });
-    return;
-  }
-  try {
-    const store = getSocialStore();
-    const [convos, registered, digests] = await Promise.all([
-      store.listConversationsForUser(sessionUser.uid),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests(),
-    ]);
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    const byUid = new Map(enriched.map((r) => [r.uid, r]));
-
-    const conversations = convos.map((c) => {
-      const partnerUid =
-        c.participants.find((id) => id !== sessionUser.uid) || c.participants[0];
-      return {
-        threadId: c.threadId,
-        partnerUid,
-        partner: byUid.get(partnerUid) || { uid: partnerUid, name: 'Researcher' },
-        lastMessageText: c.lastMessageText,
-        lastMessageAt: c.lastMessageAt,
-        lastSenderUid: c.lastSenderUid,
-        unreadCount: Number(c.unreadBy?.[sessionUser.uid] || 0),
-      };
-    });
-
-    const totalUnread = conversations.reduce((acc, c) => acc + c.unreadCount, 0);
-    res.json({ currentUid: sessionUser.uid, conversations, totalUnread });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.get('/api/social/messages/thread/:partnerUid', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in to view messages.' });
-    return;
-  }
-  try {
-    const partnerUid = String(req.params.partnerUid || '').trim();
-    const store = getSocialStore();
-    const [thread, registered, digests] = await Promise.all([
-      store.getThreadWithUser(sessionUser.uid, partnerUid),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests(),
-    ]);
-    const enriched = enrichResearchersWithDigests(registered, digests);
-    const partner = enriched.find((r) => r.uid === partnerUid) || {
-      uid: partnerUid,
-      name: 'Researcher',
-    };
-    res.json({ currentUid: sessionUser.uid, partner, thread });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.post('/api/social/messages', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in to send messages.' });
-    return;
-  }
-  try {
-    const recipientUid = String(req.body?.recipientUid || '').trim();
-    const text = String(req.body?.text || '');
-    const message = await getSocialStore().sendMessage(sessionUser.uid, recipientUid, text);
-    res.status(201).json({ message });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-const openAlexFeedAuthorCache = new Map<
-  string,
-  { timestamp: number; works: Array<any> }
->();
-
-async function fetchOpenAlexFeedWorksForAuthor(
-  authorName: string,
-  scholarUserId?: string
-): Promise<Array<any>> {
-  const cleanName = String(authorName || '').trim();
-  if (!cleanName || cleanName.length < 3) return [];
-  const cacheKey = normalizeResearcherKey(cleanName);
-  const cached = openAlexFeedAuthorCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < 6 * 60 * 60 * 1000) {
-    return cached.works;
-  }
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2800);
-    const resp = await fetch(
-      `https://api.openalex.org/works?search=${encodeURIComponent(
-        cleanName
-      )}&sort=publication_year:desc&per-page=15`,
-      {
-        headers: { Accept: 'application/json', 'User-Agent': 'ScholarLens/1.0' },
-        signal: controller.signal,
-      }
-    );
-    clearTimeout(timer);
-    if (!resp.ok) {
-      openAlexFeedAuthorCache.set(cacheKey, { timestamp: Date.now(), works: [] });
-      return [];
-    }
-    const json: any = await resp.json();
-    const results = Array.isArray(json?.results) ? json.results : [];
-    const matchedWorks: Array<any> = [];
-
-    for (const w of results) {
-      const title = String(w?.title || '').trim();
-      if (!title) continue;
-      const authorships = Array.isArray(w?.authorships) ? w.authorships : [];
-      const primaryAuth = authorships.find((a: any) =>
-        isSameResearcherName(String(a?.author?.display_name || ''), cleanName)
-      );
-      if (!primaryAuth) continue;
-
-      const year = Number(w?.publication_year || 0);
-      const citations = Number(w?.cited_by_count || 0);
-      const venue =
-        String(w?.primary_location?.source?.display_name || '').trim() ||
-        'Peer-Reviewed Research';
-      const doiRaw = String(w?.doi || '').replace(/^https?:\/\/doi\.org\//i, '').trim();
-      const workUrl =
-        String(w?.primary_location?.landing_page_url || '').trim() ||
-        (doiRaw ? `https://doi.org/${doiRaw}` : String(w?.id || '').trim());
-      const aff =
-        String(primaryAuth?.institutions?.[0]?.display_name || '').trim() ||
-        'Academic Researcher';
-      const countryCode = String(
-        primaryAuth?.institutions?.[0]?.country_code || ''
-      ).trim();
-
-      const coAuthorNames = authorships
-        .map((a: any) => String(a?.author?.display_name || '').trim())
-        .filter((n: string) => Boolean(n && !isSameResearcherName(n, cleanName)))
-        .slice(0, 8);
-
-      const oaId = String(w?.id || '').split('/').pop() || `${Date.now()}_${matchedWorks.length}`;
-      matchedWorks.push({
-        feedId: `feed_oa_${cacheKey.replace(/\s+/g, '_')}_${oaId}`,
-        kind: 'work' as const,
-        createdAt: `${Math.max(2000, year || new Date().getFullYear())}-01-15T00:00:00.000Z`,
-        sortScore:
-          new Date(Math.max(1995, Math.min(2027, year || 2024)), 0, 15).getTime() +
-          Math.min(citations, 500) * 100000,
-        author: {
-          uid: '',
-          name: cleanName,
-          photoURL: scholarUserId
-            ? `/api/scholar/avatar?userId=${encodeURIComponent(scholarUserId)}`
-            : '',
-          scholarUserId: scholarUserId || '',
-          affiliation: aff,
-          country: countryCode,
-          verified: false,
-          connectionStatus: 'none',
-          isSelf: false,
-        },
-        work: {
-          id: `oa_${oaId}`,
-          title,
-          venue,
-          year: year || new Date().getFullYear(),
-          citations,
-          type: w?.type === 'proceedings-article' ? 'Conference' : 'Journal',
-          ...(doiRaw ? { doi: doiRaw } : {}),
-          ...(workUrl ? { url: workUrl } : {}),
-          coAuthorNames,
-        },
+    const live = await resolveCachedOrLiveScholarProfile(parsed.userId, false);
+    if (!live?.profile) {
+      res.status(404).json({
+        error: `Could not locate a public Google Scholar profile for ID "${parsed.userId}".`,
       });
+      return;
     }
 
-    openAlexFeedAuthorCache.set(cacheKey, {
-      timestamp: Date.now(),
-      works: matchedWorks,
+    const p = live.profile;
+    const pubCitSum = (p.publications || []).reduce((acc, item) => acc + (item.citations || 0), 0);
+    res.json({
+      faculty: {
+        scholarUserId: p.scholarUserId || parsed.userId,
+        name: p.name || parsed.userId,
+        affiliation: p.affiliation || p.homeUniversity || '',
+        country: p.homeCountry || '',
+        avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+          p.scholarUserId || parsed.userId
+        )}&name=${encodeURIComponent(p.name || '')}`,
+        scholarUrl:
+          p.scholarUrl ||
+          `https://scholar.google.com/citations?user=${encodeURIComponent(
+            p.scholarUserId || parsed.userId
+          )}&hl=en`,
+        totalCitations: Math.max(p.officialMetrics?.totalCitations ?? 0, pubCitSum),
+        hIndex: p.officialMetrics?.hIndex ?? 0,
+        publicationCount: (p.publications || []).length,
+      },
     });
-    return matchedWorks;
   } catch {
-    return [];
+    res.status(502).json({ error: 'Unable to validate Google Scholar profile right now.' });
   }
-}
+});
 
-app.get('/api/social/feed', async (req, res) => {
+// Create a new University Department Profile and generate live Department Dashboard
+app.post('/api/departments', async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: 'Please sign in to create a department profile.' });
+    return;
+  }
+
   try {
-    const filterMode = String(req.query.filter || 'all').toLowerCase();
-    const queryText = String(req.query.q || '').trim().toLowerCase();
-    const activeScholarParam = String(req.query.scholarId || '').trim();
-    const offset = Math.max(0, Number(req.query.offset) || 0);
-    const limit = Math.min(40, Math.max(1, Number(req.query.limit) || 15));
+    const rawFaculty = Array.isArray(req.body?.faculty) ? req.body.faculty : [];
+    const parsedItems: Array<{
+      sid: string;
+      designation?: string;
+      name?: string;
+      affiliation?: string;
+    }> = [];
+    const seenIds = new Set<string>();
 
-    const store = getSocialStore();
-    const [sessionUser, posts, registered, storedDigests] = await Promise.all([
-      verifySessionUserFromRequest(req),
-      store.listPosts(100),
-      store.listRegisteredResearchers(),
-      store.listResearcherWorksDigests(),
-    ]);
+    for (const item of rawFaculty) {
+      const rawIdOrUrl = String(
+        typeof item === 'string'
+          ? item
+          : item?.scholarUserId || item?.scholarUrl || item?.scholarInput || ''
+      ).trim();
+      if (!rawIdOrUrl) continue;
 
-    const digests: Record<string, any> = { ...storedDigests };
-    // Ensure cached in-memory full profiles are also reflected in feed digests
-    for (const [, entry] of profileCache.entries()) {
-      const prof = entry?.data?.profile;
-      const sid = String(prof?.scholarUserId || '').trim();
-      if (prof && sid) {
-        const d = buildWorksDigestFromProfile(prof);
-        if (d) digests[sid] = d;
-      }
-    }
-
-    let acceptedSet = new Set<string>();
-    let statusByUid: Record<string, string> = {};
-    if (sessionUser) {
-      const conn = await store.getConnectionsOverview(sessionUser.uid);
-      acceptedSet = new Set(conn.acceptedUids);
-      statusByUid = conn.statusByUid;
-    }
-
-    const viewerScholarId =
-      String(sessionUser?.scholarUserId || activeScholarParam || '').trim();
-    const viewerName = String(
-      sessionUser?.name ||
-        (viewerScholarId ? digests[viewerScholarId]?.name : '') ||
-        ''
-    ).trim();
-
-    // Hydrate registered researchers (and direct co-authors with Scholar IDs) whose works aren't in digests yet
-    const sidsToHydrate: string[] = [];
-    if (viewerScholarId && !digests[viewerScholarId]) {
-      sidsToHydrate.push(viewerScholarId);
-    }
-    for (const r of registered) {
-      const sid = String(r.scholarUserId || '').trim();
-      if (sid && !digests[sid] && !sidsToHydrate.includes(sid)) {
-        sidsToHydrate.push(sid);
-      }
-    }
-
-    // Also pull 1st-degree & 2nd-degree co-author Scholar IDs from existing digests to expand the network graph
-    const initialNetwork = buildFeedNetworkSets({
-      viewerUid: sessionUser?.uid,
-      viewerName,
-      viewerScholarUserId: viewerScholarId,
-      acceptedUids: acceptedSet,
-      registeredUsers: registered,
-      digests,
-    });
-
-    for (const coSid of initialNetwork.coAuthorScholarIds) {
-      if (!digests[coSid] && !sidsToHydrate.includes(coSid)) {
-        sidsToHydrate.push(coSid);
-      }
-    }
-    if (offset > 0) {
-      for (const secSid of initialNetwork.secondDegreeScholarIds) {
-        if (!digests[secSid] && !sidsToHydrate.includes(secSid)) {
-          sidsToHydrate.push(secSid);
-        }
-      }
-    }
-
-    const hydrateBatch = sidsToHydrate.slice(0, offset > 0 ? 3 : 2);
-    if (hydrateBatch.length > 0 && !queryText) {
-      await Promise.race([
-        Promise.allSettled(
-          hydrateBatch.map(async (sid) => {
-            const built = await buildLiveResearcherProfile(sid, '');
-            if (built?.profile) {
-              profileCache.set(`${sid.toLowerCase()}::`, {
-                timestamp: Date.now(),
-                data: built,
-              });
-              const d = buildWorksDigestFromProfile(built.profile);
-              if (d) {
-                digests[sid] = d;
-                void store.recordResearcherWorksDigest(d).catch(() => {});
-              }
-            }
-          })
-        ),
-        new Promise((resolve) => setTimeout(resolve, 3600)),
-      ]);
-    }
-
-    const networkSets = buildFeedNetworkSets({
-      viewerUid: sessionUser?.uid,
-      viewerName,
-      viewerScholarUserId: viewerScholarId,
-      acceptedUids: acceptedSet,
-      registeredUsers: registered,
-      digests,
-    });
-
-    const enrichedUsers = enrichResearchersWithDigests(registered, digests);
-    const userByUid = new Map(enrichedUsers.map((u) => [u.uid, u]));
-    const userByScholarId = new Map<string, PublicResearcherSummary>();
-    for (const u of enrichedUsers) {
-      if (u.scholarUserId) userByScholarId.set(u.scholarUserId.trim(), u);
-    }
-
-    const postFeedItems = posts.map((post) => {
-      const author = userByUid.get(post.authorUid) || {
-        uid: post.authorUid,
-        name: 'Researcher',
-      };
-      return {
-        feedId: `feed_post_${post.id}`,
-        kind: 'post' as const,
-        postId: post.id,
-        createdAt: post.createdAt,
-        sortScore: new Date(post.createdAt).getTime() || Date.now(),
-        author: {
-          ...author,
-          connectionStatus: statusByUid[author.uid] || 'none',
-          isSelf: Boolean(sessionUser && author.uid === sessionUser.uid),
-        },
-        caption: post.caption,
-        mentionedWork: post.mentionedWork || null,
-        taggedCoAuthors: post.taggedCoAuthors || [],
-        images: post.images || [],
-        video: post.video || null,
-        likesCount: (post.likes || []).length,
-        likedByMe: Boolean(sessionUser && (post.likes || []).includes(sessionUser.uid)),
-        comments: (post.comments || []).map((c) => {
-          const cAuthor = userByUid.get(c.authorUid);
-          return {
-            ...c,
-            authorName: cAuthor?.name || 'Researcher',
-            authorPhoto: cAuthor?.photoURL || '',
-            authorScholarUserId: cAuthor?.scholarUserId || '',
-          };
-        }),
-      };
-    });
-
-    const seenWorkKeys = new Set<string>();
-    const workFeedItems: any[] = [];
-    const appendWorkItem = (item: any) => {
-      const tKey = String(item?.work?.title || '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, '')
-        .slice(0, 56);
-      const aKey = normalizeResearcherKey(item?.author?.name);
-      const wKey = `${tKey}::${item?.author?.scholarUserId || aKey}`;
-      if (!tKey || seenWorkKeys.has(wKey)) return;
-      seenWorkKeys.add(wKey);
-      workFeedItems.push(item);
-    };
-
-    for (const digest of Object.values(digests)) {
-      const regUser = userByScholarId.get(digest.scholarUserId);
-      const authorUid = regUser?.uid || '';
-      const authorPhoto =
-        regUser?.photoURL ||
-        digest.avatarUrl ||
-        `/api/scholar/avatar?userId=${encodeURIComponent(digest.scholarUserId)}`;
-
-      // Prefer full cached profile publications if available in memory (verifying exact case-sensitive ID match)
-      const cachedEntryProfile = profileCache.get(
-        `${String(digest.scholarUserId || '').toLowerCase()}::`
-      )?.data?.profile;
-      const cachedFullPubs =
-        cachedEntryProfile?.scholarUserId === digest.scholarUserId
-          ? cachedEntryProfile?.publications
-          : undefined;
-      const sourceWorks: DigestWorkItem[] = Array.isArray(cachedFullPubs)
-        ? cachedFullPubs.map((p: any) => ({
-            id: p.id,
-            title: p.title,
-            venue: p.venue,
-            year: p.year,
-            citations: p.citations || 0,
-            quartile: p.quartile,
-            type: p.type,
-            doi: p.doi,
-            url: p.url,
-            coAuthorNames: (p.coAuthors || [])
-              .map((c: any) => c.name)
-              .filter((n: string) => Boolean(n && !isSameResearcherName(n, digest.name)))
-              .slice(0, 8),
-          }))
-        : digest.works || [];
-
-      for (const work of sourceWorks) {
-        const syntheticTs =
-          new Date(
-            Math.max(1995, Math.min(2027, work.year || 2024)),
-            0,
-            15
-          ).getTime() +
-          Math.min(work.citations || 0, 500) * 100000;
-
-        appendWorkItem({
-          feedId: `feed_work_${digest.scholarUserId}_${work.id}`,
-          kind: 'work' as const,
-          createdAt: `${work.year || new Date().getFullYear()}-01-15T00:00:00.000Z`,
-          sortScore: syntheticTs,
-          author: {
-            uid: authorUid,
-            name: regUser?.name || digest.name,
-            photoURL: authorPhoto,
-            scholarUserId: digest.scholarUserId,
-            orcidId: regUser?.orcidId || digest.orcid,
-            affiliation: regUser?.affiliation || digest.affiliation,
-            country: regUser?.country || digest.country,
-            verified: Boolean(regUser?.verified),
-            connectionStatus: authorUid ? statusByUid[authorUid] || 'none' : 'none',
-            isSelf: Boolean(sessionUser && authorUid && authorUid === sessionUser.uid),
-          },
-          work,
+      const parsed = parseStrictGoogleScholarProfileInput(rawIdOrUrl);
+      if (!parsed.valid || !parsed.userId) {
+        res.status(400).json({
+          error: `Invalid Google Scholar profile entry: "${rawIdOrUrl}".`,
         });
-      }
-    }
-
-    // Dynamically pull co-author and co-authors' co-authors works from OpenAlex when expanding or scrolling deeper
-    if (!queryText && filterMode !== 'posts') {
-      const candidateAuthors: Array<{ name: string; sid?: string }> = [];
-      const seenCandidateNames = new Set<string>();
-      const pushCandidate = (name: string, sid?: string) => {
-        const norm = normalizeResearcherKey(name);
-        if (!norm || seenCandidateNames.has(norm)) return;
-        seenCandidateNames.add(norm);
-        candidateAuthors.push({ name, sid });
-      };
-
-      for (const digest of Object.values(digests)) {
-        for (const ca of digest.coAuthors || []) {
-          const norm = normalizeResearcherKey(ca.name);
-          if (networkSets.coAuthorNames.has(norm)) {
-            pushCandidate(ca.name, ca.scholarUserId);
-          }
-        }
-      }
-      for (const coName of networkSets.coAuthorNames) {
-        pushCandidate(coName);
-      }
-      for (const secName of networkSets.secondDegreeNames) {
-        pushCandidate(secName);
+        return;
       }
 
-      const oaBatchStart = Math.max(0, Math.floor(offset / 20) * 2);
-      const oaSlice = candidateAuthors.slice(oaBatchStart, oaBatchStart + 3);
-      if (oaSlice.length > 0 && (offset > 0 || workFeedItems.length < 30)) {
-        const oaResults = await Promise.race([
-          Promise.allSettled(
-            oaSlice.map((c) => fetchOpenAlexFeedWorksForAuthor(c.name, c.sid))
-          ),
-          new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 2400)),
-        ]);
-        for (const resItem of oaResults) {
-          if (resItem && typeof resItem === 'object' && resItem.status === 'fulfilled') {
-            for (const w of resItem.value || []) {
-              appendWorkItem(w);
-            }
-          }
-        }
-      }
-    }
+      const sid = parsed.userId;
+      if (seenIds.has(sid)) continue;
+      seenIds.add(sid);
 
-    let combined: any[];
-    if (filterMode === 'posts') {
-      combined = postFeedItems;
-    } else if (filterMode === 'works') {
-      combined = workFeedItems;
-    } else if (filterMode === 'connections' && sessionUser) {
-      combined = [
-        ...postFeedItems.filter(
-          (i) => i.author.uid === sessionUser.uid || acceptedSet.has(i.author.uid)
-        ),
-        ...workFeedItems.filter(
-          (i) => i.author.uid && acceptedSet.has(i.author.uid)
-        ),
-      ];
-    } else {
-      combined = [...postFeedItems, ...workFeedItems];
-    }
-
-    // Strict network priority ranking:
-    // Connected researcher content > Direct co-author content > Co-author's co-author content > Community
-    combined = sortAndRankFeedItems(combined, networkSets);
-
-    if (queryText) {
-      combined = combined.filter((item) => {
-        const hay = [
-          item.author?.name,
-          item.author?.affiliation,
-          item.caption,
-          item.mentionedWork?.title,
-          item.mentionedWork?.venue,
-          item.work?.title,
-          item.work?.venue,
-          ...(item.taggedCoAuthors || []).map((t: any) => t.name),
-          ...(item.work?.coAuthorNames || []),
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        return hay.includes(queryText);
+      parsedItems.push({
+        sid,
+        designation:
+          typeof item === 'object' && item?.designation
+            ? String(item.designation).trim()
+            : undefined,
+        name:
+          typeof item === 'object' && item?.name
+            ? String(item.name).trim()
+            : '',
+        affiliation:
+          typeof item === 'object' && item?.affiliation
+            ? String(item.affiliation).trim()
+            : '',
       });
     }
 
-    const totalCount = combined.length;
-    const allowEndless = !queryText && totalCount > 0;
-    const { items: paged, hasMore } = sliceEndlessFeed(
-      combined,
-      offset,
-      limit,
-      allowEndless
-    );
+    const normalizedFaculty: Array<{
+      scholarUserId: string;
+      name: string;
+      designation?: string;
+      affiliation?: string;
+      avatarUrl?: string;
+      scholarUrl?: string;
+    }> = new Array(parsedItems.length);
 
-    res.json({
-      items: paged,
-      totalCount,
-      hasMore,
-      researchersCount: enrichedUsers.length,
+    const chunkSize = 4;
+    for (let i = 0; i < parsedItems.length; i += chunkSize) {
+      const chunk = parsedItems.slice(i, i + chunkSize);
+      await Promise.all(
+        chunk.map(async (entry, offset) => {
+          let resolvedName = entry.name || '';
+          let resolvedAff = entry.affiliation || '';
+          const live = await resolveCachedOrLiveScholarProfile(entry.sid, false);
+          if (live?.profile) {
+            resolvedName = live.profile.name || resolvedName || entry.sid;
+            resolvedAff =
+              live.profile.affiliation ||
+              live.profile.homeUniversity ||
+              resolvedAff;
+          }
+          normalizedFaculty[i + offset] = {
+            scholarUserId: entry.sid,
+            name: resolvedName || entry.sid,
+            designation: entry.designation,
+            affiliation: resolvedAff || undefined,
+            avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+              entry.sid
+            )}&name=${encodeURIComponent(resolvedName || entry.sid)}`,
+            scholarUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+              entry.sid
+            )}&hl=en`,
+          };
+        })
+      );
+    }
+
+    const created = await getDepartmentStore().createDepartment({
+      departmentName: String(req.body?.departmentName || ''),
+      universityName: String(req.body?.universityName || ''),
+      logoUrl: typeof req.body?.logoUrl === 'string' ? req.body.logoUrl : '',
+      country: typeof req.body?.country === 'string' ? req.body.country : '',
+      city: typeof req.body?.city === 'string' ? req.body.city : '',
+      website: typeof req.body?.website === 'string' ? req.body.website : '',
+      ownerUid: sessionUser.uid,
+      ownerName: sessionUser.name,
+      faculty: normalizedFaculty,
     });
+
+    const dashboard = await buildLiveDepartmentDashboardPayload(created, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid,
+    });
+
+    res.status(201).json(dashboard);
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
   }
 });
 
-app.post('/api/social/posts', async (req, res) => {
+// Retrieve & automatically aggregate latest Google Scholar data for a Department
+app.get('/api/departments/:departmentId', async (req, res) => {
+  try {
+    const departmentId = String(req.params.departmentId || '').trim();
+    const forceRefresh = req.query.refresh === '1';
+    const [sessionUser, dept] = await Promise.all([
+      verifySessionUserFromRequest(req),
+      getDepartmentStore().getDepartment(departmentId),
+    ]);
+    if (!dept) {
+      res.status(404).json({ error: 'Department not found.' });
+      return;
+    }
+    const dashboard = await buildLiveDepartmentDashboardPayload(dept, {
+      forceRefresh,
+      viewerUid: sessionUser?.uid || null,
+    });
+    res.json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+
+// Update Department metadata (owner only)
+app.patch('/api/departments/:departmentId', async (req, res) => {
   const sessionUser = await verifySessionUserFromRequest(req);
   if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in with ORCID to publish a research post.' });
+    res.status(401).json({ error: 'Please sign in to edit this department.' });
     return;
   }
+
   try {
-    const post = await getSocialStore().createPost(sessionUser.uid, {
-      caption: req.body?.caption,
-      mentionedWork: req.body?.mentionedWork,
-      taggedCoAuthors: req.body?.taggedCoAuthors,
-      images: req.body?.images,
-      videoUrl: req.body?.videoUrl,
+    const departmentId = String(req.params.departmentId || '').trim();
+    const updated = await getDepartmentStore().updateDepartment(departmentId, sessionUser.uid, {
+      departmentName: req.body?.departmentName,
+      universityName: req.body?.universityName,
+      logoUrl: req.body?.logoUrl,
+      country: req.body?.country,
+      city: req.body?.city,
+      website: req.body?.website,
     });
-    res.status(201).json({ post });
+    const dashboard = await buildLiveDepartmentDashboardPayload(updated, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid,
+    });
+    res.json(dashboard);
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
   }
 });
 
-app.post('/api/social/posts/:postId/like', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in to like posts.' });
-    return;
-  }
-  try {
-    const post = await getSocialStore().toggleLikePost(
-      sessionUser.uid,
-      String(req.params.postId || '')
-    );
-    res.json({
-      postId: post.id,
-      likesCount: post.likes.length,
-      likedByMe: post.likes.includes(sessionUser.uid),
-    });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.post('/api/social/posts/:postId/comment', async (req, res) => {
-  const sessionUser = await verifySessionUserFromRequest(req);
-  if (!sessionUser) {
-    res.status(401).json({ error: 'Please sign in to comment.' });
-    return;
-  }
-  try {
-    const post = await getSocialStore().addCommentToPost(
-      sessionUser.uid,
-      String(req.params.postId || ''),
-      String(req.body?.text || '')
-    );
-    const registered = await getSocialStore().listRegisteredResearchers();
-    const userByUid = new Map(registered.map((u) => [u.uid, u]));
-    res.status(201).json({
-      postId: post.id,
-      comments: post.comments.map((c) => {
-        const cAuthor = userByUid.get(c.authorUid);
-        return {
-          ...c,
-          authorName: cAuthor?.name || 'Researcher',
-          authorPhoto: cAuthor?.photoURL || '',
-          authorScholarUserId: cAuthor?.scholarUserId || '',
-        };
-      }),
-    });
-  } catch (err) {
-    sendSocialError(res, err);
-  }
-});
-
-app.delete('/api/social/posts/:postId', async (req, res) => {
+// Delete a Department (owner only)
+app.delete('/api/departments/:departmentId', async (req, res) => {
   const sessionUser = await verifySessionUserFromRequest(req);
   if (!sessionUser) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
+
   try {
-    await getSocialStore().deletePost(
-      sessionUser.uid,
-      String(req.params.postId || '')
-    );
+    const departmentId = String(req.params.departmentId || '').trim();
+    await getDepartmentStore().deleteDepartment(departmentId, sessionUser.uid);
     res.json({ success: true });
   } catch (err) {
-    sendSocialError(res, err);
+    sendDepartmentError(res, err);
+  }
+});
+
+// Add a faculty member by Google Scholar ID / URL (owner only) and immediately refresh dashboard
+app.post('/api/departments/:departmentId/faculty', async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: 'Please sign in to add faculty members.' });
+    return;
+  }
+
+  try {
+    const departmentId = String(req.params.departmentId || '').trim();
+    const rawScholar = String(
+      req.body?.scholarInput || req.body?.scholarUserId || req.body?.scholarUrl || ''
+    ).trim();
+    const parsed = parseStrictGoogleScholarProfileInput(rawScholar);
+    if (!parsed.valid || !parsed.userId) {
+      res.status(400).json({
+        error: parsed.error || 'Enter a valid Google Scholar profile link or User ID.',
+      });
+      return;
+    }
+
+    const sid = parsed.userId;
+    const live = await resolveCachedOrLiveScholarProfile(sid, false);
+    if (!live?.profile) {
+      res.status(404).json({
+        error: `Could not locate a public Google Scholar profile for ID "${sid}".`,
+      });
+      return;
+    }
+
+    const p = live.profile;
+    const updatedDept = await getDepartmentStore().addFacultyMember(
+      departmentId,
+      sessionUser.uid,
+      {
+        scholarUserId: p.scholarUserId || sid,
+        name: p.name || sid,
+        designation: typeof req.body?.designation === 'string' ? req.body.designation.trim() : '',
+        affiliation: p.affiliation || p.homeUniversity || '',
+        avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+          p.scholarUserId || sid
+        )}&name=${encodeURIComponent(p.name || sid)}`,
+        scholarUrl:
+          p.scholarUrl ||
+          `https://scholar.google.com/citations?user=${encodeURIComponent(sid)}&hl=en`,
+      }
+    );
+
+    const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid,
+    });
+    res.status(201).json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+
+// Add multiple faculty members at once by Google Scholar IDs / URLs (owner only)
+app.post('/api/departments/:departmentId/faculty/batch', async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: 'Please sign in to add faculty members.' });
+    return;
+  }
+
+  try {
+    const departmentId = String(req.params.departmentId || '').trim();
+    const rawMembers = Array.isArray(req.body?.members) ? req.body.members : [];
+    if (rawMembers.length === 0) {
+      res.status(400).json({ error: 'Add at least one Google Scholar profile link or User ID.' });
+      return;
+    }
+
+    const parsedMembers: Array<{ sid: string; designation: string }> = [];
+    const seen = new Set<string>();
+    for (const item of rawMembers.slice(0, 100)) {
+      const rawScholar = String(
+        item?.scholarInput || item?.scholarUserId || item?.scholarUrl || ''
+      ).trim();
+      if (!rawScholar) continue;
+      const parsed = parseStrictGoogleScholarProfileInput(rawScholar);
+      if (!parsed.valid || !parsed.userId) {
+        res.status(400).json({
+          error: parsed.error || `Invalid Google Scholar profile entry: "${rawScholar}".`,
+        });
+        return;
+      }
+      if (seen.has(parsed.userId)) continue;
+      seen.add(parsed.userId);
+      parsedMembers.push({
+        sid: parsed.userId,
+        designation: typeof item?.designation === 'string' ? item.designation.trim() : '',
+      });
+    }
+
+    if (parsedMembers.length === 0) {
+      res.status(400).json({ error: 'Add at least one Google Scholar profile link or User ID.' });
+      return;
+    }
+
+    const resolvedMembers: Array<{
+      scholarUserId: string;
+      name: string;
+      designation?: string;
+      affiliation?: string;
+      avatarUrl?: string;
+      scholarUrl?: string;
+    }> = new Array(parsedMembers.length);
+
+    const chunkSize = 4;
+    for (let i = 0; i < parsedMembers.length; i += chunkSize) {
+      const chunk = parsedMembers.slice(i, i + chunkSize);
+      await Promise.all(
+        chunk.map(async (entry, offset) => {
+          const live = await resolveCachedOrLiveScholarProfile(entry.sid, false);
+          if (!live?.profile) {
+            throw new DepartmentValidationError(
+              `Could not locate a public Google Scholar profile for ID "${entry.sid}".`
+            );
+          }
+          const p = live.profile;
+          resolvedMembers[i + offset] = {
+            scholarUserId: p.scholarUserId || entry.sid,
+            name: p.name || entry.sid,
+            designation: entry.designation || undefined,
+            affiliation: p.affiliation || p.homeUniversity || '',
+            avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+              p.scholarUserId || entry.sid
+            )}&name=${encodeURIComponent(p.name || entry.sid)}`,
+            scholarUrl:
+              p.scholarUrl ||
+              `https://scholar.google.com/citations?user=${encodeURIComponent(entry.sid)}&hl=en`,
+          };
+        })
+      );
+    }
+
+    const updatedDept = await getDepartmentStore().addFacultyMembersBatch(
+      departmentId,
+      sessionUser.uid,
+      resolvedMembers
+    );
+    const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid,
+    });
+    res.status(201).json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+
+// Remove a faculty member from the Department (owner only) and immediately recompute dashboard
+app.delete('/api/departments/:departmentId/faculty/:scholarUserId', async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: 'Please sign in to remove faculty members.' });
+    return;
+  }
+
+  try {
+    const departmentId = String(req.params.departmentId || '').trim();
+    const scholarUserId = String(req.params.scholarUserId || '').trim();
+    const updatedDept = await getDepartmentStore().removeFacultyMember(
+      departmentId,
+      sessionUser.uid,
+      scholarUserId
+    );
+    const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid,
+    });
+    res.json(dashboard);
+  } catch (err) {
+    sendDepartmentError(res, err);
   }
 });
 

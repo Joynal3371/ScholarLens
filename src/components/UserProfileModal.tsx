@@ -101,22 +101,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
   if (!isOpen || !user) return null;
 
-  const isScholarUrlValid = (val: string) => {
-    const trimmed = val.trim();
-    if (!trimmed) return false;
-    const parsed = parseGoogleScholarInput(trimmed);
-    return parsed.valid && Boolean(parsed.userId);
-  };
-
   const handleAttemptClose = () => {
-    if (user.provider !== 'orcid') {
-      const savedValid = isScholarUrlValid(user.scholarUrl || '');
-      const currentValid = isScholarUrlValid(scholarUrl);
-      if (!savedValid && !currentValid) {
-        setError('Google Scholar profile link is mandatory.');
-        return;
-      }
-    }
     onClose();
   };
 
@@ -146,7 +131,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       return;
     }
 
-    const isScholarLocked = user.provider === 'orcid' || Boolean(user.scholarUserId);
+    const isScholarLocked = user.provider === 'orcid' && Boolean(user.scholarUserId);
     const cleanScholar = scholarUrl.trim();
     let normalizedScholarUrl = user.scholarUrl || '';
     let parsedScholarId = user.scholarUserId || '';
@@ -155,7 +140,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
       if (cleanScholar) {
         const parsed = parseGoogleScholarInput(cleanScholar);
         if (!parsed.valid || !parsed.userId) {
-          setError('Please enter a valid Google Scholar profile link.');
+          setError('Please enter a valid Google Scholar profile link or ID.');
           return;
         }
         parsedScholarId = parsed.userId;
@@ -163,15 +148,15 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           parsed.userId
         )}&hl=en`;
       } else {
-        setError('Google Scholar profile link is mandatory.');
-        return;
+        normalizedScholarUrl = '';
+        parsedScholarId = '';
       }
     }
 
     setIsSaving(true);
     setError(null);
     try {
-      if (user.provider === 'orcid') {
+      if (user.provider === 'orcid' || user.provider === 'email') {
         const resp = await fetch('/api/auth/profile', {
           method: 'POST',
           credentials: 'same-origin',
@@ -179,6 +164,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           body: JSON.stringify({
             name: cleanName,
             photoURL: photoURL.trim(),
+            ...(isScholarLocked ? {} : { scholarUrl: normalizedScholarUrl }),
           }),
         });
         const data = await resp.json();
@@ -198,7 +184,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           name: cleanName,
           photoURL: photoURL.trim(),
           scholarUrl: normalizedScholarUrl,
-          ...(parsedScholarId ? { scholarUserId: parsedScholarId } : {}),
+          scholarUserId: parsedScholarId || undefined,
         });
       }
       onClose();
@@ -217,13 +203,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     setIsRemoving(true);
     setError(null);
     try {
-      if (user.provider === 'orcid') {
+      if (user.provider === 'orcid' || user.provider === 'email') {
         const resp = await fetch('/api/auth/account', {
           method: 'DELETE',
           credentials: 'same-origin',
         });
         if (!resp.ok && resp.status !== 401) {
-          throw new Error('Could not remove ORCID account from database.');
+          throw new Error('Could not remove account from database.');
         }
       } else {
         await deleteCustomUserAccount(user.uid);
@@ -347,67 +333,53 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               htmlFor="profile-scholar-url"
               className="block text-xs font-medium text-slate-700 mb-1"
             >
-              Google Scholar Profile
+              Google Scholar Profile (Optional)
             </label>
-            {(() => {
-              const cleanScholarLink =
-                scholarUrl ||
-                (user.scholarUserId
-                  ? `https://scholar.google.com/citations?user=${user.scholarUserId}`
-                  : '');
-              if (cleanScholarLink) {
-                return (
-                  <div
-                    id="profile-scholar-url"
-                    data-testid="locked-scholar-profile"
-                    className="px-3 py-2.5 bg-blue-50/80 border border-blue-200 rounded-lg flex items-center justify-between gap-2"
+            {user.provider === 'orcid' ? (
+              <div
+                id="profile-scholar-url"
+                data-testid="locked-scholar-profile"
+                className="px-3 py-2.5 bg-blue-50/80 border border-blue-200 rounded-lg flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-blue-900">
+                  <GraduationCap className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>Google Scholar</span>
+                </div>
+                {user.scholarUrl || user.scholarUserId ? (
+                  <a
+                    href={
+                      user.scholarUrl ||
+                      `https://scholar.google.com/citations?user=${user.scholarUserId}`
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-mono font-medium text-blue-800 hover:underline inline-flex items-center gap-1 max-w-[210px] sm:max-w-[240px] truncate"
                   >
-                    <div className="flex items-center gap-2 text-xs font-semibold text-blue-900">
-                      <GraduationCap className="w-4 h-4 text-blue-600 shrink-0" />
-                      <span>Google Scholar</span>
-                    </div>
-                    <a
-                      href={cleanScholarLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Visit Google Scholar profile"
-                      className="text-xs font-mono font-medium text-blue-800 hover:underline inline-flex items-center gap-1 max-w-[210px] sm:max-w-[240px] truncate"
-                    >
-                      <span className="truncate">
-                        {cleanScholarLink.replace(/^https?:\/\//, '')}
-                      </span>
-                      <ExternalLink className="w-3 h-3 text-blue-600 shrink-0" />
-                    </a>
-                  </div>
-                );
-              }
-              if (user.provider === 'orcid') {
-                return (
-                  <div
-                    id="profile-scholar-url"
-                    data-testid="locked-scholar-profile"
-                    className="w-full px-3 py-2 text-xs font-mono text-slate-600 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-2 select-all"
-                  >
-                    <span className="truncate">Verified via ORCID</span>
-                    <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                  </div>
-                );
-              }
-              return (
-                <input
-                  id="profile-scholar-url"
-                  type="url"
-                  required
-                  value={scholarUrl}
-                  onChange={(e) => {
-                    setScholarUrl(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="https://scholar.google.com/citations?user=..."
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                />
-              );
-            })()}
+                    <span className="truncate">
+                      {(
+                        user.scholarUrl ||
+                        `https://scholar.google.com/citations?user=${user.scholarUserId}`
+                      ).replace(/^https?:\/\//, '')}
+                    </span>
+                    <ExternalLink className="w-3 h-3 text-blue-600 shrink-0" />
+                  </a>
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                )}
+              </div>
+            ) : (
+              <input
+                id="profile-scholar-url"
+                type="text"
+                value={scholarUrl}
+                onChange={(e) => {
+                  setScholarUrl(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="https://scholar.google.com/citations?user=..."
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+              />
+            )}
           </div>
 
           {/* ORCID Verified Identity */}

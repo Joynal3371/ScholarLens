@@ -287,8 +287,8 @@ function collectScholarStoreIdentityAndEvidence(
 
   for (const reg of params.registeredUsers || []) {
     if (String(reg?.scholarUserId || '').trim() === targetId && reg?.name) {
-      recordName(reg.name, 'registered-user', 100);
-      recordAffilVote(reg.affiliation, undefined, 1000);
+      recordName(reg.name, 'registered-user', 10);
+      recordAffilVote(reg.affiliation, undefined, 50);
     }
   }
 

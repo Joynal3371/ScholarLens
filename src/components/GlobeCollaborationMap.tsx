@@ -173,7 +173,7 @@ export const FlatWorldCollaborationMap: React.FC<
 
     const arcs = nodes
       .filter((n) => !n.isHome)
-      .map((n) => {
+      .map((n, idx) => {
         const midX = (homePt[0] + n.x) / 2;
         const dist = Math.hypot(n.x - homePt[0], n.y - homePt[1]);
         const archLift = Math.max(5, Math.min(18, dist * 0.06));
@@ -181,7 +181,7 @@ export const FlatWorldCollaborationMap: React.FC<
         const startY = homePt[1] - 1.5;
         const endY = n.y - 1.5;
         return {
-          id: `overview-flat-arc-${n.uni.universityId}`,
+          id: `overview-flat-arc-${n.uni.universityId}-${idx}`,
           d: `M ${homePt[0].toFixed(1)} ${startY.toFixed(1)} Q ${midX.toFixed(1)} ${midY.toFixed(1)} ${n.x.toFixed(1)} ${endY.toFixed(1)}`,
         };
       });
@@ -282,9 +282,9 @@ export const FlatWorldCollaborationMap: React.FC<
               />
             </g>
           ))}
-          {flatMapData.nodes.map((n) => (
+          {flatMapData.nodes.map((n, idx) => (
             <g
-              key={`overview-flat-node-${n.uni.universityId}`}
+              key={`overview-flat-node-${n.uni.universityId}-${idx}`}
               className={onSelectUniversity ? 'cursor-pointer' : undefined}
               onClick={() => onSelectUniversity?.(n.uni.universityId)}
             >
@@ -1089,7 +1089,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
 
     const arcs = nodes
       .filter((n) => !n.isHome)
-      .map((n) => {
+      .map((n, idx) => {
         const midX = (homePt[0] + n.x) / 2;
         const dist = Math.hypot(n.x - homePt[0], n.y - homePt[1]);
         const archLift = Math.max(5, Math.min(18, dist * 0.06));
@@ -1097,7 +1097,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
         const startY = homePt[1] - 1.5;
         const endY = n.y - 1.5;
         return {
-          id: `flat-arc-${n.uni.universityId}`,
+          id: `flat-arc-${n.uni.universityId}-${idx}`,
           d: `M ${homePt[0].toFixed(1)} ${startY.toFixed(1)} Q ${midX.toFixed(1)} ${midY.toFixed(1)} ${n.x.toFixed(1)} ${endY.toFixed(1)}`,
         };
       });
@@ -1258,8 +1258,8 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
               />
             </g>
           ))}
-          {flatMapData.nodes.map((n) => (
-            <g key={`flat-node-${n.uni.universityId}`}>
+          {flatMapData.nodes.map((n, idx) => (
+            <g key={`flat-node-${n.uni.universityId}-${idx}`}>
               <circle
                 cx={n.x}
                 cy={n.y}
@@ -1538,7 +1538,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                     if (aSel !== bSel) return aSel ? 1 : -1;
                     return 0;
                   })
-                  .map(({ uni, visible, screenX, screenY }) => {
+                  .map(({ uni, visible, screenX, screenY }, idx) => {
                     if (!visible) return null;
                     const isHome =
                       uni.universityId === profile.homeUniversityId ||
@@ -1556,7 +1556,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
 
                     return (
                       <g
-                        key={`globe-node-${uni.universityId}`}
+                        key={`globe-node-${uni.universityId}-${idx}`}
                         data-testid={`globe-dot-${uni.universityId}`}
                         data-globe-dot="true"
                         role="button"
@@ -1953,7 +1953,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                           <div className="text-[11px] text-slate-500 font-mono tabular-nums">
                             {author.paperCount}{' '}
                             {author.paperCount === 1 ? 'paper' : 'papers'} ·{' '}
-                            {author.citations.toLocaleString()} cit.
+                            {author.citations.toLocaleString()} citations
                           </div>
                         </div>
                       </button>
@@ -2019,7 +2019,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                           {paper.coAuthors.map((ca) => ca.name).join(', ')}
                         </span>
                         <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
-                          {paper.citations.toLocaleString()} cit.
+                          {paper.citations.toLocaleString()} citations
                         </span>
                       </div>
                     </article>
