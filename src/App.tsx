@@ -1524,7 +1524,7 @@ export default function App() {
                         ? authUser.photoURL.trim()
                         : activeProfile.avatarUrl
                     }
-                    className="w-20 h-20 sm:w-24 sm:h-24"
+                    className="w-24 h-24 sm:w-[116px] sm:h-[116px]"
                   />
                   <div className="min-w-0 flex-1">
                     <h1

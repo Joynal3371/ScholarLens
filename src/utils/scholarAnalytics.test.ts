@@ -100,8 +100,8 @@ test('filterAndSortPublications filters by custom citation range, quartile, type
     assert.equal(p.type, 'Journal');
   }
 
-  assert.equal(getJournalImpactFactor('Energies', 'Journal'), 3.2);
-  assert.equal(getJournalImpactFactor('Nature', 'Journal'), 50.5);
+  assert.equal(getJournalImpactFactor('Energies', 'Journal'), 3.9);
+  assert.equal(getJournalImpactFactor('Nature', 'Journal'), 56.1);
   assert.equal(
     getJournalImpactFactor('IEEE International Conference', 'Conference'),
     undefined
@@ -278,25 +278,27 @@ test('aggregateCountries counts resolved countries on unlisted-university co-aut
 
 test('getJournalImpactFactor and getAuthoritativeQuartile resolve authoritative metrics for top peer-reviewed journals without prefix contamination', () => {
   assert.equal(getAuthoritativeQuartile('Materials'), 'Q2');
-  assert.equal(getJournalImpactFactor('Materials', 'Journal'), 3.1);
+  assert.equal(getJournalImpactFactor('Materials', 'Journal'), 3.7);
 
   assert.equal(getAuthoritativeQuartile('Food Hydrocolloids'), 'Q1');
-  assert.equal(getJournalImpactFactor('Food Hydrocolloids', 'Journal'), 10.7);
+  assert.equal(getJournalImpactFactor('Food Hydrocolloids', 'Journal'), 11.0);
 
   assert.equal(getAuthoritativeQuartile('Polymer Testing'), 'Q1');
-  assert.equal(getJournalImpactFactor('Polymer Testing', 'Journal'), 5.1);
+  assert.equal(getJournalImpactFactor('Polymer Testing', 'Journal'), 5.4);
 
   assert.equal(getAuthoritativeQuartile('Journal of Cleaner Production'), 'Q1');
-  assert.equal(getJournalImpactFactor('Journal of Cleaner Production', 'Journal'), 9.7);
+  assert.equal(getJournalImpactFactor('Journal of Cleaner Production', 'Journal'), 10.7);
 
   assert.equal(getAuthoritativeQuartile('Sustainable Materials and Technologies'), 'Q1');
-  assert.equal(getJournalImpactFactor('Sustainable Materials and Technologies', 'Journal'), 8.6);
+  assert.equal(getJournalImpactFactor('Sustainable Materials and Technologies', 'Journal'), 9.6);
 
   assert.equal(getAuthoritativeQuartile('Biomedical Materials'), 'Q2');
   assert.equal(getJournalImpactFactor('Biomedical Materials', 'Journal'), 3.7);
 
   assert.equal(getAuthoritativeQuartile('IEEE Access'), 'Q1');
+  assert.equal(getJournalImpactFactor('IEEE Access', 'Journal'), 4.2);
   assert.equal(getAuthoritativeQuartile('Scientific Reports'), 'Q1');
+  assert.equal(getJournalImpactFactor('Scientific Reports', 'Journal'), 4.9);
   assert.equal(getAuthoritativeQuartile('International Journal of Electronics'), 'Q3');
 
   // Strict exact matching: distinct journals sharing a prefix MUST NOT inherit another journal's quartile or IF
@@ -305,6 +307,9 @@ test('getJournalImpactFactor and getAuthoritativeQuartile resolve authoritative 
   assert.equal(getAuthoritativeQuartile('Sensors and Actuators B: Chemical'), undefined);
   assert.equal(getJournalImpactFactor('Materials Today', 'Journal', 21.1), 21.1);
   assert.equal(getAuthoritativeQuartile('GUB Journal of Science and Engineering'), undefined);
+  assert.equal(getJournalImpactFactor('GUB Journal of Science and Engineering', 'Journal'), undefined);
+  assert.equal(getJournalImpactFactor('International Journal of Computer Applications', 'Journal'), undefined);
+  assert.equal(getJournalImpactFactor('International Journal of Computer Science and Network Security', 'Journal'), undefined);
 });
 
 test('computeProfileStatistics ignores undated publications in yearlyTrend and never fabricates synthetic Q1/Q2/Conference counts', () => {

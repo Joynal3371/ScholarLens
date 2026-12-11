@@ -49,6 +49,7 @@ import {
   DepartmentSummary,
   FacultyProfileWithMeta,
 } from './src/utils/departmentAnalytics';
+import { PRE_REGISTERED_DEPARTMENTS } from './src/server/registeredDepartments';
 import {
   areOrcidsConflicting,
   buildYahooScholarSearchQueries,
@@ -5925,11 +5926,14 @@ export async function buildLiveResearcherProfile(
       url: paperUrl,
       coAuthors: oaDetails.coAuthors,
       authorAffiliation: oaDetails.authorAffiliation,
-      impactFactor: getJournalImpactFactor(
-        oaDetails.venue,
-        type,
-        srcMetrics?.twoYrMeanCitedness
-      ),
+      impactFactor:
+        quartile !== 'Unranked'
+          ? getJournalImpactFactor(
+              oaDetails.venue,
+              type,
+              srcMetrics?.twoYrMeanCitedness
+            )
+          : undefined,
     });
   }
 
@@ -6272,11 +6276,14 @@ export async function buildLiveResearcherProfile(
           url: paperUrl,
           coAuthors: effectiveCoAuthors,
           authorAffiliation: oaDetails.authorAffiliation,
-          impactFactor: getJournalImpactFactor(
-            venue,
-            type,
-            srcMetrics?.twoYrMeanCitedness
-          ),
+          impactFactor:
+            quartile !== 'Unranked'
+              ? getJournalImpactFactor(
+                  venue,
+                  type,
+                  srcMetrics?.twoYrMeanCitedness
+                )
+              : undefined,
         });
       } else {
         const cleanVenue = cleanVenueName(
@@ -6441,11 +6448,14 @@ export async function buildLiveResearcherProfile(
           doi: crossref?.doi,
           url: paperUrl,
           coAuthors,
-          impactFactor: getJournalImpactFactor(
-            cleanVenue,
-            type,
-            srcMetrics?.twoYrMeanCitedness
-          ),
+          impactFactor:
+            quartile !== 'Unranked'
+              ? getJournalImpactFactor(
+                  cleanVenue,
+                  type,
+                  srcMetrics?.twoYrMeanCitedness
+                )
+              : undefined,
         });
       }
     }
@@ -8308,6 +8318,7 @@ function getSocialStore(): SocialNetworkStore {
 
 const DEPARTMENTS_STORE_FILE = path.resolve(process.cwd(), 'src/data/departmentsStore.json');
 let _departmentStore: DepartmentStore | null = null;
+let _preRegisteredDeptsPromise: Promise<void> | null = null;
 function getDepartmentStore(): DepartmentStore {
   if (!_departmentStore) {
     _departmentStore = new DepartmentStore({
@@ -8317,6 +8328,36 @@ function getDepartmentStore(): DepartmentStore {
     });
   }
   return _departmentStore;
+}
+
+async function ensurePreRegisteredDepartments(): Promise<void> {
+  if (_preRegisteredDeptsPromise) return _preRegisteredDeptsPromise;
+  _preRegisteredDeptsPromise = (async () => {
+    const store = getDepartmentStore();
+    try {
+      const existingDepts = await store.listDepartments();
+      const existingKeys = new Set(
+        existingDepts.map(
+          (d) =>
+            `${d.universityName.trim().toLowerCase()}::${d.departmentName
+              .trim()
+              .toLowerCase()}`
+        )
+      );
+      for (const seed of PRE_REGISTERED_DEPARTMENTS) {
+        const key = `${seed.universityName.trim().toLowerCase()}::${seed.departmentName
+          .trim()
+          .toLowerCase()}`;
+        if (!existingKeys.has(key)) {
+          await store.createDepartment(seed);
+          existingKeys.add(key);
+        }
+      }
+    } catch (err) {
+      console.warn('[DepartmentStore] Pre-registration check skipped:', err);
+    }
+  })();
+  return _preRegisteredDeptsPromise;
 }
 
 function buildWorksDigestFromProfile(profile: ResearcherProfile) {
@@ -10062,6 +10103,9 @@ function sendDepartmentError(res: express.Response, err: any) {
 app.get('/api/scholar/search', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim().toLowerCase();
+    if (q) {
+      await ensurePreRegisteredDepartments();
+    }
     const [digests, departments] = await Promise.all([
       getSocialStore().listResearcherWorksDigests(),
       q ? getDepartmentStore().listDepartments(q) : Promise.resolve([]),
@@ -10174,6 +10218,7 @@ app.get('/api/scholar/search', async (req, res) => {
 // Publicly search & list registered University Departments
 app.get('/api/departments', async (req, res) => {
   try {
+    await ensurePreRegisteredDepartments();
     const q = String(req.query.q || '').trim();
     const departments = await getDepartmentStore().listDepartments(q);
     res.json({ departments });
@@ -10349,6 +10394,7 @@ app.post('/api/departments', async (req, res) => {
 // Retrieve & automatically aggregate latest Google Scholar data for a Department
 app.get('/api/departments/:departmentId', async (req, res) => {
   try {
+    await ensurePreRegisteredDepartments();
     const departmentId = String(req.params.departmentId || '').trim();
     const forceRefresh = req.query.refresh === '1';
     const [sessionUser, dept] = await Promise.all([

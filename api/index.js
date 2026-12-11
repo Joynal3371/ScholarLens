@@ -1,7 +1,7 @@
 // server.ts
 import express from "express";
-import path3 from "path";
-import fs3 from "fs";
+import path4 from "path";
+import fs4 from "fs";
 import dotenv from "dotenv";
 
 // firebase-applet-config.json
@@ -1711,37 +1711,39 @@ var QUARTILE_PRIORITY_RANK = {
   Unranked: 5
 };
 var AUTHORITATIVE_JOURNAL_IMPACT_FACTORS = {
-  // Multidisciplinary / General Science
-  "nature": 50.5,
-  "science": 44.7,
-  "nature communications": 14.7,
-  "scientific reports": 4.3,
-  "science advances": 11.7,
-  "pnas": 9.5,
-  "proceedings of the national academy of sciences": 9.5,
-  "heliyon": 3.4,
-  "plos one": 3.7,
-  // Medical / Neuroscience / Life Sciences
-  "jama": 63.1,
-  "the lancet": 98.4,
-  "neuron": 16.9,
+  // Multidisciplinary / General Science (Official JCR 2025 JIF)
+  "nature": 56.1,
+  "science": 47.3,
+  "nature communications": 18.1,
+  "scientific reports": 4.9,
+  "science advances": 13.1,
+  "pnas": 9.4,
+  "proceedings of the national academy of sciences": 9.4,
+  "proceedings of the national academy of sciences of the united states of america": 9.4,
+  "heliyon": 3.6,
+  "plos one": 3,
+  // Medical / Neuroscience / Life Sciences (Official JCR 2025 JIF)
+  "jama": 65,
+  "the lancet": 106.9,
+  "lancet": 106.9,
+  "neuron": 15,
   "nature reviews. neuroscience": 28.7,
   "nature reviews neuroscience": 28.7,
   "nature biomedical engineering": 27.8,
   "embo reports": 7.4,
   "development": 4.6,
   "biomed research international": 2.6,
-  "frontiers in plant science": 4.5,
+  "frontiers in plant science": 4.8,
   "statistics in medicine": 2.4,
   "int j pharm": 5.8,
   "international journal of pharmaceutics": 5.8,
   "neuroimage": 5.7,
-  // AI / Computer Science / Vision / Robotics
+  // AI / Computer Science / Vision / Robotics (Official JCR 2025 JIF)
   "ieee transactions on pattern analysis and machine intelligence": 20.8,
   "ieee transactions on neural networks": 10.4,
   "ieee transactions on neural networks and learning systems": 10.4,
   "ieee transactions on communications": 8.3,
-  "ieee/acm transactions on audio speech and language processing": 4.3,
+  "ieee/acm transactions on audio speech and language processing": 5.4,
   "expert systems with applications": 8.5,
   "knowledge-based systems": 8.8,
   "neural networks": 7.8,
@@ -1752,112 +1754,109 @@ var AUTHORITATIVE_JOURNAL_IMPACT_FACTORS = {
   "communications of the acm": 11.1,
   "artificial intelligence": 9.1,
   "ieee signal processing magazine": 12.3,
-  "computer speech & language": 3.2,
-  "scholarpedia": 2.8,
-  "array": 3.2,
-  "electronics": 2.6,
-  "applied sciences": 2.5,
-  "international journal of computer applications": 1.5,
-  "ieee access": 3.4,
-  "sensors": 3.4,
-  // Materials / Polymers / Composites / Manufacturing
-  "materials": 3.1,
-  "materials & design": 7.6,
-  "materials and design": 7.6,
-  "polymer testing": 5.1,
-  "food hydrocolloids": 10.7,
-  "journal of cleaner production": 9.7,
-  "sustainable materials and technologies": 8.6,
-  "composites part b: engineering": 12.7,
-  "composites part b engineering": 12.7,
+  "computer speech & language": 3.5,
+  "array": 3.9,
+  "electronics": 2.9,
+  "applied sciences": 2.9,
+  "ieee access": 4.2,
+  "sensors": 4,
+  // Materials / Polymers / Composites / Manufacturing (Official JCR 2025 JIF)
+  "materials": 3.7,
+  "materials & design": 8.4,
+  "materials and design": 8.4,
+  "polymer testing": 5.4,
+  "food hydrocolloids": 11,
+  "journal of cleaner production": 10.7,
+  "sustainable materials and technologies": 9.6,
+  "composites part b: engineering": 13.1,
+  "composites part b engineering": 13.1,
   "composites science and technology": 8.3,
   "advanced materials": 27.4,
-  "acs applied materials & interfaces": 8.3,
-  "acs applied materials and interfaces": 8.3,
-  "nanomaterials": 4.4,
-  "polymers": 4.7,
-  "coatings": 2.9,
+  "acs applied materials & interfaces": 8.5,
+  "acs applied materials and interfaces": 8.5,
+  "nanomaterials": 4.8,
+  "polymers": 5.8,
+  "coatings": 3.4,
   "biomacromolecules": 5.5,
   "carbohydrate polymers": 10.7,
-  "international journal of biological macromolecules": 7.7,
+  "international journal of biological macromolecules": 8.2,
   "biomedical materials": 3.7,
-  "fuel": 6.7,
+  "fuel": 7.4,
   "energy & fuels": 5.2,
   "energy and fuels": 5.2,
-  "applied thermal engineering": 6.1,
-  "chemical engineering journal": 13.3,
+  "applied thermal engineering": 6.9,
+  "chemical engineering journal": 13.4,
   "journal of hazardous materials": 12.2,
   "bioresource technology": 9.7,
-  "desalination": 8.3,
-  "environmental and sustainability indicators": 4.2,
+  "desalination": 9.8,
+  "environmental and sustainability indicators": 5.4,
   "analytical chemistry": 7.9,
   "trac trends in analytical chemistry": 11.8,
   "ieee journal of biomedical and health informatics": 6.7,
   "multimedia tools and applications": 3,
   "ieee transactions on geoscience and remote sensing": 7.5,
   "journal of chemical information and modeling": 5.6,
-  "bioinformatics": 4.4,
+  "bioinformatics": 5.4,
   "nucleic acids research": 16.6,
-  // Energy / Renewable / Engineering / Physics / Materials
+  // Energy / Renewable / Engineering / Physics (Official JCR 2025 JIF)
   "renewable and sustainable energy reviews": 18,
-  "applied energy": 10.1,
-  "proceedings of the ieee": 20.6,
-  "energy": 9,
-  "ieee transactions on power electronics": 6,
-  "ieee transactions on industrial electronics": 7.5,
-  "ieee transactions on smart grid": 8.6,
-  "ieee transactions on sustainable energy": 8.6,
-  "renewable energy": 9,
-  "journal of energy storage": 9.4,
+  "applied energy": 12.2,
+  "proceedings of the ieee": 23.2,
+  "energy": 10.1,
+  "ieee transactions on power electronics": 7.1,
+  "ieee transactions on industrial electronics": 9.6,
+  "ieee transactions on smart grid": 10.1,
+  "ieee transactions on sustainable energy": 10.3,
+  "renewable energy": 9.1,
+  "journal of energy storage": 10.7,
   "sustainable energy technologies and assessments": 8,
-  "case studies in thermal engineering": 6.4,
-  "composite structures": 6.3,
-  "energy conversion and management: x": 7.5,
-  "energy conversion and management": 10.4,
+  "case studies in thermal engineering": 6.8,
+  "composite structures": 6.6,
+  "energy conversion and management: x": 8,
+  "energy conversion and management": 11.8,
   "energy reports": 5.2,
-  "results in engineering": 7.9,
-  "remote sensing": 4.2,
-  "international journal of thermofluids": 4.2,
+  "results in engineering": 9.4,
+  "remote sensing": 4.3,
+  "international journal of thermofluids": 5.4,
   "wind energy": 3.6,
   "energy science & engineering": 4,
-  "sustainability": 3.3,
-  "energies": 3.2,
+  "sustainability": 4.1,
+  "energies": 3.9,
   "physica scripta": 2.9,
-  "world electric vehicle journal": 2.6,
+  "world electric vehicle journal": 3.3,
   "iet generation transmission & distribution": 2.5,
-  "symmetry": 2.7,
-  "vehicles": 2.6,
-  "energy exploration & exploitation": 2.1,
+  "symmetry": 2.2,
+  "vehicles": 3.2,
+  "energy exploration & exploitation": 2.5,
   "journal of renewable and sustainable energy": 2.5,
-  "physica d nonlinear phenomena": 2.1,
+  "physica d nonlinear phenomena": 2.4,
   "the journal of engineering": 1.5,
-  "international journal of electronics": 1.1,
-  "data in brief": 1.9,
+  "international journal of electronics": 1.4,
+  "data in brief": 1.4,
   "marine technology society journal": 1,
   "international journal of electronics letters": 1.2,
-  "international journal of computer science and network security": 0.5,
-  "international journal of scientific & engineering research": 1.4,
-  "the international journal of scientific and engineering research": 1.4,
   "psychological review": 7.6,
   "cognition": 2.8,
   "scientific american": 2.3,
   "topics in cognitive science": 2.4,
   "perception": 1.6,
   "journal of motor behavior": 1.1,
-  "metals": 2.6,
-  "data": 2.6
+  "metals": 3.1,
+  "data": 2.4
 };
 var AUTHORITATIVE_JOURNAL_QUARTILES = {
-  // Q1 Journals
+  // Q1 Journals (Official SCImago SJR 2025)
   "nature": "Q1",
   "science": "Q1",
   "nature communications": "Q1",
   "science advances": "Q1",
   "pnas": "Q1",
   "proceedings of the national academy of sciences": "Q1",
+  "proceedings of the national academy of sciences of the united states of america": "Q1",
   "neuron": "Q1",
   "jama": "Q1",
   "the lancet": "Q1",
+  "lancet": "Q1",
   "nature reviews neuroscience": "Q1",
   "nature reviews. neuroscience": "Q1",
   "nature biomedical engineering": "Q1",
@@ -1872,13 +1871,11 @@ var AUTHORITATIVE_JOURNAL_QUARTILES = {
   "neural networks": "Q1",
   "journal of machine learning research": "Q1",
   "neural computation": "Q1",
-  "advances in neural information processing systems": "Q1",
   "cognitive science": "Q1",
   "trends in cognitive sciences": "Q1",
   "communications of the acm": "Q1",
   "artificial intelligence": "Q1",
   "ieee signal processing magazine": "Q1",
-  "materials": "Q1",
   "materials & design": "Q1",
   "materials and design": "Q1",
   "polymer testing": "Q1",
@@ -1933,14 +1930,26 @@ var AUTHORITATIVE_JOURNAL_QUARTILES = {
   "data in brief": "Q1",
   "results in engineering": "Q1",
   "psychological review": "Q1",
-  // Q2 Journals
+  "ieee access": "Q1",
+  "sustainability": "Q1",
+  "energy reports": "Q1",
+  "international journal of thermofluids": "Q1",
+  "sensors": "Q1",
+  "plos one": "Q1",
+  "scientific reports": "Q1",
+  "heliyon": "Q1",
+  "frontiers in plant science": "Q1",
+  "ieee/acm transactions on audio speech and language processing": "Q1",
+  "cognition": "Q1",
+  "topics in cognitive science": "Q1",
+  "physica d nonlinear phenomena": "Q1",
+  "array": "Q1",
+  "statistics in medicine": "Q1",
+  // Q2 Journals (Official SCImago SJR 2025)
+  "materials": "Q2",
   "biomedical materials": "Q2",
   "coatings": "Q2",
-  "ieee access": "Q2",
-  "sustainability": "Q2",
-  "energy reports": "Q2",
   "vehicles": "Q2",
-  "international journal of thermofluids": "Q2",
   "wind energy": "Q2",
   "energy science & engineering": "Q2",
   "physica scripta": "Q2",
@@ -1949,46 +1958,41 @@ var AUTHORITATIVE_JOURNAL_QUARTILES = {
   "symmetry": "Q2",
   "electronics": "Q2",
   "applied sciences": "Q2",
-  "sensors": "Q2",
-  "plos one": "Q2",
-  "scientific reports": "Q2",
-  "heliyon": "Q2",
-  "frontiers in plant science": "Q2",
   "biomed research international": "Q2",
   "computer speech & language": "Q2",
-  "ieee/acm transactions on audio speech and language processing": "Q2",
-  "cognition": "Q2",
-  "topics in cognitive science": "Q2",
-  "physica d nonlinear phenomena": "Q2",
   "metals": "Q2",
   "data": "Q2",
-  "array": "Q2",
-  // Q3 Journals
-  "energy exploration & exploitation": "Q3",
+  "energy exploration & exploitation": "Q2",
+  "the journal of engineering": "Q2",
+  "journal of engineering": "Q2",
+  // Q3 Journals (Official SCImago SJR 2025)
   "journal of renewable and sustainable energy": "Q3",
-  "the journal of engineering": "Q3",
   "perception": "Q3",
   "journal of motor behavior": "Q3",
-  "scientific american": "Q3",
-  "statistics in medicine": "Q3",
-  // Q4 Journals
-  "international journal of electronics": "Q4",
-  "marine technology society journal": "Q4",
+  "international journal of electronics": "Q3",
+  "marine technology society journal": "Q3",
+  // Q4 Journals (Official SCImago SJR 2025)
+  "scientific american": "Q4",
   "international journal of electronics letters": "Q4",
-  "international journal of computer applications": "Q4",
+  // Explicitly Unindexed / Non-Scopus Venues
   "international journal of computer science and network security": "Unranked"
 };
+function normalizeVenueLookupKey(raw) {
+  return (raw || "").toLowerCase().replace(/&amp;/g, " and ").replace(/&/g, " and ").replace(/[:\-.,/()[\]'’`]/g, " ").replace(/\s+/g, " ").trim();
+}
 function getAuthoritativeQuartile(venue) {
   const clean = (venue || "").toLowerCase().trim();
   if (!clean || clean === "academic venue" || clean === "unranked") return void 0;
   if (AUTHORITATIVE_JOURNAL_QUARTILES[clean]) return AUTHORITATIVE_JOURNAL_QUARTILES[clean];
-  const simplified = clean.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
+  const simplified = normalizeVenueLookupKey(clean);
+  if (!simplified) return void 0;
+  const simplifiedNoThe = simplified.startsWith("the ") ? simplified.slice(4) : simplified;
   for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
-    const vSimplified = vKey.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
-    if (simplified === vSimplified) return val;
-  }
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
-    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) return val;
+    const vSimplified = normalizeVenueLookupKey(vKey);
+    const vNoThe = vSimplified.startsWith("the ") ? vSimplified.slice(4) : vSimplified;
+    if (simplified === vSimplified || simplifiedNoThe === vNoThe) {
+      return val;
+    }
   }
   return void 0;
 }
@@ -2003,15 +2007,12 @@ function getJournalImpactFactor(venue, type, explicitIf) {
   if (AUTHORITATIVE_JOURNAL_IMPACT_FACTORS[clean] !== void 0) {
     return AUTHORITATIVE_JOURNAL_IMPACT_FACTORS[clean];
   }
-  const simplified = clean.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
+  const simplified = normalizeVenueLookupKey(clean);
+  const simplifiedNoThe = simplified.startsWith("the ") ? simplified.slice(4) : simplified;
   for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
-    const vSimplified = vKey.replace(/[:\-.,&]/g, " ").replace(/\s+/g, " ").trim();
-    if (simplified === vSimplified) {
-      return val;
-    }
-  }
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
-    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) {
+    const vSimplified = normalizeVenueLookupKey(vKey);
+    const vNoThe = vSimplified.startsWith("the ") ? vSimplified.slice(4) : vSimplified;
+    if (simplified === vSimplified || simplifiedNoThe === vNoThe) {
       return val;
     }
   }
@@ -2055,8 +2056,9 @@ function normalizePublicationsVenueConsistency(publications) {
     const targetType = canon ? canon.type : p.type;
     const isJournalType = targetType === "Journal" || targetType === "Review";
     const authoritativeQ = isJournalType ? getAuthoritativeQuartile(targetVenue) : void 0;
-    const targetQuartile = isJournalType ? authoritativeQ || (canon ? canon.quartile : p.quartile) : "Unranked";
-    const impactFactor = getJournalImpactFactor(targetVenue, targetType, p.impactFactor);
+    const serverQuartile = canon ? canon.quartile : p.quartile;
+    const targetQuartile = isJournalType ? authoritativeQ === "Unranked" ? "Unranked" : serverQuartile && serverQuartile !== "Unranked" ? serverQuartile : authoritativeQ || "Unranked" : "Unranked";
+    const impactFactor = isJournalType && targetQuartile !== "Unranked" ? getJournalImpactFactor(targetVenue, targetType, p.impactFactor) : void 0;
     if (!canon && p.impactFactor === impactFactor) {
       return p;
     }
@@ -2262,12 +2264,20 @@ function isSameResearcherName(candidateName, targetName) {
     const cMid = cTokens.slice(1, -1);
     const tMid = tTokens.slice(1, -1);
     const hasConflictingMiddleWords = cMid.length > 0 && tMid.length > 0 && cMid.some(
-      (cm) => cm.length >= 2 && !NAME_PREFIX_TOKENS.has(cm) && !tMid.some((tm) => tm === cm || tm[0] === cm[0])
+      (cm) => !NAME_PREFIX_TOKENS.has(cm) && !tMid.some((tm) => tm === cm || tm[0] === cm[0])
     );
     if (tFirst && cFirst && !hasConflictingMiddleWords) {
       if (tFirst === cFirst && !NAME_PREFIX_TOKENS.has(tFirst)) return true;
       if (tFirst[0] === cFirst[0] && (tFirst.length === 1 || cFirst.length === 1)) {
-        return true;
+        const prefixInvolved = NAME_PREFIX_TOKENS.has(tFirst) || NAME_PREFIX_TOKENS.has(cFirst);
+        if (!prefixInvolved) {
+          return true;
+        }
+        if (cMid.length > 0 && tMid.length > 0 && cMid.some(
+          (cm) => !NAME_PREFIX_TOKENS.has(cm) && tMid.some((tm) => tm === cm || tm[0] === cm[0])
+        )) {
+          return true;
+        }
       }
     }
   }
@@ -3112,6 +3122,134 @@ var DepartmentStore = class {
     }
   }
 };
+
+// src/server/registeredDepartments.ts
+var PRE_REGISTERED_DEPARTMENTS = [
+  {
+    departmentName: "Department of Electrical and Electronic Engineering (EEE)",
+    universityName: "University of Liberal Arts Bangladesh (ULAB)",
+    logoUrl: "https://eee.ulab.edu.bd/sites/all/themes/sloth/img/ulab-logo-new-1.svg",
+    country: "Bangladesh",
+    city: "Dhaka",
+    website: "https://eee.ulab.edu.bd/people/eee-faculty",
+    ownerUid: "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+    ownerName: "Department of EEE, ULAB",
+    faculty: [
+      {
+        scholarUserId: "be8uiCkAAAAJ",
+        name: "ASM Shihavuddin, PhD",
+        designation: "Professor & Head",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=be8uiCkAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "aoMPQTUAAAAJ",
+        name: "Prof. Muhammad Golam Kibria, PhD, SMIEEE",
+        designation: "Professor & Dean",
+        affiliation: "School of Science & Engineering, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=aoMPQTUAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "nDO-aawAAAAJ",
+        name: "Ifat Al Baqee, PhD",
+        designation: "Associate Professor",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=nDO-aawAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "jPOF1y0AAAAJ",
+        name: "Md. Ashraful Haque, PhD",
+        designation: "Associate Professor",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=jPOF1y0AAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "l_OkK7IAAAAJ",
+        name: "M.M. Naushad Ali",
+        designation: "Assistant Professor",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=l_OkK7IAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "4dV1TGEAAAAJ",
+        name: "Mainul Haque",
+        designation: "Senior Lecturer",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=4dV1TGEAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "cvKcdi4AAAAJ",
+        name: "A. O. M. Shamsuddoha",
+        designation: "Lecturer",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=cvKcdi4AAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "hNV0EuYAAAAJ",
+        name: "Rukhsana Choudhury",
+        designation: "Lecturer (On Leave)",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=hNV0EuYAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "G3NPr5EAAAAJ",
+        name: "Abdullah Md. Zobayer",
+        designation: "Lecturer",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=G3NPr5EAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "kvILV6YAAAAJ",
+        name: "Md. Monzurul Haque",
+        designation: "Lecturer",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=kvILV6YAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "bMEGm3wAAAAJ",
+        name: "Md. Imran Hossain",
+        designation: "Lecturer",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=bMEGm3wAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "D9EGbaMAAAAJ",
+        name: "Atik Jawad",
+        designation: "Senior Lecturer (On Leave)",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=D9EGbaMAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "j-zfUj8AAAAJ",
+        name: "Md. Zesun Ahmed Mia",
+        designation: "Lecturer (On Leave)",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=j-zfUj8AAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "4H9GwRYAAAAJ",
+        name: "Bashirul Azam Biswas",
+        designation: "Lecturer (On Leave)",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=4H9GwRYAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "qXST63wAAAAJ",
+        name: "Ashfaque E Alam",
+        designation: "Lecturer (On Leave)",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=qXST63wAAAAJ&hl=en"
+      },
+      {
+        scholarUserId: "iiQMAo4AAAAJ",
+        name: "Faysal Hakim",
+        designation: "Lecturer (On Leave)",
+        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        scholarUrl: "https://scholar.google.com/citations?user=iiQMAo4AAAAJ&hl=en"
+      }
+    ]
+  }
+];
 
 // src/server/openAlexDisambiguation.ts
 var AFFIL_STOPWORDS = /* @__PURE__ */ new Set([
@@ -4728,7 +4866,7 @@ function shouldExcludeNonPaperRecord(params) {
     vLower
   ) && /^[a-z]+,\s*[a-z]\.?(?:\s+[a-z]\.?)?(?:,\s*(?:19|20)\d{2})?$/i.test(
     vLower
-  ) || /^seta-d-\d+/i.test(vLower) || (rawVenue.includes("\u2026") || rawVenue.includes("...")) && !/conference|symposium|workshop|proceedings|journal|ieee|international|lecture|transactions|nature|science|acm|springer|elsevier|wiley|mdpi/i.test(
+  ) || /^seta-d-\d+/i.test(vLower) || !fromGs && (rawVenue.includes("\u2026") || rawVenue.includes("...")) && !/conference|symposium|workshop|proceedings|journal|ieee|international|lecture|transactions|nature|science|acm|springer|elsevier|wiley|mdpi/i.test(
     vLower
   ) && rawVenue.length < 20) {
     return true;
@@ -4768,7 +4906,6 @@ function shouldExcludeNonPaperRecord(params) {
     "dans data station",
     "data archiving and networked services",
     "(dans)",
-    "dans ",
     "[google scholar]",
     "stays neutral with regard to jurisdictional claims",
     "zenodo",
@@ -4919,6 +5056,232 @@ function detectFirstAuthorFromGsText(authorsText, targetName, isSameNameFn) {
   if (!firstAuthor || !targetName) return "Co-Author";
   return isSameNameFn(firstAuthor, targetName) ? "First Author" : "Co-Author";
 }
+
+// src/server/scimagoIndex.ts
+import fs3 from "fs";
+import path3 from "path";
+var COUNTRY_SUFFIX_REGEX = /\s*\((?:switzerland|united kingdom|uk|united states|usa|netherlands|the netherlands|germany|france|japan|china|india|singapore|brazil|italy|spain|canada|australia|south korea|korea|poland|russia|russian federation|iran|turkey|malaysia|indonesia|taiwan|sweden|norway|denmark|belgium|austria|czech republic|romania|greece|portugal|mexico|egypt|saudi arabia|pakistan|bangladesh|hong kong|new zealand|ireland|finland|hungary|ukraine|serbia|croatia|bulgaria|slovakia|slovenia|lithuania|estonia|latvia|south africa|nigeria|argentina|chile|colombia|peru|ecuador|cambridge|bristol|london|oxford|basingstoke|bingley|new york|moscow|basel|berlin|tokyo|beijing|paris|amsterdam|banja luka)\)\s*$/i;
+var EXACT_ABBREVIATION_EXPANSIONS = {
+  "nat commun": "nature communications",
+  "nat mach intell": "nature machine intelligence",
+  "nat biomed eng": "nature biomedical engineering",
+  "nat rev neurosci": "nature reviews neuroscience",
+  "nat methods": "nature methods",
+  "nat photonics": "nature photonics",
+  "nat energy": "nature energy",
+  "nat mater": "nature materials",
+  "nat electron": "nature electronics",
+  "sci rep": "scientific reports",
+  "sci adv": "science advances",
+  "proc natl acad sci": "proceedings of the national academy of sciences of the united states of america",
+  "proc natl acad sci u s a": "proceedings of the national academy of sciences of the united states of america",
+  "pnas": "proceedings of the national academy of sciences of the united states of america",
+  "proceedings of the national academy of sciences": "proceedings of the national academy of sciences of the united states of america",
+  "proc ieee": "proceedings of the ieee",
+  "ieee trans pattern anal mach intell": "ieee transactions on pattern analysis and machine intelligence",
+  "ieee trans neural netw": "ieee transactions on neural networks and learning systems",
+  "ieee transactions on neural networks": "ieee transactions on neural networks and learning systems",
+  "ieee trans neural netw learn syst": "ieee transactions on neural networks and learning systems",
+  "ieee trans image process": "ieee transactions on image processing",
+  "ieee trans signal process": "ieee transactions on signal processing",
+  "ieee trans power electron": "ieee transactions on power electronics",
+  "ieee trans ind electron": "ieee transactions on industrial electronics",
+  "ieee trans ind appl": "ieee transactions on industry applications",
+  "ieee trans smart grid": "ieee transactions on smart grid",
+  "ieee trans sustain energy": "ieee transactions on sustainable energy",
+  "ieee trans energy convers": "ieee transactions on energy conversion",
+  "ieee trans power syst": "ieee transactions on power systems",
+  "ieee trans power deliv": "ieee transactions on power delivery",
+  "ieee trans commun": "ieee transactions on communications",
+  "ieee trans wirel commun": "ieee transactions on wireless communications",
+  "ieee trans veh technol": "ieee transactions on vehicular technology",
+  "ieee trans geosci remote sens": "ieee transactions on geoscience and remote sensing",
+  "ieee trans med imaging": "ieee transactions on medical imaging",
+  "ieee trans biomed eng": "ieee transactions on biomedical engineering",
+  "ieee j biomed health inform": "ieee journal of biomedical and health informatics",
+  "ieee j emerg sel top power electron": "ieee journal of emerging and selected topics in power electronics",
+  "ieee internet things j": "ieee internet of things journal",
+  "ieee signal process mag": "ieee signal processing magazine",
+  "ieee signal process lett": "ieee signal processing letters",
+  "ieee commun surv tutor": "ieee communications surveys and tutorials",
+  "ieee commun mag": "ieee communications magazine",
+  "ieee trans audio speech lang process": "ieee/acm transactions on audio speech and language processing",
+  "ieee acm trans audio speech lang process": "ieee/acm transactions on audio speech and language processing",
+  "appl energy": "applied energy",
+  "renew energy": "renewable energy",
+  "renew sustain energy rev": "renewable and sustainable energy reviews",
+  "energy convers manag": "energy conversion and management",
+  "energy convers manag x": "energy conversion and management x",
+  "energy rep": "energy reports",
+  "j energy storage": "journal of energy storage",
+  "j clean prod": "journal of cleaner production",
+  "j hazard mater": "journal of hazardous materials",
+  "chem eng j": "chemical engineering journal",
+  "expert syst appl": "expert systems with applications",
+  "knowl based syst": "knowledge based systems",
+  "pattern recognit": "pattern recognition",
+  "pattern recognit lett": "pattern recognition letters",
+  "comput vis image underst": "computer vision and image understanding",
+  "int j comput vis": "international journal of computer vision",
+  "j mach learn res": "journal of machine learning research",
+  "front plant sci": "frontiers in plant science",
+  "int j pharm": "international journal of pharmaceutics",
+  "int j biol macromol": "international journal of biological macromolecules",
+  "int j hydrogen energy": "international journal of hydrogen energy",
+  "int j electr power energy syst": "international journal of electrical power and energy systems",
+  "sustain energy technol assess": "sustainable energy technologies and assessments",
+  "case stud therm eng": "case studies in thermal engineering",
+  "appl therm eng": "applied thermal engineering",
+  "compos part b eng": "composites part b engineering",
+  "compos sci technol": "composites science and technology",
+  "compos struct": "composite structures",
+  "mater des": "materials and design",
+  "adv mater": "advanced materials",
+  "acs appl mater interfaces": "acs applied materials and interfaces",
+  "bioresour technol": "bioresource technology",
+  "anal chem": "analytical chemistry",
+  "nucleic acids res": "nucleic acids research",
+  "commun acm": "communications of the acm",
+  "artif intell": "artificial intelligence",
+  "neural netw": "neural networks",
+  "neural comput": "neural computation",
+  "multimed tools appl": "multimedia tools and applications",
+  "iet gener transm distrib": "iet generation transmission and distribution",
+  "iet power electron": "iet power electronics",
+  "iet renew power gener": "iet renewable power generation",
+  "j renew sustain energy": "journal of renewable and sustainable energy",
+  "energy explor exploit": "energy exploration and exploitation",
+  "int j electron": "international journal of electronics",
+  "int j electron lett": "international journal of electronics letters",
+  "phys scr": "physica scripta",
+  "stat med": "statistics in medicine",
+  "biomed res int": "biomed research international",
+  "world electr veh j": "world electric vehicle journal",
+  "int j thermofluids": "international journal of thermofluids",
+  "data brief": "data in brief",
+  "results eng": "results in engineering",
+  "remote sens": "remote sensing",
+  "remote sens environ": "remote sensing of environment"
+};
+function normalizeJournalTitleKey(raw) {
+  const base = String(raw || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&amp;/g, " and ").replace(/&/g, " and ").replace(/[’'`]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+  return base;
+}
+function normalizeIssn(raw) {
+  const clean = String(raw || "").replace(/[^0-9Xx]/g, "").toUpperCase();
+  if (clean.length !== 8) return "";
+  return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+}
+var ScimagoSjrIndex = class {
+  constructor() {
+    this.loaded = false;
+    this.byIssn = /* @__PURE__ */ new Map();
+    this.byExactTitle = /* @__PURE__ */ new Map();
+    this.byCleanTitle = /* @__PURE__ */ new Map();
+  }
+  ensureLoaded() {
+    if (this.loaded) return;
+    this.loaded = true;
+    const candidatePaths = [
+      path3.resolve(process.cwd(), "src/data/scimagoSjrIndex.tsv"),
+      path3.resolve(process.cwd(), "data/scimagoSjrIndex.tsv")
+    ];
+    let filePath = "";
+    for (const p of candidatePaths) {
+      if (fs3.existsSync(p)) {
+        filePath = p;
+        break;
+      }
+    }
+    if (!filePath) return;
+    try {
+      const content = fs3.readFileSync(filePath, "utf8");
+      const lines = content.split(/\r?\n/);
+      for (const line of lines) {
+        if (!line || line.startsWith("#")) continue;
+        const parts = line.split("	");
+        if (parts.length < 4) continue;
+        const title = parts[0].trim();
+        const rawIssns = parts[1].trim();
+        const type = (parts[2] || "journal").trim().toLowerCase();
+        const q = parts[3].trim().toUpperCase();
+        if (q !== "Q1" && q !== "Q2" && q !== "Q3" && q !== "Q4") continue;
+        const cites2yr = Number(parts[4]) || 0;
+        const sjr = Number(parts[5]) || 0;
+        const hIndex = Number(parts[6]) || 0;
+        const issns = rawIssns ? rawIssns.split(",").map(normalizeIssn).filter(Boolean) : [];
+        const rec = {
+          title,
+          issns,
+          type,
+          quartile: q,
+          cites2yr,
+          sjr,
+          hIndex
+        };
+        for (const issn of issns) {
+          const prev = this.byIssn.get(issn);
+          if (!prev || rec.hIndex > prev.hIndex) {
+            this.byIssn.set(issn, rec);
+          }
+        }
+        const exactKey = normalizeJournalTitleKey(title);
+        if (exactKey) {
+          const prev = this.byExactTitle.get(exactKey);
+          if (!prev || rec.hIndex > prev.hIndex) {
+            this.byExactTitle.set(exactKey, rec);
+          }
+        }
+        const strippedCountry = title.replace(COUNTRY_SUFFIX_REGEX, "").trim();
+        const cleanVariants = /* @__PURE__ */ new Set();
+        const k1 = normalizeJournalTitleKey(strippedCountry);
+        if (k1) cleanVariants.add(k1);
+        if (k1.startsWith("the ")) cleanVariants.add(k1.slice(4));
+        if (exactKey.startsWith("the ")) cleanVariants.add(exactKey.slice(4));
+        for (const variant of cleanVariants) {
+          const prev = this.byCleanTitle.get(variant);
+          const recScore = (rec.type === "journal" ? 1e5 : 0) + rec.hIndex * 10 + rec.sjr;
+          const prevScore = prev ? (prev.type === "journal" ? 1e5 : 0) + prev.hIndex * 10 + prev.sjr : -1;
+          if (!prev || recScore > prevScore) {
+            this.byCleanTitle.set(variant, rec);
+          }
+        }
+      }
+    } catch {
+    }
+  }
+  lookup(params) {
+    this.ensureLoaded();
+    if (Array.isArray(params.issns)) {
+      for (const raw of params.issns) {
+        if (!raw) continue;
+        const norm = normalizeIssn(raw);
+        if (norm && this.byIssn.has(norm)) {
+          return this.byIssn.get(norm);
+        }
+      }
+    }
+    const rawVenue = String(params.venue || "").trim();
+    if (!rawVenue) return void 0;
+    const key = normalizeJournalTitleKey(rawVenue);
+    if (!key || key === "academic venue" || key === "unranked") return void 0;
+    const expanded = EXACT_ABBREVIATION_EXPANSIONS[key] || key;
+    const exactHit = this.byExactTitle.get(expanded);
+    const cleanHit = this.byCleanTitle.get(expanded) || (expanded.startsWith("the ") ? this.byCleanTitle.get(expanded.slice(4)) : void 0);
+    if (exactHit && cleanHit) {
+      if (cleanHit !== exactHit && cleanHit.type === "journal" && cleanHit.hIndex >= Math.max(exactHit.hIndex * 2, 40)) {
+        return cleanHit;
+      }
+      return exactHit;
+    }
+    return exactHit || cleanHit;
+  }
+  size() {
+    this.ensureLoaded();
+    return this.byIssn.size;
+  }
+};
+var scimagoSjrIndex = new ScimagoSjrIndex();
 
 // server.ts
 dotenv.config();
@@ -5151,7 +5514,7 @@ async function fetchOpenAlexJson(url, timeoutMs = 3800) {
     if (zeroCredResult) return zeroCredResult;
   }
   const isBudgetExhausted = !apiKey && Date.now() < openAlexBudgetExhaustedUntil;
-  const isZeroCreditEndpoint = /^https:\/\/api\.openalex\.org\/(?:institutions|authors|sources|works)\/[A-Za-z0-9]+(?:\?|$)/i.test(
+  const isZeroCreditEndpoint = /^https:\/\/api\.openalex\.org\/(?:institutions|authors|sources|works)\/(?:[A-Za-z0-9]+|https?:\/\/doi\.org\/.+|doi:.+|issn:[0-9Xx-]+|orcid:.+)(?:\?|$)/i.test(
     canonicalUrl
   ) || /^https:\/\/api\.openalex\.org\/autocomplete\//i.test(canonicalUrl);
   if (isBudgetExhausted && !isZeroCreditEndpoint) {
@@ -5203,13 +5566,15 @@ async function fetchOpenAlexJson(url, timeoutMs = 3800) {
         let isDailyBudget = false;
         try {
           const errText = await res.text();
-          if (/daily_budget|creditsRemaining":\s*0|dailyRemainingUsd":\s*0/i.test(errText)) {
+          if (/insufficient\s+budget|budget\s+is\s+used\s+up|daily_budget|creditsRemaining":\s*0|dailyRemainingUsd":\s*0/i.test(
+            errText
+          )) {
             isDailyBudget = true;
           }
         } catch {
         }
         if (isDailyBudget && !apiKey) {
-          openAlexBudgetExhaustedUntil = Date.now() + 5 * 60 * 1e3;
+          openAlexBudgetExhaustedUntil = Date.now() + 10 * 60 * 1e3;
           break;
         }
         if (attempt + 1 < maxAttempts) {
@@ -5791,6 +6156,162 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
   }
   return null;
 }
+var scholarExtractedPhotoUrlsCache = /* @__PURE__ */ new Map();
+function isDefaultScholarPlaceholderUrl(url) {
+  return /avatar_scholar|cleardot\.gif|\/images\/branding/i.test(url);
+}
+function normalizeScholarImageUrl(rawUrl) {
+  const decoded = decodeHtmlEntities(rawUrl || "").trim();
+  if (!decoded || decoded.startsWith("data:")) return "";
+  if (decoded.startsWith("//")) return `https:${decoded}`;
+  if (decoded.startsWith("/")) return `https://scholar.google.com${decoded}`;
+  if (/^https?:\/\//i.test(decoded)) return decoded;
+  return "";
+}
+function extractScholarPhotoUrlsFromHtml(html, userId) {
+  const rawCandidates = [];
+  let sawPlaceholderInProfileImg = false;
+  const pushRaw = (raw) => {
+    if (!raw) return;
+    const norm = normalizeScholarImageUrl(raw);
+    if (!norm) return;
+    if (isDefaultScholarPlaceholderUrl(norm)) {
+      sawPlaceholderInProfileImg = true;
+      return;
+    }
+    rawCandidates.push(norm);
+  };
+  const imgTagMatch = html.match(/<img[^>]*id=["']gsc_prf_pup-img["'][^>]*>/i) || html.match(/<img[^>]*id=["']gsc_prf_pup["'][^>]*>/i) || html.match(/<div[^>]*id=["']gsc_prf_pua["'][^>]*>[\s\S]{0,600}?(<img[^>]*>)/i);
+  const imgTag = imgTagMatch?.[1] || imgTagMatch?.[0] || "";
+  if (imgTag) {
+    const srcsetMatch = imgTag.match(/\bsrcset=["']([^"']+)["']/i);
+    if (srcsetMatch?.[1]) {
+      const entries = srcsetMatch[1].split(",").map((part) => {
+        const tokens = part.trim().split(/\s+/);
+        const url = tokens[0] || "";
+        const descriptor = tokens[1] || "";
+        const weight = parseFloat(descriptor) || 0;
+        return { url, weight };
+      }).filter((e) => Boolean(e.url)).sort((a, b) => b.weight - a.weight);
+      for (const e of entries) {
+        pushRaw(e.url);
+      }
+    }
+    const srcMatch = imgTag.match(/\bsrc=["']([^"']+)["']/i);
+    pushRaw(srcMatch?.[1]);
+    const dataSrcMatch = imgTag.match(/\bdata-src=["']([^"']+)["']/i);
+    pushRaw(dataSrcMatch?.[1]);
+  }
+  const ogMatch = html.match(
+    /<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["'][^>]*>/i
+  ) || html.match(
+    /<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["'][^>]*>/i
+  );
+  pushRaw(ogMatch?.[1]);
+  const ordered = [];
+  const seen = /* @__PURE__ */ new Set();
+  const addUnique = (u) => {
+    if (!u || seen.has(u) || isDefaultScholarPlaceholderUrl(u)) return;
+    seen.add(u);
+    ordered.push(u);
+  };
+  for (const url of rawCandidates) {
+    if (url.includes("view_op=view_photo") || url.includes("view_op=small_photo")) {
+      const med = url.replace(/view_op=(view_photo|small_photo)/i, "view_op=medium_photo");
+      if (med.startsWith("https://scholar.google.com/citations?")) {
+        addUnique(
+          med.replace(
+            "https://scholar.google.com/citations?",
+            "https://scholar.googleusercontent.com/citations?"
+          )
+        );
+      }
+      addUnique(med);
+    }
+    if (url.startsWith("https://scholar.google.com/citations?")) {
+      addUnique(
+        url.replace(
+          "https://scholar.google.com/citations?",
+          "https://scholar.googleusercontent.com/citations?"
+        )
+      );
+    }
+    addUnique(url);
+  }
+  const isExplicitDefault = sawPlaceholderInProfileImg && ordered.length === 0;
+  if (userId) {
+    scholarExtractedPhotoUrlsCache.set(userId.trim(), {
+      urls: ordered,
+      isExplicitDefault,
+      timestamp: Date.now()
+    });
+  }
+  return { urls: ordered, isExplicitDefault };
+}
+async function fetchScholarPhotoBuffer(initialUrl, timeoutMs = 4200, allowRelayFallback = false) {
+  let currentUrl = initialUrl;
+  const maxRedirects = 4;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    try {
+      const resp = await fetch(currentUrl, {
+        redirect: "manual",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+          Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+          "Accept-Language": "en-US,en;q=0.9"
+        },
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      const status = resp.status;
+      const loc = String(resp.headers.get("location") || "").trim();
+      if (status >= 300 && status < 400 && loc) {
+        if (isDefaultScholarPlaceholderUrl(loc)) {
+          return {
+            contentType: "",
+            buffer: Buffer.alloc(0),
+            status,
+            isDefaultAvatar: true
+          };
+        }
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      const ct = String(resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (status === 200 && ct.startsWith("image/") && !ct.includes("svg")) {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length > 250) {
+          return { contentType: ct, buffer: buf, status: 200 };
+        }
+      }
+      break;
+    } catch {
+      break;
+    }
+  }
+  if (allowRelayFallback && initialUrl.startsWith("https://")) {
+    try {
+      const relayResp = await fetch(
+        `https://allorigins.hexlet.app/raw?url=${encodeURIComponent(initialUrl)}`,
+        {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+            Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+          },
+          signal: AbortSignal.timeout(Math.max(timeoutMs, 3800))
+        }
+      );
+      const rct = String(relayResp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (relayResp.status === 200 && rct.startsWith("image/") && !rct.includes("svg")) {
+        const buf = Buffer.from(await relayResp.arrayBuffer());
+        if (buf.length > 250) {
+          return { contentType: rct, buffer: buf, status: 200 };
+        }
+      }
+    } catch {
+    }
+  }
+  return null;
+}
 async function scrapeGoogleScholarFullProfile(userId) {
   try {
     const makePageUrl = (cstart) => `https://scholar.google.com/citations?user=${encodeURIComponent(
@@ -5819,9 +6340,11 @@ async function scrapeGoogleScholarFullProfile(userId) {
     );
     const verifiedDomain = domainMatch?.[1]?.replace(/\.$/, "") || "";
     const fieldMatches = [
-      ...firstPage.matchAll(/class="gsc_prf_inta[^"]*"[^>]*>([^<]+)<\/a>/gi)
+      ...firstPage.matchAll(
+        /<a[^>]*class=["'][^"']*gsc_prf_inta[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi
+      )
     ];
-    const fields = fieldMatches.map((m) => decodeHtmlEntities(m[1])).filter(Boolean);
+    const fields = fieldMatches.map((m) => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, "")).trim()).filter(Boolean);
     const stdCells = [
       ...firstPage.matchAll(/class="gsc_rsb_std"[^>]*>([\d,]+)<\/td>/gi)
     ].map((m) => Number(String(m[1]).replace(/,/g, "")));
@@ -5904,49 +6427,111 @@ async function scrapeGoogleScholarFullProfile(userId) {
       }
     }
     let avatarDataUrl;
-    const imgTagMatch = firstPage.match(/<img[^>]*id="gsc_prf_pup-img"[^>]*>/i);
-    const rawImgSrcMatch = imgTagMatch?.[0]?.match(/src="([^"]+)"/i);
-    const extractedPhotoUrl = rawImgSrcMatch?.[1] ? decodeHtmlEntities(rawImgSrcMatch[1]) : "";
-    const isDefaultPlaceholder = extractedPhotoUrl.includes("avatar_scholar") || extractedPhotoUrl.includes("cleardot.gif");
+    const extractedPhotoMeta = extractScholarPhotoUrlsFromHtml(firstPage, userId);
     const extraPagesTask = (async () => {
       if (firstRows.length < 100) return;
-      const morePages = await Promise.all([
-        fetchScholarPageHtml(makePageUrl(100), false),
-        fetchScholarPageHtml(makePageUrl(200), false)
-      ]);
-      for (const pHtml of morePages) {
-        if (pHtml) pagesHtml.push(pHtml);
+      const MAX_PAGES = 15;
+      const BATCH_SIZE = 3;
+      for (let startPage = 1; startPage < MAX_PAGES; startPage += BATCH_SIZE) {
+        const batchIndices = [];
+        for (let p = startPage; p < Math.min(MAX_PAGES, startPage + BATCH_SIZE); p++) {
+          batchIndices.push(p);
+        }
+        const batchResults = await Promise.all(
+          batchIndices.map(async (pageIdx) => {
+            const url = makePageUrl(pageIdx * 100);
+            let html = await fetchScholarPageHtml(url, false);
+            if (!html) {
+              html = await fetchScholarPageHtml(url, true);
+            }
+            return { pageIdx, html };
+          })
+        );
+        let reachedEnd = false;
+        for (const item of batchResults) {
+          if (!item.html) {
+            reachedEnd = true;
+            continue;
+          }
+          const rowsInPage = [...item.html.matchAll(/<tr class="gsc_a_tr">/g)];
+          const hasEmptyMarker = item.html.includes('class="gsc_a_e"');
+          if (rowsInPage.length > 0 && !hasEmptyMarker) {
+            pagesHtml.push(item.html);
+          }
+          if (rowsInPage.length < 100 || hasEmptyMarker) {
+            reachedEnd = true;
+          }
+        }
+        if (reachedEnd) break;
       }
     })();
     const avatarTask = (async () => {
-      if (isDefaultPlaceholder) return;
-      const photoCandidateUrls = [
-        extractedPhotoUrl.startsWith("https://scholar.googleusercontent.com") ? extractedPhotoUrl.replace("view_op=view_photo", "view_op=medium_photo") : "",
+      if (extractedPhotoMeta.isExplicitDefault) return;
+      const photoCandidateUrls = [];
+      const seenCandidate = /* @__PURE__ */ new Set();
+      const pushCand = (u) => {
+        if (!u || seenCandidate.has(u)) return;
+        seenCandidate.add(u);
+        photoCandidateUrls.push(u);
+      };
+      for (const u of extractedPhotoMeta.urls) {
+        pushCand(u);
+      }
+      pushCand(
         `https://scholar.googleusercontent.com/citations?view_op=medium_photo&user=${encodeURIComponent(
           userId
         )}`
-      ].filter(Boolean);
-      for (const pUrl of photoCandidateUrls) {
-        try {
-          const pResp = await fetch(pUrl, {
-            redirect: "manual",
-            headers: {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-              Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
-            },
-            signal: AbortSignal.timeout(1700)
+      );
+      pushCand(
+        `https://scholar.googleusercontent.com/citations?view_op=view_photo&user=${encodeURIComponent(
+          userId
+        )}`
+      );
+      pushCand(
+        `https://scholar.googleusercontent.com/citations?view_op=small_photo&user=${encodeURIComponent(
+          userId
+        )}`
+      );
+      pushCand(
+        `https://scholar.google.com/citations?view_op=view_photo&user=${encodeURIComponent(
+          userId
+        )}`
+      );
+      if (photoCandidateUrls.length > 0) {
+        const saveFetched = (fetched) => {
+          avatarDataUrl = `data:${fetched.contentType};base64,${fetched.buffer.toString(
+            "base64"
+          )}`;
+          avatarBufferCache.set(userId.trim(), {
+            contentType: fetched.contentType,
+            buffer: fetched.buffer,
+            timestamp: Date.now()
           });
-          const ct = String(pResp.headers.get("content-type") || "");
-          if (pResp.status === 200 && ct.startsWith("image/")) {
-            const buf = Buffer.from(await pResp.arrayBuffer());
-            if (buf.length > 200) {
-              avatarDataUrl = `data:${ct.split(";")[0]};base64,${buf.toString(
-                "base64"
-              )}`;
+          negativeScholarPhotoCache.delete(userId.trim());
+        };
+        try {
+          const fastWinner = await Promise.any(
+            photoCandidateUrls.slice(0, 2).map(async (pUrl) => {
+              const res = await fetchScholarPhotoBuffer(pUrl, 2200, false);
+              if (res && res.status === 200 && res.buffer.length > 250) {
+                return res;
+              }
+              throw new Error("no-fast-avatar");
+            })
+          );
+          saveFetched(fastWinner);
+        } catch {
+          for (let i = 0; i < photoCandidateUrls.length; i++) {
+            const fetched = await fetchScholarPhotoBuffer(
+              photoCandidateUrls[i],
+              2400,
+              i === 0
+            );
+            if (fetched && fetched.status === 200 && fetched.buffer.length > 250) {
+              saveFetched(fetched);
               break;
             }
           }
-        } catch {
         }
       }
     })();
@@ -5996,10 +6581,14 @@ async function scrapeGoogleScholarFullProfile(userId) {
       }
     })();
     await Promise.race([
-      Promise.allSettled([extraPagesTask, avatarTask, colleaguesTask]),
+      Promise.allSettled([extraPagesTask, colleaguesTask]),
       new Promise(
-        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 4500 : 2500)
+        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 14e3 : 2800)
       )
+    ]);
+    await Promise.race([
+      avatarTask,
+      new Promise((resolve) => setTimeout(resolve, 2600))
     ]);
     const publications = [];
     const seenNormTitles = /* @__PURE__ */ new Set();
@@ -6037,7 +6626,7 @@ async function scrapeGoogleScholarFullProfile(userId) {
         );
         let year = yrMatch?.[1] ? Number(yrMatch[1]) : 0;
         if (!year) {
-          const fallbackYr = rawVenueLine.match(/\b(19[5-9]\d|20[0-2]\d)\b/) || rawTitle.match(/\b(19[5-9]\d|20[0-2]\d)\b/);
+          const fallbackYr = rawVenueLine.match(/\b(19[5-9]\d|20[0-3]\d)\b/) || rawTitle.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
           year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 0;
         }
         if (shouldExcludeNonPaperRecord({
@@ -6080,6 +6669,51 @@ async function scrapeGoogleScholarFullProfile(userId) {
     return null;
   }
 }
+async function fetchScholarCitationDetail(scholarUrl) {
+  if (!scholarUrl || !scholarUrl.includes("view_op=view_citation")) {
+    return null;
+  }
+  try {
+    await acquireScholarDirectSlot();
+    const resp = await fetch(scholarUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        ...scholarCookieJar ? { Cookie: scholarCookieJar } : {}
+      },
+      signal: AbortSignal.timeout(2600)
+    });
+    updateScholarCookies(resp);
+    if (!resp.ok) return null;
+    const html = await resp.text();
+    if (!html.includes("gsc_oci_field")) return null;
+    const fields = [
+      ...html.matchAll(
+        /<div class="gsc_oci_field">([\s\S]*?)<\/div>\s*<div class="gsc_oci_value">([\s\S]*?)<\/div>/gi
+      )
+    ];
+    let authorsText;
+    let venue;
+    let year;
+    for (const m of fields) {
+      const label = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, "")).trim().toLowerCase();
+      const val = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+      if (!val) continue;
+      if (label === "authors" || label === "inventors") {
+        authorsText = val;
+      } else if (!venue && (label === "journal" || label === "conference" || label === "book" || label === "source")) {
+        venue = cleanVenueName(val);
+      } else if (label === "publication date") {
+        const yMatch = val.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
+        if (yMatch?.[1]) year = Number(yMatch[1]);
+      }
+    }
+    if (!authorsText && !venue && !year) return null;
+    return { authorsText, venue, year };
+  } catch {
+    return null;
+  }
+}
 function tokenizeTitle(title) {
   return title.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 2);
 }
@@ -6089,39 +6723,108 @@ async function resolveOfficialJournalMetricsByVenue(venueName, issn) {
   const clean = cleanVenueName(venueName);
   const key = clean.toLowerCase();
   if (!clean || key === "academic venue") return void 0;
-  if (officialSourceByNameCache.has(key)) {
+  const cacheKey = issn ? `${key}::${issn}` : key;
+  if (officialSourceByNameCache.has(cacheKey)) {
+    return officialSourceByNameCache.get(cacheKey);
+  }
+  if (!issn && officialSourceByNameCache.has(key)) {
     return officialSourceByNameCache.get(key);
   }
-  if (negativeSourceNameCache.has(key)) {
+  const scimagoHit = scimagoSjrIndex.lookup({
+    venue: clean,
+    issns: issn ? [issn] : void 0
+  });
+  if (scimagoHit) {
+    const metrics = {
+      id: scimagoHit.issns[0] ? `SCIMAGO:${scimagoHit.issns[0]}` : `SCIMAGO:${key}`,
+      display_name: scimagoHit.title,
+      type: scimagoHit.type,
+      issn_l: scimagoHit.issns[0] || issn || null,
+      issns: scimagoHit.issns.length > 0 ? scimagoHit.issns : issn ? [issn] : [],
+      is_in_doaj: false,
+      is_core: true,
+      twoYrMeanCitedness: scimagoHit.cites2yr,
+      hIndex: scimagoHit.hIndex,
+      worksCount: 0,
+      scimagoQuartile: scimagoHit.quartile,
+      scimagoType: scimagoHit.type,
+      scimagoSjr: scimagoHit.sjr
+    };
+    officialSourceByNameCache.set(cacheKey, metrics);
+    officialSourceByNameCache.set(key, metrics);
+    return metrics;
+  }
+  if (negativeSourceNameCache.has(cacheKey)) {
     return void 0;
   }
+  const targetTitleKey = normalizeJournalTitleKey(clean);
   try {
-    const queryUrl = issn ? `https://api.openalex.org/sources?filter=issn:${encodeURIComponent(
-      issn
-    )}&per-page=3&select=id,display_name,type,issn_l,issn,is_in_doaj,is_core,summary_stats,works_count` : `https://api.openalex.org/sources?search=${encodeURIComponent(
-      clean
-    )}&per-page=5&select=id,display_name,type,issn_l,issn,is_in_doaj,is_core,summary_stats,works_count`;
-    const data = await fetchOpenAlexJson(queryUrl, 3200);
-    if (data) {
-      const results = Array.isArray(data?.results) ? data.results : [];
-      const exactOrBest = results.find(
-        (r) => String(r.display_name || "").toLowerCase() === key
-      ) || results[0];
-      if (exactOrBest) {
+    if (issn) {
+      const exactByIssn = await fetchOpenAlexJson(
+        `https://api.openalex.org/sources/issn:${encodeURIComponent(issn)}`,
+        2600
+      );
+      if (exactByIssn?.id) {
+        const oaIssns = Array.isArray(exactByIssn.issn) ? exactByIssn.issn : exactByIssn.issn_l ? [exactByIssn.issn_l] : [issn];
+        const scimagoFromOa = scimagoSjrIndex.lookup({
+          venue: String(exactByIssn.display_name || clean),
+          issns: oaIssns
+        });
         const metrics = {
-          id: String(exactOrBest.id || "").replace("https://openalex.org/", ""),
-          display_name: String(exactOrBest.display_name || clean),
-          type: exactOrBest.type ? String(exactOrBest.type) : void 0,
-          issn_l: exactOrBest.issn_l || null,
-          issns: Array.isArray(exactOrBest.issn) ? exactOrBest.issn : [],
-          is_in_doaj: Boolean(exactOrBest.is_in_doaj),
-          is_core: Boolean(exactOrBest.is_core),
-          twoYrMeanCitedness: Number(
-            exactOrBest.summary_stats?.["2yr_mean_citedness"] || 0
-          ),
-          hIndex: Number(exactOrBest.summary_stats?.h_index || 0),
-          worksCount: Number(exactOrBest.works_count || 0)
+          id: String(exactByIssn.id).replace("https://openalex.org/", ""),
+          display_name: String(exactByIssn.display_name || clean),
+          type: exactByIssn.type ? String(exactByIssn.type) : void 0,
+          issn_l: exactByIssn.issn_l || issn,
+          issns: oaIssns,
+          is_in_doaj: Boolean(exactByIssn.is_in_doaj),
+          is_core: Boolean(exactByIssn.is_core || scimagoFromOa),
+          twoYrMeanCitedness: scimagoFromOa?.cites2yr || Number(exactByIssn.summary_stats?.["2yr_mean_citedness"] || 0),
+          hIndex: scimagoFromOa?.hIndex || Number(exactByIssn.summary_stats?.h_index || 0),
+          worksCount: Number(exactByIssn.works_count || 0),
+          ...scimagoFromOa ? {
+            scimagoQuartile: scimagoFromOa.quartile,
+            scimagoType: scimagoFromOa.type,
+            scimagoSjr: scimagoFromOa.sjr
+          } : {}
         };
+        officialSourceByNameCache.set(cacheKey, metrics);
+        officialSourceByNameCache.set(key, metrics);
+        return metrics;
+      }
+    } else {
+      const queryUrl = `https://api.openalex.org/sources?search=${encodeURIComponent(
+        clean
+      )}&per-page=5&select=id,display_name,type,issn_l,issn,is_in_doaj,is_core,summary_stats,works_count`;
+      const data = await fetchOpenAlexJson(queryUrl, 2800);
+      const results = Array.isArray(data?.results) ? data.results : [];
+      const exactMatch = results.find((r) => {
+        const candKey = normalizeJournalTitleKey(String(r.display_name || ""));
+        return candKey === targetTitleKey || candKey.replace(/^the\s+/, "") === targetTitleKey.replace(/^the\s+/, "");
+      });
+      if (exactMatch) {
+        const oaIssns = Array.isArray(exactMatch.issn) ? exactMatch.issn : exactMatch.issn_l ? [exactMatch.issn_l] : [];
+        const scimagoFromOa = scimagoSjrIndex.lookup({
+          venue: String(exactMatch.display_name || clean),
+          issns: oaIssns
+        });
+        const metrics = {
+          id: String(exactMatch.id || "").replace("https://openalex.org/", ""),
+          display_name: String(exactMatch.display_name || clean),
+          type: exactMatch.type ? String(exactMatch.type) : void 0,
+          issn_l: exactMatch.issn_l || null,
+          issns: oaIssns,
+          is_in_doaj: Boolean(exactMatch.is_in_doaj),
+          is_core: Boolean(exactMatch.is_core || scimagoFromOa),
+          twoYrMeanCitedness: scimagoFromOa?.cites2yr || Number(exactMatch.summary_stats?.["2yr_mean_citedness"] || 0),
+          hIndex: scimagoFromOa?.hIndex || Number(exactMatch.summary_stats?.h_index || 0),
+          worksCount: Number(exactMatch.works_count || 0),
+          ...scimagoFromOa ? {
+            scimagoQuartile: scimagoFromOa.quartile,
+            scimagoType: scimagoFromOa.type,
+            scimagoSjr: scimagoFromOa.sjr
+          } : {}
+        };
+        officialSourceByNameCache.set(cacheKey, metrics);
         officialSourceByNameCache.set(key, metrics);
         return metrics;
       }
@@ -6129,10 +6832,7 @@ async function resolveOfficialJournalMetricsByVenue(venueName, issn) {
   } catch {
   }
   try {
-    let resolvedIssns = issn ? [issn] : [];
-    let resolvedTitle = clean;
-    let totalDois = 0;
-    if (resolvedIssns.length === 0) {
+    if (!issn) {
       const crJRes = await fetch(
         `https://api.crossref.org/journals?query=${encodeURIComponent(
           clean
@@ -6147,106 +6847,107 @@ async function resolveOfficialJournalMetricsByVenue(venueName, issn) {
       if (crJRes.ok) {
         const crJData = await crJRes.json();
         const items = crJData?.message?.items || [];
-        const normKey = key.replace(/[^a-z0-9]/g, "");
-        const exact = items.find(
-          (it) => String(it.title || "").toLowerCase().replace(/[^a-z0-9]/g, "") === normKey
-        ) || items.find((it) => {
-          const t = String(it.title || "").toLowerCase();
-          return t.includes(key) || key.includes(t);
-        }) || items[0];
+        const exact = items.find((it) => {
+          const candKey = normalizeJournalTitleKey(String(it.title || ""));
+          return candKey === targetTitleKey || candKey.replace(/^the\s+/, "") === targetTitleKey.replace(/^the\s+/, "");
+        });
         if (exact && Array.isArray(exact.ISSN) && exact.ISSN.length > 0) {
-          resolvedIssns = exact.ISSN.map((x) => String(x));
-          resolvedTitle = cleanVenueName(String(exact.title || clean));
-          totalDois = Number(exact.counts?.["total-dois"] || 0);
+          const resolvedIssns = exact.ISSN.map((x) => String(x));
+          const scimagoFromCr = scimagoSjrIndex.lookup({
+            venue: String(exact.title || clean),
+            issns: resolvedIssns
+          });
+          if (scimagoFromCr) {
+            const metrics = {
+              id: `SCIMAGO:${resolvedIssns[0]}`,
+              display_name: scimagoFromCr.title,
+              type: scimagoFromCr.type,
+              issn_l: resolvedIssns[0],
+              issns: resolvedIssns,
+              is_in_doaj: false,
+              is_core: true,
+              twoYrMeanCitedness: scimagoFromCr.cites2yr,
+              hIndex: scimagoFromCr.hIndex,
+              worksCount: Number(exact.counts?.["total-dois"] || 0),
+              scimagoQuartile: scimagoFromCr.quartile,
+              scimagoType: scimagoFromCr.type,
+              scimagoSjr: scimagoFromCr.sjr
+            };
+            officialSourceByNameCache.set(cacheKey, metrics);
+            officialSourceByNameCache.set(key, metrics);
+            return metrics;
+          }
         }
-      }
-    }
-    if (resolvedIssns.length > 0) {
-      const currentYear = (/* @__PURE__ */ new Date()).getFullYear();
-      const fromYear = currentYear - 3;
-      const issnFilter = resolvedIssns.map((id) => `issn:${encodeURIComponent(id)}`).join(",");
-      const crWRes = await fetch(
-        `https://api.crossref.org/works?filter=${issnFilter},from-pub-date:${fromYear}-01-01&sort=is-referenced-by-count&order=desc&rows=10&select=is-referenced-by-count&mailto=research@scholarlens.org`,
-        {
-          headers: {
-            "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)"
-          },
-          signal: AbortSignal.timeout(2400)
-        }
-      );
-      if (crWRes.ok) {
-        const crWData = await crWRes.json();
-        const total3yr = Number(crWData?.message?.["total-results"] || 0);
-        const works = crWData?.message?.items || [];
-        const cits = works.map(
-          (w) => Number(w["is-referenced-by-count"] || 0)
-        );
-        const top10Avg = cits.length > 0 ? cits.reduce((a, b) => a + b, 0) / cits.length : 0;
-        let h3yr = 0;
-        for (let i = 0; i < cits.length; i++) {
-          if (cits[i] >= i + 1) h3yr = i + 1;
-        }
-        const crossrefNormScore = total3yr > 0 ? top10Avg / Math.pow(Math.log10(Math.max(15, total3yr)), 2.2) : 0;
-        const metrics = {
-          id: `ISSN:${resolvedIssns[0]}`,
-          display_name: resolvedTitle,
-          type: "journal",
-          issn_l: resolvedIssns[0],
-          issns: resolvedIssns,
-          is_in_doaj: false,
-          is_core: total3yr >= 40 || totalDois > 200,
-          twoYrMeanCitedness: Number((crossrefNormScore / 4).toFixed(2)),
-          hIndex: h3yr,
-          worksCount: total3yr || totalDois || works.length,
-          top10RecentCitAvg: top10Avg,
-          crossrefNormScore
-        };
-        officialSourceByNameCache.set(key, metrics);
-        return metrics;
       }
     }
   } catch {
   }
-  negativeSourceNameCache.add(key);
+  negativeSourceNameCache.add(cacheKey);
   return void 0;
 }
-async function queryCrossrefWorkByTitle(title) {
+async function queryCrossrefWorkByTitle(title, expectedAuthorName, expectedYear) {
   try {
     const res = await fetch(
       `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(
         title
-      )}&rows=2`,
+      )}&rows=3&mailto=research@scholarlens.org`,
       {
         headers: {
           "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)"
         },
-        signal: AbortSignal.timeout(3e3)
+        signal: AbortSignal.timeout(3200)
       }
     );
     if (!res.ok) return null;
     const data = await res.json();
     const items = data?.message?.items || [];
     const gsTokens = new Set(tokenizeTitle(title));
+    const gsNorm = title.toLowerCase().replace(/[^a-z0-9]/g, "");
     for (const item of items) {
       const crTitle = String(item.title?.[0] || "");
+      const crNorm = crTitle.toLowerCase().replace(/[^a-z0-9]/g, "");
       const crTokens = tokenizeTitle(crTitle);
-      if (crTokens.length < 3 || gsTokens.size < 3) continue;
-      let overlap = 0;
-      for (const t of crTokens) {
-        if (gsTokens.has(t)) overlap++;
+      let titleMatched = gsNorm.length >= 6 && crNorm === gsNorm;
+      if (!titleMatched && crTokens.length >= 3 && gsTokens.size >= 3) {
+        let overlap = 0;
+        for (const t of crTokens) {
+          if (gsTokens.has(t)) overlap++;
+        }
+        const score = overlap / Math.max(gsTokens.size, crTokens.length);
+        const minScore = overlap / Math.min(gsTokens.size, crTokens.length);
+        if (score >= 0.72 || minScore >= 0.85 && Math.min(gsTokens.size, crTokens.length) >= 5) {
+          titleMatched = true;
+        }
       }
-      const score = overlap / Math.min(gsTokens.size, crTokens.length);
-      if (score >= 0.75) {
-        const doi = item.DOI ? String(item.DOI) : void 0;
-        const url = item.resource?.primary?.URL || item.URL || (doi ? `https://doi.org/${doi}` : void 0);
-        const venue = item["container-title"]?.[0] ? cleanVenueName(String(item["container-title"][0])) : void 0;
-        const workType = item.type ? String(item.type) : void 0;
-        const issn = item.ISSN?.[0] ? String(item.ISSN[0]) : void 0;
-        const year = Number(
-          item.published?.["date-parts"]?.[0]?.[0] || item["published-print"]?.["date-parts"]?.[0]?.[0] || item["published-online"]?.["date-parts"]?.[0]?.[0]
-        ) || void 0;
-        return { doi, url, venue, workType, issn, year };
+      if (!titleMatched) continue;
+      const year = Number(
+        item.published?.["date-parts"]?.[0]?.[0] || item["published-print"]?.["date-parts"]?.[0]?.[0] || item["published-online"]?.["date-parts"]?.[0]?.[0] || item.issued?.["date-parts"]?.[0]?.[0]
+      ) || void 0;
+      if (expectedYear && expectedYear >= 1950 && year && Math.abs(year - expectedYear) > 2) {
+        continue;
       }
+      const rawAuthors = Array.isArray(item.author) ? item.author : [];
+      const authors = rawAuthors.map((au) => {
+        const fullName = `${String(au?.given || "").trim()} ${String(
+          au?.family || ""
+        ).trim()}`.trim();
+        const orcid = au?.ORCID ? String(au.ORCID).replace(/^https?:\/\/orcid\.org\//i, "").trim() : void 0;
+        const affiliations = Array.isArray(au?.affiliation) ? au.affiliation.map((af) => String(af?.name || "").trim()).filter(Boolean) : [];
+        return { name: fullName, ...orcid ? { orcid } : {}, affiliations };
+      }).filter((a) => a.name.length >= 2);
+      if (expectedAuthorName && authors.length > 0 && crNorm !== gsNorm) {
+        const hasTarget = authors.some(
+          (a) => isSameResearcherName2(a.name, expectedAuthorName)
+        );
+        if (!hasTarget) continue;
+      }
+      const doi = item.DOI ? String(item.DOI).trim() : void 0;
+      const url = item.resource?.primary?.URL || item.URL || (doi ? `https://doi.org/${doi}` : void 0);
+      const venue = item["container-title"]?.[0] ? cleanVenueName(String(item["container-title"][0])) : void 0;
+      const workType = item.type ? String(item.type) : void 0;
+      const issns = Array.isArray(item.ISSN) ? item.ISSN.map((x) => String(x)).filter(Boolean) : [];
+      const issn = issns[0];
+      return { doi, url, venue, workType, issn, issns, year, authors };
     }
   } catch {
   }
@@ -6278,45 +6979,46 @@ function classifyQuartileFromOfficialMetrics(type, venue, sourceMetrics) {
   if (!v || v === "academic venue" || sourceMetrics?.type === "repository") {
     return "Unranked";
   }
+  if (sourceMetrics?.scimagoQuartile) {
+    if (sourceMetrics.scimagoType === "conference and proceedings") {
+      return "Unranked";
+    }
+    return sourceMetrics.scimagoQuartile;
+  }
+  const candidateIssns = [];
+  if (sourceMetrics?.issn_l) candidateIssns.push(sourceMetrics.issn_l);
+  if (Array.isArray(sourceMetrics?.issns)) candidateIssns.push(...sourceMetrics.issns);
+  const scimagoHit = scimagoSjrIndex.lookup({
+    venue,
+    issns: candidateIssns
+  }) || (sourceMetrics?.display_name && sourceMetrics.display_name.toLowerCase() !== v ? scimagoSjrIndex.lookup({
+    venue: sourceMetrics.display_name,
+    issns: candidateIssns
+  }) : void 0);
+  if (scimagoHit) {
+    if (scimagoHit.type === "conference and proceedings") {
+      return "Unranked";
+    }
+    return scimagoHit.quartile;
+  }
   const authQ = getAuthoritativeQuartile(venue);
   if (authQ) {
     return authQ;
   }
-  if (!sourceMetrics) {
+  if (!sourceMetrics || sourceMetrics.is_core === false) {
     return "Unranked";
   }
-  const impact2Yr = sourceMetrics.twoYrMeanCitedness;
-  const hIdx = sourceMetrics.hIndex;
-  const normScore = sourceMetrics.crossrefNormScore;
-  const worksCount = sourceMetrics.worksCount || 0;
   const hasIssn = Boolean(
     sourceMetrics.issn_l || sourceMetrics.issns && sourceMetrics.issns.length > 0
   );
-  if (normScore !== void 0) {
-    if (!hasIssn || worksCount < 20) return "Unranked";
-    if (normScore >= 6 || normScore >= 3.8 && worksCount >= 400) {
-      return "Q1";
-    }
-    if (normScore >= 2.8 || normScore >= 2 && worksCount >= 200) return "Q2";
-    if (normScore >= 1.2) return "Q3";
-    if (normScore >= 0.4 || hasIssn) return "Q4";
+  if (!hasIssn) {
     return "Unranked";
   }
-  if (!hasIssn && hIdx < 10 && impact2Yr < 0.3) {
-    return "Unranked";
-  }
-  if (impact2Yr >= 3 || hIdx >= 60 || worksCount >= 200 && impact2Yr >= 2.4) {
-    return "Q1";
-  }
-  if (impact2Yr >= 1.6 || hIdx >= 25 || worksCount >= 80 && impact2Yr >= 1.2) {
-    return "Q2";
-  }
-  if (impact2Yr >= 0.8 || hIdx >= 10) {
-    return "Q3";
-  }
-  if (hasIssn || impact2Yr >= 0.1 || hIdx >= 3 || sourceMetrics.is_core) {
-    return "Q4";
-  }
+  const impact2Yr = sourceMetrics.twoYrMeanCitedness || 0;
+  if (impact2Yr >= 6.5) return "Q1";
+  if (impact2Yr >= 3.2) return "Q2";
+  if (impact2Yr >= 1.4) return "Q3";
+  if (impact2Yr >= 0.25) return "Q4";
   return "Unranked";
 }
 function stripAcademicHonorifics2(rawName) {
@@ -6494,6 +7196,21 @@ function isValidScholarId(id) {
   const trimmed = id.trim();
   return /^[a-zA-Z0-9_-]{8,14}$/.test(trimmed) && !trimmed.includes(" ");
 }
+function isDerivedNameSlug(id, queryName) {
+  const cleanId = String(id || "").trim();
+  if (!cleanId) return true;
+  if (cleanId === "scholar_query") return true;
+  const cleanName = String(queryName || "").trim();
+  if (!cleanName) return false;
+  const slugA = cleanName.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12);
+  const slugB = slugifyInstitution(cleanName).slice(0, 12);
+  const lowerId = cleanId.toLowerCase();
+  if (lowerId === slugA || lowerId === slugB) return true;
+  if (cleanName.includes(" ") && /^[a-z0-9-]+$/.test(cleanId) && !/aaaaj$/i.test(cleanId)) {
+    return true;
+  }
+  return false;
+}
 var ddgHtmlCache = /* @__PURE__ */ new Map();
 var ddgQueueChain = Promise.resolve();
 var ddgLastRequestAt = 0;
@@ -6593,6 +7310,38 @@ async function resolveGoogleScholarIdByName(researcherName, affiliationHint) {
   const knownColleague = lookupColleagueAvatarMeta(clean, affiliationHint);
   if (knownColleague?.userId && isValidScholarId(knownColleague.userId)) {
     return knownColleague.userId;
+  }
+  for (const entry of profileCache.values()) {
+    const prof = entry?.data?.profile;
+    if (prof?.scholarUserId && isValidScholarId(prof.scholarUserId) && isSameResearcherName2(prof.name, clean)) {
+      return prof.scholarUserId;
+    }
+  }
+  try {
+    const social = getSocialStore();
+    const [digests, registered, departments] = await Promise.all([
+      social.listResearcherWorksDigests().catch(() => ({})),
+      social.listRegisteredResearchers().catch(() => []),
+      getDepartmentStore().listDepartments().catch(() => [])
+    ]);
+    for (const d of Object.values(digests || {})) {
+      if (d?.scholarUserId && isValidScholarId(d.scholarUserId) && isSameResearcherName2(String(d.name || ""), clean)) {
+        return String(d.scholarUserId).trim();
+      }
+    }
+    for (const u of registered || []) {
+      if (u?.scholarUserId && isValidScholarId(u.scholarUserId) && isSameResearcherName2(String(u.name || ""), clean)) {
+        return String(u.scholarUserId).trim();
+      }
+    }
+    for (const dept of departments || []) {
+      for (const fac of dept?.faculty || []) {
+        if (fac?.scholarUserId && isValidScholarId(fac.scholarUserId) && isSameResearcherName2(String(fac.name || ""), clean)) {
+          return String(fac.scholarUserId).trim();
+        }
+      }
+    }
+  } catch {
   }
   try {
     const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
@@ -6845,7 +7594,7 @@ async function resolveScholarIdentityByUserIdFallback(scholarId) {
 async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   const cleanQueryNameInput = String(queryNameInput || "").trim();
   const effectiveQueryName = cleanQueryNameInput && cleanQueryNameInput !== String(userIdInput || "").trim() && !isValidScholarId(cleanQueryNameInput) ? cleanQueryNameInput : "";
-  let effectiveUserId = String(userIdInput || "").trim();
+  let effectiveUserId = isDerivedNameSlug(userIdInput, effectiveQueryName) ? "" : String(userIdInput || "").trim();
   if (effectiveQueryName && !isValidScholarId(effectiveUserId)) {
     const resolvedScholarId = await resolveGoogleScholarIdByName(
       effectiveQueryName
@@ -6869,7 +7618,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   const parallelFallbackPromise = needParallelFallback ? resolveScholarIdentityByUserIdFallback(effectiveUserId).catch(() => null) : Promise.resolve(null);
   let scraped = effectiveUserId ? await Promise.race([
     scrapeGoogleScholarFullProfile(effectiveUserId),
-    new Promise((resolve) => setTimeout(() => resolve(null), 1e4))
+    new Promise((resolve) => setTimeout(() => resolve(null), 24e3))
   ]) : null;
   if (scraped && effectiveQueryName && !isSameResearcherName2(scraped.name, effectiveQueryName)) {
     scraped = null;
@@ -8099,7 +8848,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   if (scraped?.sidebarCoAuthors && scraped.sidebarCoAuthors.length > 0) {
     await Promise.race([
       Promise.allSettled(
-        scraped.sidebarCoAuthors.slice(0, 12).map(async (sAuth) => {
+        scraped.sidebarCoAuthors.slice(0, 40).map(async (sAuth) => {
           if (!sAuth.affiliation && !sAuth.verifiedDomain) return;
           const cleanedAffil = (sAuth.affiliation || "").replace(
             /^(?:associate|assistant|adjunct|visiting|emeritus|distinguished|lead|senior|principal)?\s*(?:professor|prof\.?|lecturer|researcher|research\s+assistant|research\s+fellow|fellow|student|faculty|chair|chairman|dean|director|head|scientist)\s*(?:and\s+head)?(?:\s+of\s+[^,|-]+)?(?:,|\s+-\s+|\||\bat\b)?\s*/i,
@@ -8153,7 +8902,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
           }
         })
       ),
-      new Promise((resolve) => setTimeout(resolve, 2200))
+      new Promise((resolve) => setTimeout(resolve, 3600))
     ]);
   }
   const knownCoAuthorByName = /* @__PURE__ */ new Map();
@@ -8664,60 +9413,179 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       url: paperUrl,
       coAuthors: oaDetails.coAuthors,
       authorAffiliation: oaDetails.authorAffiliation,
-      impactFactor: getJournalImpactFactor(
+      impactFactor: quartile !== "Unranked" ? getJournalImpactFactor(
         oaDetails.venue,
         type,
         srcMetrics?.twoYrMeanCitedness
-      )
+      ) : void 0
     });
   }
   if (scraped && scraped.publications.length > 0) {
-    const candidateVenues = /* @__PURE__ */ new Set();
+    const crossrefByGsIndex = /* @__PURE__ */ new Map();
+    const gsDetailByGsIndex = /* @__PURE__ */ new Map();
+    const unmatchedIndices = scraped.publications.map((pub, idx) => {
+      const isTruncatedAuthors = pub.authorsText.includes("...") || pub.authorsText.includes("\u2026");
+      const isMissingOrTruncVenue = !pub.venueText || pub.venueText === "Academic Venue" || pub.venueText.endsWith("...") || pub.venueText.endsWith("\u2026");
+      return {
+        idx,
+        pub,
+        priority: (isTruncatedAuthors ? 1e3 : 0) + (isMissingOrTruncVenue ? 500 : 0) + Math.min(400, pub.citations)
+      };
+    }).filter((x) => !gsMatchedOaWorkByIndex.has(x.idx)).sort((a, b) => b.priority - a.priority || b.pub.year - a.pub.year);
+    const crossrefCandidates = unmatchedIndices.slice(0, 36);
+    if (crossrefCandidates.length > 0) {
+      const crQueue = [...crossrefCandidates];
+      const crConcurrency = 6;
+      const crDeadline = Date.now() + 6200;
+      await Promise.all(
+        Array.from({ length: Math.min(crConcurrency, crQueue.length) }, async () => {
+          while (crQueue.length > 0 && Date.now() < crDeadline) {
+            const item = crQueue.shift();
+            if (!item) break;
+            const cr = await queryCrossrefWorkByTitle(
+              item.pub.title,
+              targetName,
+              item.pub.year
+            );
+            if (cr) {
+              crossrefByGsIndex.set(item.idx, cr);
+            }
+          }
+        })
+      );
+    }
+    const doiLookupEntries = [...crossrefByGsIndex.entries()].filter(([, cr]) => Boolean(cr.doi)).slice(0, 28);
+    if (doiLookupEntries.length > 0) {
+      const doiQueue = [...doiLookupEntries];
+      const doiDeadline = Date.now() + 4500;
+      const doiWorkers = 6;
+      await Promise.all(
+        Array.from({ length: Math.min(doiWorkers, doiQueue.length) }, async () => {
+          while (doiQueue.length > 0 && Date.now() < doiDeadline) {
+            const entry = doiQueue.shift();
+            if (!entry) break;
+            const [gIdx, cr] = entry;
+            if (!cr.doi) continue;
+            const oaWork = await fetchOpenAlexJson(
+              `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(
+                cr.doi
+              )}`,
+              2400
+            );
+            if (oaWork?.id && Array.isArray(oaWork.authorships) && oaWork.authorships.length > 0) {
+              gsMatchedOaWorkByIndex.set(gIdx, oaWork);
+              const srcId = oaWork.primary_location?.source?.id ? String(oaWork.primary_location.source.id).replace(
+                "https://openalex.org/",
+                ""
+              ) : "";
+              const srcIssns = Array.isArray(oaWork.primary_location?.source?.issn) ? oaWork.primary_location.source.issn : cr.issns || [];
+              const srcName = cleanVenueName(
+                String(oaWork.primary_location?.source?.display_name || cr.venue || "")
+              );
+              const scimagoHit = scimagoSjrIndex.lookup({
+                venue: srcName,
+                issns: srcIssns
+              });
+              if (srcId && scimagoHit && !sourceMetricsCache.has(srcId)) {
+                sourceMetricsCache.set(srcId, {
+                  id: srcId,
+                  display_name: scimagoHit.title,
+                  type: scimagoHit.type,
+                  issn_l: scimagoHit.issns[0] || srcIssns[0] || null,
+                  issns: scimagoHit.issns.length > 0 ? scimagoHit.issns : srcIssns,
+                  is_in_doaj: Boolean(oaWork.primary_location?.source?.is_in_doaj),
+                  is_core: true,
+                  twoYrMeanCitedness: scimagoHit.cites2yr,
+                  hIndex: scimagoHit.hIndex,
+                  worksCount: 0,
+                  scimagoQuartile: scimagoHit.quartile,
+                  scimagoType: scimagoHit.type,
+                  scimagoSjr: scimagoHit.sjr
+                });
+              }
+            }
+          }
+        })
+      );
+    }
+    const stillTruncated = unmatchedIndices.filter((x) => {
+      if (gsMatchedOaWorkByIndex.has(x.idx)) return false;
+      const cr = crossrefByGsIndex.get(x.idx);
+      if (cr?.authors && cr.authors.length > 0 && cr.venue) return false;
+      const hasTruncAuthors = x.pub.authorsText.includes("...") || x.pub.authorsText.includes("\u2026");
+      const hasMissingVenue = !x.pub.venueText || x.pub.venueText === "Academic Venue" || x.pub.venueText.endsWith("...") || x.pub.venueText.endsWith("\u2026");
+      return Boolean(x.pub.scholarUrl) && (hasTruncAuthors || hasMissingVenue);
+    }).slice(0, 12);
+    if (stillTruncated.length > 0) {
+      const gsDetailQueue = [...stillTruncated];
+      const gsDetailDeadline = Date.now() + 4200;
+      await Promise.all(
+        Array.from({ length: Math.min(3, gsDetailQueue.length) }, async () => {
+          while (gsDetailQueue.length > 0 && Date.now() < gsDetailDeadline) {
+            const item = gsDetailQueue.shift();
+            if (!item || !item.pub.scholarUrl) break;
+            const detail = await fetchScholarCitationDetail(item.pub.scholarUrl);
+            if (detail) {
+              gsDetailByGsIndex.set(item.idx, detail);
+            }
+          }
+        })
+      );
+    }
+    const candidateVenues = /* @__PURE__ */ new Map();
     const gsIndicesByCitations = scraped.publications.map((pub, idx) => ({ idx, citations: pub.citations })).sort((a, b) => b.citations - a.citations);
     for (const { idx: gIdx } of gsIndicesByCitations) {
       const gsPub = scraped.publications[gIdx];
       const matchedOa = gsMatchedOaWorkByIndex.get(gIdx);
+      const cr = crossrefByGsIndex.get(gIdx);
+      const detail = gsDetailByGsIndex.get(gIdx);
       const oaSrc = matchedOa?.primary_location?.source;
       const oaSrcId = oaSrc?.id ? String(oaSrc.id).replace("https://openalex.org/", "") : "";
       if (oaSrcId && sourceMetricsCache.has(oaSrcId)) continue;
       const oaSrcName = oaSrc?.display_name && String(oaSrc?.type || "").toLowerCase() !== "repository" ? cleanVenueName(String(oaSrc.display_name)) : "";
-      const v = oaSrcName || cleanVenueName(gsPub.venueText || "");
+      const v = oaSrcName || cr?.venue || detail?.venue || cleanVenueName(gsPub.venueText || "");
       const t = classifyPublicationType(
         String(oaSrc?.type || "").toLowerCase(),
-        String(matchedOa?.type || "").toLowerCase(),
+        String(matchedOa?.type || cr?.workType || "").toLowerCase(),
         v,
         gsPub.title
       );
-      if ((t === "Journal" || t === "Review") && v && v !== "Academic Venue" && !getAuthoritativeQuartile(v) && !officialSourceByNameCache.has(v.toLowerCase())) {
-        candidateVenues.add(v);
+      const issnHint = oaSrc?.issn_l || oaSrc?.issn?.[0] || cr?.issn;
+      if ((t === "Journal" || t === "Review") && v && v !== "Academic Venue" && !scimagoSjrIndex.lookup({ venue: v, issns: issnHint ? [issnHint] : void 0 }) && !officialSourceByNameCache.has(v.toLowerCase())) {
+        if (!candidateVenues.has(v)) {
+          candidateVenues.set(v, issnHint);
+        }
         if (candidateVenues.size >= 28) break;
       }
     }
     if (candidateVenues.size > 0) {
       await Promise.race([
         Promise.allSettled(
-          Array.from(candidateVenues).map(
-            (v) => resolveOfficialJournalMetricsByVenue(v).catch(() => void 0)
+          Array.from(candidateVenues.entries()).map(
+            ([v, issnHint]) => resolveOfficialJournalMetricsByVenue(v, issnHint).catch(() => void 0)
           )
         ),
         new Promise((resolve) => setTimeout(resolve, 3500))
       ]);
     }
-    const allowPerPaperCrossref = scraped.publications.length <= 15;
     for (let gIdx = 0; gIdx < scraped.publications.length; gIdx++) {
       const gsPub = scraped.publications[gIdx];
       const matchedOaWork = gsMatchedOaWorkByIndex.get(gIdx);
+      const crossref = crossrefByGsIndex.get(gIdx) || null;
+      const gsDetail = gsDetailByGsIndex.get(gIdx) || null;
       if (matchedOaWork) {
         consumedOaWorks.add(matchedOaWork);
         const oaDetails = await extractOaWorkDetails(matchedOaWork);
         const oaVenueIsRepo = oaDetails.sourceType === "repository" || /\b(?:arxiv|biorxiv|medrxiv|hal\s|pubmed\s+central|europe\s+pmc|citeseerx|zenodo)\b/i.test(
           oaDetails.venue || ""
         );
-        const cleanGsVenue = cleanVenueName(gsPub.venueText || "");
+        const cleanGsVenue = cleanVenueName(
+          gsDetail?.venue || crossref?.venue || gsPub.venueText || ""
+        );
         const venue = cleanVenueName(
           !oaVenueIsRepo && oaDetails.venue && oaDetails.venue !== "Academic Venue" ? oaDetails.venue : cleanGsVenue && cleanGsVenue !== "Academic Venue" && !cleanGsVenue.endsWith("...") ? cleanGsVenue : oaDetails.venue || cleanGsVenue || "Academic Venue"
         );
-        const year = gsPub.year || oaDetails.year || 0;
+        const year = gsPub.year || oaDetails.year || crossref?.year || gsDetail?.year || 0;
         const citations = gsPub.citations;
         if (shouldExcludeNonPaperRecord({
           title: gsPub.title,
@@ -8730,7 +9598,37 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         })) {
           continue;
         }
-        const srcMetrics = (oaDetails.sourceId ? sourceMetricsCache.get(oaDetails.sourceId) : void 0) || officialSourceByNameCache.get(venue.toLowerCase());
+        const oaSourceIssns = [];
+        if (matchedOaWork.primary_location?.source?.issn_l) {
+          oaSourceIssns.push(String(matchedOaWork.primary_location.source.issn_l));
+        }
+        if (Array.isArray(matchedOaWork.primary_location?.source?.issn)) {
+          oaSourceIssns.push(
+            ...matchedOaWork.primary_location.source.issn.map((x) => String(x))
+          );
+        }
+        if (crossref?.issns) oaSourceIssns.push(...crossref.issns);
+        const scimagoDirect = scimagoSjrIndex.lookup({
+          venue,
+          issns: oaSourceIssns
+        });
+        const cachedSrcMetrics = (oaDetails.sourceId ? sourceMetricsCache.get(oaDetails.sourceId) : void 0) || officialSourceByNameCache.get(venue.toLowerCase());
+        const srcMetrics = scimagoDirect ? {
+          ...cachedSrcMetrics || {
+            id: oaDetails.sourceId || `SCIMAGO:${scimagoDirect.issns[0] || venue}`,
+            display_name: scimagoDirect.title,
+            worksCount: 0
+          },
+          type: scimagoDirect.type,
+          issn_l: scimagoDirect.issns[0] || cachedSrcMetrics?.issn_l || null,
+          issns: scimagoDirect.issns.length > 0 ? scimagoDirect.issns : cachedSrcMetrics?.issns || oaSourceIssns,
+          is_core: true,
+          twoYrMeanCitedness: scimagoDirect.cites2yr,
+          hIndex: scimagoDirect.hIndex,
+          scimagoQuartile: scimagoDirect.quartile,
+          scimagoType: scimagoDirect.type,
+          scimagoSjr: scimagoDirect.sjr
+        } : cachedSrcMetrics;
         const effectiveSourceType = oaVenueIsRepo ? "" : oaDetails.sourceType;
         const type = classifyPublicationType(
           effectiveSourceType,
@@ -8743,7 +9641,8 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
           venue,
           srcMetrics
         );
-        const paperUrl = oaDetails.landingPageUrl || gsPub.scholarUrl || `https://scholar.google.com/scholar?q=${encodeURIComponent(
+        const effectiveCoAuthors = oaDetails.coAuthors.length > 0 ? oaDetails.coAuthors : parseScholarCoAuthors(gsDetail?.authorsText || gsPub.authorsText);
+        const paperUrl = oaDetails.landingPageUrl || crossref?.url || gsPub.scholarUrl || `https://scholar.google.com/scholar?q=${encodeURIComponent(
           gsPub.title
         )}`;
         const gsKey = normalizeTitleDedup(gsPub.title);
@@ -8758,42 +9657,132 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
           type,
           authorshipRole: oaDetails.authorshipRole,
           openAccess: oaDetails.openAccess,
-          doi: oaDetails.doi,
+          doi: oaDetails.doi || crossref?.doi,
           url: paperUrl,
-          coAuthors: oaDetails.coAuthors,
+          coAuthors: effectiveCoAuthors,
           authorAffiliation: oaDetails.authorAffiliation,
-          impactFactor: getJournalImpactFactor(
+          impactFactor: quartile !== "Unranked" ? getJournalImpactFactor(
             venue,
             type,
             srcMetrics?.twoYrMeanCitedness
-          )
+          ) : void 0
         });
       } else {
-        const crossref = allowPerPaperCrossref ? await queryCrossrefWorkByTitle(gsPub.title) : null;
         const cleanVenue = cleanVenueName(
-          crossref?.venue || gsPub.venueText || "Academic Venue"
+          crossref?.venue || gsDetail?.venue || gsPub.venueText || "Academic Venue"
         );
         if (shouldExcludeNonPaperRecord({
           title: gsPub.title,
           venue: cleanVenue,
           workType: crossref?.workType,
           citations: gsPub.citations,
-          year: gsPub.year || crossref?.year || 0,
+          year: gsPub.year || crossref?.year || gsDetail?.year || 0,
           fromGoogleScholar: true
         })) {
           continue;
         }
-        const coAuthors = parseScholarCoAuthors(gsPub.authorsText);
+        let coAuthors;
+        let authorshipRole = detectFirstAuthorFromGsText(
+          gsDetail?.authorsText || gsPub.authorsText,
+          targetName,
+          isSameResearcherName2
+        );
+        if (crossref?.authors && crossref.authors.length > 0) {
+          if (isSameResearcherName2(crossref.authors[0].name, targetName)) {
+            authorshipRole = "First Author";
+          }
+          coAuthors = [];
+          const seenCrNames = /* @__PURE__ */ new Set();
+          for (const crAuth of crossref.authors) {
+            if (!crAuth.name || isSameResearcherName2(crAuth.name, targetName)) {
+              continue;
+            }
+            const lower = crAuth.name.toLowerCase().trim();
+            if (seenCrNames.has(lower)) continue;
+            seenCrNames.add(lower);
+            const words = lower.replace(/[^a-z\s-]/g, " ").split(/\s+/).filter(Boolean);
+            const abbrev = words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : "";
+            const knownEntry = knownCoAuthorByName.get(lower) || (abbrev ? knownCoAuthorByName.get(abbrev) : void 0);
+            let matchedInst = matchAuthorToSidebar(crAuth.name) || knownEntry?.mapped;
+            if (!matchedInst && crAuth.affiliations.length > 0) {
+              const rawAffInfo = extractInstitutionFromRawAffiliations(
+                crAuth.affiliations,
+                void 0
+              );
+              if (rawAffInfo?.institutionName && rawAffilFallbackLookups < 10) {
+                rawAffilFallbackLookups++;
+                const resolved = await resolveInstitutionFromOfficialSources(
+                  rawAffInfo.institutionName,
+                  rawAffInfo.countryCode || "",
+                  void 0,
+                  geoCache
+                );
+                if (resolved.universityId !== "unlisted") {
+                  matchedInst = resolved;
+                }
+              }
+            }
+            const colMeta = lookupColleagueAvatarMeta(
+              crAuth.name,
+              matchedInst?.countryCode || homeMapped.countryCode
+            );
+            const resolvedUserId = colMeta?.userId || knownEntry?.scholarUserId;
+            const resolvedOrcid = crAuth.orcid || knownEntry?.orcid;
+            if (matchedInst) {
+              coAuthors.push({
+                name: crAuth.name,
+                ...matchedInst,
+                isHomeInstitution: matchedInst.universityId === homeMapped.universityId,
+                ...resolvedOrcid ? { orcid: resolvedOrcid } : {},
+                ...resolvedUserId ? { scholarUserId: resolvedUserId } : {}
+              });
+            } else {
+              coAuthors.push({
+                name: crAuth.name,
+                universityId: "unlisted",
+                universityName: "Independent / Unlisted",
+                city: "Unlisted",
+                country: "Unlisted",
+                countryCode: "UN",
+                continent: "Asia",
+                lat: 0,
+                lng: 0,
+                isHomeInstitution: false,
+                ...resolvedOrcid ? { orcid: resolvedOrcid } : {},
+                ...resolvedUserId ? { scholarUserId: resolvedUserId } : {}
+              });
+            }
+          }
+        } else {
+          coAuthors = parseScholarCoAuthors(
+            gsDetail?.authorsText || gsPub.authorsText
+          );
+        }
         const type = classifyPublicationType(
           "",
           crossref?.workType || "",
           cleanVenue,
           gsPub.title
         );
-        const srcMetrics = officialSourceByNameCache.get(cleanVenue.toLowerCase()) || (allowPerPaperCrossref && (type === "Journal" || type === "Review") ? await resolveOfficialJournalMetricsByVenue(
-          cleanVenue,
-          crossref?.issn
-        ) : void 0);
+        const scimagoDirect = scimagoSjrIndex.lookup({
+          venue: cleanVenue,
+          issns: crossref?.issns || (crossref?.issn ? [crossref.issn] : void 0)
+        });
+        const srcMetrics = scimagoDirect ? {
+          id: scimagoDirect.issns[0] ? `SCIMAGO:${scimagoDirect.issns[0]}` : `SCIMAGO:${cleanVenue.toLowerCase()}`,
+          display_name: scimagoDirect.title,
+          type: scimagoDirect.type,
+          issn_l: scimagoDirect.issns[0] || crossref?.issn || null,
+          issns: scimagoDirect.issns.length > 0 ? scimagoDirect.issns : crossref?.issns || [],
+          is_in_doaj: false,
+          is_core: true,
+          twoYrMeanCitedness: scimagoDirect.cites2yr,
+          hIndex: scimagoDirect.hIndex,
+          worksCount: 0,
+          scimagoQuartile: scimagoDirect.quartile,
+          scimagoType: scimagoDirect.type,
+          scimagoSjr: scimagoDirect.sjr
+        } : officialSourceByNameCache.get(cleanVenue.toLowerCase());
         const quartile = classifyQuartileFromOfficialMetrics(
           type,
           cleanVenue,
@@ -8807,25 +9796,21 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         finalPublications.push({
           id: `gs-${gIdx}`,
           title: gsPub.title,
-          year: gsPub.year || crossref?.year || 0,
+          year: gsPub.year || crossref?.year || gsDetail?.year || 0,
           citations: gsPub.citations,
           venue: cleanVenue,
           quartile,
           type,
-          authorshipRole: detectFirstAuthorFromGsText(
-            gsPub.authorsText,
-            targetName,
-            isSameResearcherName2
-          ),
+          authorshipRole,
           openAccess: Boolean(srcMetrics?.is_in_doaj),
           doi: crossref?.doi,
           url: paperUrl,
           coAuthors,
-          impactFactor: getJournalImpactFactor(
+          impactFactor: quartile !== "Unranked" ? getJournalImpactFactor(
             cleanVenue,
             type,
             srcMetrics?.twoYrMeanCitedness
-          )
+          ) : void 0
         });
       }
     }
@@ -9694,7 +10679,7 @@ async function fetchScholarAvatarWithQueue(scholarUserId) {
     return { contentType: cached.contentType, buffer: cached.buffer };
   }
   const negTs = negativeScholarPhotoCache.get(cleanId);
-  if (negTs && Date.now() - negTs < 2 * 60 * 60 * 1e3) {
+  if (negTs && Date.now() - negTs < 15 * 60 * 1e3) {
     return null;
   }
   const existingInflight = inflightAvatarPromises.get(cleanId);
@@ -9704,55 +10689,100 @@ async function fetchScholarAvatarWithQueue(scholarUserId) {
   const taskPromise = (async () => {
     await acquireScholarAvatarSlot();
     try {
-      const candidateUrls = [
+      const candidateUrls = [];
+      const seenUrls = /* @__PURE__ */ new Set();
+      const pushUrl = (u) => {
+        if (!u || seenUrls.has(u)) return;
+        seenUrls.add(u);
+        candidateUrls.push(u);
+      };
+      const extractedCached = scholarExtractedPhotoUrlsCache.get(cleanId);
+      const hasFreshHtmlExtraction = Boolean(extractedCached) && Date.now() - (extractedCached?.timestamp || 0) < 6 * 60 * 60 * 1e3;
+      if (hasFreshHtmlExtraction && extractedCached?.isExplicitDefault) {
+        negativeScholarPhotoCache.set(cleanId, Date.now());
+        return null;
+      }
+      if (extractedCached?.urls?.length) {
+        for (const u of extractedCached.urls) {
+          pushUrl(u);
+        }
+      }
+      pushUrl(
         `https://scholar.googleusercontent.com/citations?view_op=medium_photo&user=${encodeURIComponent(
           cleanId
-        )}`,
+        )}`
+      );
+      pushUrl(
         `https://scholar.googleusercontent.com/citations?view_op=view_photo&user=${encodeURIComponent(
           cleanId
         )}`
-      ];
+      );
+      pushUrl(
+        `https://scholar.googleusercontent.com/citations?view_op=small_photo&user=${encodeURIComponent(
+          cleanId
+        )}`
+      );
+      pushUrl(
+        `https://scholar.google.com/citations?view_op=view_photo&user=${encodeURIComponent(
+          cleanId
+        )}`
+      );
+      let allConfirmedDefault = candidateUrls.length > 0;
       for (const gsCdnUrl of candidateUrls) {
         for (let attempt = 0; attempt < 2; attempt++) {
-          const res = await fetchStaticImageBuffer(gsCdnUrl, true, 4200);
-          if (res && res.status === 200 && res.buffer.length > 200) {
+          const res = await fetchScholarPhotoBuffer(
+            gsCdnUrl,
+            3400,
+            attempt === 1
+          );
+          if (res && res.status === 200 && res.buffer.length > 250) {
             avatarBufferCache.set(cleanId, {
               contentType: res.contentType,
               buffer: res.buffer,
               timestamp: Date.now()
             });
+            negativeScholarPhotoCache.delete(cleanId);
             return { contentType: res.contentType, buffer: res.buffer };
           }
-          if (res && res.status && res.status >= 300 && res.status < 400 && res.location) {
-            if (res.location.includes("avatar_scholar")) {
-              negativeScholarPhotoCache.set(cleanId, Date.now());
-              return null;
-            }
-            const resolvedRedirectUrl = new URL(
-              res.location,
-              gsCdnUrl
-            ).toString();
-            const redirRes = await fetchStaticImageBuffer(
-              resolvedRedirectUrl,
-              false,
-              4200
-            );
-            if (redirRes && redirRes.status === 200 && redirRes.buffer.length > 200) {
-              avatarBufferCache.set(cleanId, {
-                contentType: redirRes.contentType,
-                buffer: redirRes.buffer,
-                timestamp: Date.now()
-              });
-              return {
-                contentType: redirRes.contentType,
-                buffer: redirRes.buffer
-              };
-            }
+          if (res?.isDefaultAvatar) {
+            break;
           }
+          allConfirmedDefault = false;
           if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 200));
+            await new Promise((r) => setTimeout(r, 140));
           }
         }
+      }
+      if (!hasFreshHtmlExtraction) {
+        const profileHtml = await fetchScholarPageHtml(
+          `https://scholar.google.com/citations?user=${encodeURIComponent(
+            cleanId
+          )}&hl=en`,
+          true
+        );
+        if (profileHtml) {
+          const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
+          if (extracted.isExplicitDefault) {
+            negativeScholarPhotoCache.set(cleanId, Date.now());
+            return null;
+          }
+          for (const extraUrl of extracted.urls) {
+            if (seenUrls.has(extraUrl)) continue;
+            seenUrls.add(extraUrl);
+            const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
+            if (res && res.status === 200 && res.buffer.length > 250) {
+              avatarBufferCache.set(cleanId, {
+                contentType: res.contentType,
+                buffer: res.buffer,
+                timestamp: Date.now()
+              });
+              negativeScholarPhotoCache.delete(cleanId);
+              return { contentType: res.contentType, buffer: res.buffer };
+            }
+          }
+        }
+      } else if (allConfirmedDefault) {
+        negativeScholarPhotoCache.set(cleanId, Date.now());
       }
       return null;
     } finally {
@@ -10211,11 +11241,11 @@ function enrichAndPrewarmProfileCoAuthors(publications) {
   }, 10);
   return enriched;
 }
-var SCHOLAR_CLAIMS_FILE = path3.resolve(process.cwd(), "src/data/scholarClaims.json");
+var SCHOLAR_CLAIMS_FILE = path4.resolve(process.cwd(), "src/data/scholarClaims.json");
 var scholarClaimsData = { claims: {}, users: {} };
 try {
-  if (fs3.existsSync(SCHOLAR_CLAIMS_FILE)) {
-    const raw = fs3.readFileSync(SCHOLAR_CLAIMS_FILE, "utf-8");
+  if (fs4.existsSync(SCHOLAR_CLAIMS_FILE)) {
+    const raw = fs4.readFileSync(SCHOLAR_CLAIMS_FILE, "utf-8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       scholarClaimsData.claims = parsed.claims || {};
@@ -10229,7 +11259,7 @@ try {
 function persistScholarClaimsToDisk() {
   try {
     if (process.env.VERCEL || process.env.READ_ONLY_FS === "true") return;
-    fs3.writeFileSync(
+    fs4.writeFileSync(
       SCHOLAR_CLAIMS_FILE,
       JSON.stringify(scholarClaimsData, null, 2),
       "utf-8"
@@ -10287,7 +11317,7 @@ function getOrcidStore() {
   }
   return _orcidStore;
 }
-var SOCIAL_STORE_FILE = path3.resolve(process.cwd(), "src/data/scholarSocial.json");
+var SOCIAL_STORE_FILE = path4.resolve(process.cwd(), "src/data/scholarSocial.json");
 var _socialStore = null;
 function getSocialStore() {
   if (!_socialStore) {
@@ -10308,8 +11338,9 @@ function getSocialStore() {
   }
   return _socialStore;
 }
-var DEPARTMENTS_STORE_FILE = path3.resolve(process.cwd(), "src/data/departmentsStore.json");
+var DEPARTMENTS_STORE_FILE = path4.resolve(process.cwd(), "src/data/departmentsStore.json");
 var _departmentStore = null;
+var _preRegisteredDeptsPromise = null;
 function getDepartmentStore() {
   if (!_departmentStore) {
     _departmentStore = new DepartmentStore({
@@ -10319,6 +11350,30 @@ function getDepartmentStore() {
     });
   }
   return _departmentStore;
+}
+async function ensurePreRegisteredDepartments() {
+  if (_preRegisteredDeptsPromise) return _preRegisteredDeptsPromise;
+  _preRegisteredDeptsPromise = (async () => {
+    const store = getDepartmentStore();
+    try {
+      const existingDepts = await store.listDepartments();
+      const existingKeys = new Set(
+        existingDepts.map(
+          (d) => `${d.universityName.trim().toLowerCase()}::${d.departmentName.trim().toLowerCase()}`
+        )
+      );
+      for (const seed of PRE_REGISTERED_DEPARTMENTS) {
+        const key = `${seed.universityName.trim().toLowerCase()}::${seed.departmentName.trim().toLowerCase()}`;
+        if (!existingKeys.has(key)) {
+          await store.createDepartment(seed);
+          existingKeys.add(key);
+        }
+      }
+    } catch (err) {
+      console.warn("[DepartmentStore] Pre-registration check skipped:", err);
+    }
+  })();
+  return _preRegisteredDeptsPromise;
 }
 function buildWorksDigestFromProfile(profile) {
   const cleanId = String(profile.scholarUserId || "").trim();
@@ -11692,6 +12747,9 @@ function sendDepartmentError(res, err) {
 app.get("/api/scholar/search", async (req, res) => {
   try {
     const q = String(req.query.q || "").trim().toLowerCase();
+    if (q) {
+      await ensurePreRegisteredDepartments();
+    }
     const [digests, departments] = await Promise.all([
       getSocialStore().listResearcherWorksDigests(),
       q ? getDepartmentStore().listDepartments(q) : Promise.resolve([])
@@ -11774,6 +12832,7 @@ app.get("/api/scholar/search", async (req, res) => {
 });
 app.get("/api/departments", async (req, res) => {
   try {
+    await ensurePreRegisteredDepartments();
     const q = String(req.query.q || "").trim();
     const departments = await getDepartmentStore().listDepartments(q);
     res.json({ departments });
@@ -11903,6 +12962,7 @@ app.post("/api/departments", async (req, res) => {
 });
 app.get("/api/departments/:departmentId", async (req, res) => {
   try {
+    await ensurePreRegisteredDepartments();
     const departmentId = String(req.params.departmentId || "").trim();
     const forceRefresh = req.query.refresh === "1";
     const [sessionUser, dept] = await Promise.all([
@@ -12190,6 +13250,12 @@ app.get("/api/scholar/avatar", async (req, res) => {
       cacheAndSend(gsImg);
       return;
     }
+    const extractedMeta = scholarExtractedPhotoUrlsCache.get(effectiveUserId);
+    if (extractedMeta && !extractedMeta.isExplicitDefault && extractedMeta.urls[0] && !isDefaultScholarPlaceholderUrl(extractedMeta.urls[0])) {
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      res.redirect(302, extractedMeta.urls[0]);
+      return;
+    }
   }
   if (orcidParam || nameKey) {
     const resolvedPhoto = await resolveCoAuthorPhotoBuffer({
@@ -12350,9 +13416,10 @@ app.get("/api/scholar/analyze", async (req, res) => {
     return;
   }
   try {
-    const resolvedId = isValidScholarId(userId) ? userId : queryName ? await resolveGoogleScholarIdByName(queryName) || userId : userId;
+    const hasRealUserId = isValidScholarId(userId) && !isDerivedNameSlug(userId, queryName);
+    const resolvedId = hasRealUserId ? userId : queryName ? await resolveGoogleScholarIdByName(queryName) || "" : userId;
     const finalResult = await buildLiveResearcherProfile(
-      resolvedId || userId,
+      resolvedId,
       queryName
     );
     if (!finalResult) {
@@ -12386,6 +13453,9 @@ app.get("/api/scholar/analyze", async (req, res) => {
 });
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3e3;
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API endpoint not found." });
+  });
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -12394,10 +13464,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path3.join(process.cwd(), "dist");
+    const distPath = path4.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*all", (_req, res) => {
-      res.sendFile(path3.join(distPath, "index.html"));
+      res.sendFile(path4.join(distPath, "index.html"));
     });
   }
   if (!process.env.VERCEL) {
