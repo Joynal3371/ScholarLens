@@ -7,12 +7,17 @@ import {
   CheckCircle2,
   RotateCcw,
   Link2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   AUTHORIZED_BRIDGE_ORIGIN,
   signInWithGoogleAccount,
+  signInWithGoogleIdToken,
   updateCustomUserProfile,
 } from '../firebase';
+import type { User } from 'firebase/auth';
+import type { StoredUserProfileData } from '../firebase';
 import { parseStrictGoogleScholarProfileInput } from '../utils/scholarAnalytics';
 
 export interface AuthenticatedResearcher {
@@ -60,10 +65,17 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   const [resendCooldown, setResendCooldown] = useState(0);
 
   const [error, setError] = useState<string | null>(null);
+  const [unauthorizedHostname, setUnauthorizedHostname] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const scholarInputRef = useRef<HTMLInputElement | null>(null);
   const authCompletedRef = useRef(false);
+  const pendingGoogleScholarRef = useRef<{
+    trimmed: string;
+    scholarUserId: string;
+    scholarUrl: string;
+  } | null>(null);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -76,7 +88,10 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     authCompletedRef.current = false;
+    pendingGoogleScholarRef.current = null;
     setError(externalError || null);
+    setUnauthorizedHostname(null);
+    setCopiedDomain(false);
     setSuccessMessage(null);
     setIsGoogleLoading(false);
     setIsOrcidOAuthLoading(false);
@@ -127,6 +142,33 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       if (!isAllowed) return;
       const data = event.data;
       if (!data) return;
+
+      if (data.type === 'GOOGLE_BRIDGE_AUTH_SUCCESS' && typeof data.idToken === 'string' && data.idToken) {
+        const pendingScholar = pendingGoogleScholarRef.current;
+        if (!pendingScholar || authCompletedRef.current) return;
+        setError(null);
+        setUnauthorizedHostname(null);
+        setIsGoogleLoading(true);
+        try {
+          const { user, profile } = await signInWithGoogleIdToken(data.idToken);
+          await finalizeGoogleFirebaseUser(user, profile, pendingScholar);
+        } catch (err: unknown) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Could not complete Google sign-in.'
+          );
+        } finally {
+          setIsGoogleLoading(false);
+        }
+        return;
+      }
+
+      if (data.type === 'GOOGLE_BRIDGE_AUTH_ERROR') {
+        setIsGoogleLoading(false);
+        setError(data.error || 'Google sign-in was cancelled.');
+        return;
+      }
 
       if (data.type === 'ORCID_AUTH_SUCCESS') {
         if (event.origin !== window.location.origin) return;
@@ -209,9 +251,112 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
     };
   };
 
+  const finalizeGoogleFirebaseUser = async (
+    user: User,
+    profile: StoredUserProfileData,
+    scholarInfo: {
+      trimmed: string;
+      scholarUserId: string;
+      scholarUrl: string;
+    }
+  ) => {
+    const firebaseIdToken = await user.getIdToken();
+    const resolvedName =
+      profile.displayName || user.displayName || user.email || 'Researcher';
+    const resolvedPhoto = profile.photoURL || user.photoURL || '';
+
+    try {
+      await updateCustomUserProfile(
+        user.uid,
+        resolvedName,
+        resolvedPhoto,
+        scholarInfo.scholarUrl
+      );
+    } catch {
+      // Best-effort Firestore profile sync; session fallback preserves Scholar ID
+    }
+
+    let sessionUser: AuthenticatedResearcher = {
+      uid: user.uid,
+      name: resolvedName,
+      emailOrId: user.email || user.uid,
+      photoURL: resolvedPhoto,
+      scholarUrl: scholarInfo.scholarUrl,
+      scholarUserId: scholarInfo.scholarUserId,
+      verified: Boolean(user.emailVerified),
+      provider: 'google',
+    };
+
+    const resp = await fetch('/api/auth/google-session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idToken: firebaseIdToken,
+        scholarInput: scholarInfo.trimmed,
+      }),
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data?.user) {
+        sessionUser = {
+          ...(data.user as AuthenticatedResearcher),
+          scholarUrl:
+            (data.user as AuthenticatedResearcher).scholarUrl ||
+            scholarInfo.scholarUrl,
+          scholarUserId:
+            (data.user as AuthenticatedResearcher).scholarUserId ||
+            scholarInfo.scholarUserId,
+        };
+      }
+    }
+
+    if (!authCompletedRef.current) {
+      authCompletedRef.current = true;
+      onAuthenticated(sessionUser);
+    }
+  };
+
+  const launchGoogleBridgePopup = (scholarInfo: {
+    trimmed: string;
+    scholarUserId: string;
+    scholarUrl: string;
+  }): boolean => {
+    pendingGoogleScholarRef.current = scholarInfo;
+    const width = 520;
+    const height = 640;
+    const left = window.screenX + Math.max(0, (window.outerWidth - width) / 2);
+    const top = window.screenY + Math.max(0, (window.outerHeight - height) / 2);
+    const bridgeUrl = `${AUTHORIZED_BRIDGE_ORIGIN}/?googleAuthBridge=1&openerOrigin=${encodeURIComponent(
+      window.location.origin
+    )}`;
+    const popup = window.open(
+      bridgeUrl,
+      'scholarlens_google_auth_bridge',
+      `width=${width},height=${height},left=${left},top=${top}`
+    );
+    if (!popup || popup.closed) {
+      return false;
+    }
+
+    setIsGoogleLoading(true);
+    const pollClosed = window.setInterval(() => {
+      if (!popup.closed) return;
+      window.clearInterval(pollClosed);
+      window.setTimeout(() => {
+        if (!authCompletedRef.current) {
+          setIsGoogleLoading(false);
+          setUnauthorizedHostname(window.location.hostname);
+        }
+      }, 350);
+    }, 400);
+    return true;
+  };
+
   const handleContinueWithGoogle = async () => {
     authCompletedRef.current = false;
     setError(null);
+    setUnauthorizedHostname(null);
     setSuccessMessage(null);
 
     const scholarCheck = validateRequiredScholarInput();
@@ -223,79 +368,38 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       return;
     }
 
+    const scholarInfo = {
+      trimmed: scholarCheck.trimmed,
+      scholarUserId: scholarCheck.scholarUserId,
+      scholarUrl: scholarCheck.scholarUrl,
+    };
+    pendingGoogleScholarRef.current = scholarInfo;
+
     setIsGoogleLoading(true);
+    let openedBridge = false;
     try {
       const { user, profile } = await signInWithGoogleAccount();
-      const firebaseIdToken = await user.getIdToken();
-      const resolvedName =
-        profile.displayName || user.displayName || user.email || 'Researcher';
-      const resolvedPhoto = profile.photoURL || user.photoURL || '';
-
-      try {
-        await updateCustomUserProfile(
-          user.uid,
-          resolvedName,
-          resolvedPhoto,
-          scholarCheck.scholarUrl
-        );
-      } catch {
-        // Best-effort Firestore profile sync; session fallback preserves Scholar ID
-      }
-
-      let sessionUser: AuthenticatedResearcher = {
-        uid: user.uid,
-        name: resolvedName,
-        emailOrId: user.email || user.uid,
-        photoURL: resolvedPhoto,
-        scholarUrl: scholarCheck.scholarUrl,
-        scholarUserId: scholarCheck.scholarUserId,
-        verified: Boolean(user.emailVerified),
-        provider: 'google',
-      };
-
-      const resp = await fetch('/api/auth/google-session', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idToken: firebaseIdToken,
-          scholarInput: scholarCheck.trimmed,
-        }),
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        if (data?.user) {
-          sessionUser = {
-            ...(data.user as AuthenticatedResearcher),
-            scholarUrl:
-              (data.user as AuthenticatedResearcher).scholarUrl ||
-              scholarCheck.scholarUrl,
-            scholarUserId:
-              (data.user as AuthenticatedResearcher).scholarUserId ||
-              scholarCheck.scholarUserId,
-          };
-        }
-      }
-
-      if (!authCompletedRef.current) {
-        authCompletedRef.current = true;
-        onAuthenticated(sessionUser);
-      }
+      await finalizeGoogleFirebaseUser(user, profile, scholarInfo);
     } catch (err: any) {
       const code = String(err?.code || '');
       if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
-        setError('Google popup was blocked. You can continue with Email verification code below.');
-        setAuthMethod('email');
+        setError('Google popup was blocked by your browser. Allow popups or sign in with Email Code.');
       } else if (code === 'auth/unauthorized-domain') {
-        setError('Google sign-in is unavailable on this domain. Please sign in with Email verification code below.');
-        setAuthMethod('email');
+        if (window.location.origin !== AUTHORIZED_BRIDGE_ORIGIN) {
+          openedBridge = launchGoogleBridgePopup(scholarInfo);
+        }
+        if (!openedBridge) {
+          setUnauthorizedHostname(window.location.hostname);
+        }
       } else if (code === 'auth/popup-closed-by-user') {
         setError('Google sign-in was cancelled.');
       } else {
-        setError(err instanceof Error ? err.message : 'Google sign-in failed. Try Email verification below.');
+        setError(err instanceof Error ? err.message : 'Google sign-in failed. Try Email Code instead.');
       }
     } finally {
-      setIsGoogleLoading(false);
+      if (!openedBridge) {
+        setIsGoogleLoading(false);
+      }
     }
   };
 
@@ -755,6 +859,65 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           <div className="flex items-center gap-2 text-xs text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] rounded-lg px-3 py-2">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#0F766E]" />
             <span>{successMessage}</span>
+          </div>
+        )}
+
+        {unauthorizedHostname && !error && (
+          <div className="space-y-2 text-xs text-slate-700 bg-[#F8FAFC] border border-[#DCE3EE] rounded-lg px-3 py-2.5">
+            <p className="font-semibold text-[#0B1120]">
+              Authorize this preview domain in Firebase
+            </p>
+            <p className="text-[11px] leading-relaxed text-slate-600">
+              Add this hostname under Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains for <span className="font-mono font-medium text-[#0B1120]">scholarlens-analytics</span>:
+            </p>
+            <div className="flex items-center gap-1.5">
+              <code className="flex-1 truncate px-2 py-1 text-[10px] font-mono bg-white border border-[#DCE3EE] rounded text-[#0B1120]">
+                {unauthorizedHostname}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(unauthorizedHostname);
+                  setCopiedDomain(true);
+                  window.setTimeout(() => setCopiedDomain(false), 1800);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#0B1120] bg-white hover:bg-[#F1F5F9] border border-[#DCE3EE] rounded transition-colors cursor-pointer shrink-0"
+              >
+                {copiedDomain ? (
+                  <>
+                    <Check className="w-3 h-3 text-[#0F766E]" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="flex items-center justify-between pt-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setUnauthorizedHostname(null);
+                  setAuthMethod('email');
+                }}
+                className="text-[#1E3A8A] font-semibold hover:underline cursor-pointer"
+              >
+                Use Email Code now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUnauthorizedHostname(null);
+                  void handleContinueWithGoogle();
+                }}
+                className="text-slate-600 hover:text-[#0B1120] font-medium cursor-pointer"
+              >
+                Try again
+              </button>
+            </div>
           </div>
         )}
 

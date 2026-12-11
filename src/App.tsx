@@ -240,22 +240,68 @@ export default function App() {
     }
 
     if (params.get('googleAuthBridge') === '1' && window.opener) {
-      import('./firebase').then(async ({ signInWithGoogleAccount }) => {
+      const requestedOrigin = params.get('openerOrigin') || '';
+      const isTrustedOpenerOrigin = (origin: string): boolean => {
+        if (!origin) return false;
         try {
-          const { user, profile, idToken } = await signInWithGoogleAccount();
-          window.opener.postMessage(
-            {
-              type: 'GOOGLE_BRIDGE_AUTH_SUCCESS',
-              idToken,
-              uid: user.uid,
-              name: profile.displayName || user.displayName || user.email,
-              email: user.email,
-              photoURL: profile.photoURL || user.photoURL || '',
-            },
-            '*'
+          const parsed = new URL(origin);
+          const host = parsed.hostname.toLowerCase();
+          return (
+            origin === window.location.origin ||
+            host === 'scholarlens-analytics.vercel.app' ||
+            host === 'scholarlens-analytics.firebaseapp.com' ||
+            host.endsWith('.run.app') ||
+            host === 'localhost' ||
+            host === '127.0.0.1'
           );
-          window.close();
         } catch {
+          return false;
+        }
+      };
+      const targetOrigin = isTrustedOpenerOrigin(requestedOrigin)
+        ? requestedOrigin
+        : '*';
+
+      import('./firebase').then(async ({ completeGoogleAuthBridgeRedirect, startGoogleAuthBridgeRedirect }) => {
+        try {
+          const redirectResult = await completeGoogleAuthBridgeRedirect();
+          if (redirectResult?.idToken) {
+            window.opener.postMessage(
+              {
+                type: 'GOOGLE_BRIDGE_AUTH_SUCCESS',
+                idToken: redirectResult.idToken,
+                uid: redirectResult.user.uid,
+                name:
+                  redirectResult.profile.displayName ||
+                  redirectResult.user.displayName ||
+                  redirectResult.user.email,
+                email: redirectResult.user.email,
+                photoURL:
+                  redirectResult.profile.photoURL ||
+                  redirectResult.user.photoURL ||
+                  '',
+              },
+              targetOrigin
+            );
+            window.close();
+            return;
+          }
+          await startGoogleAuthBridgeRedirect();
+        } catch (err: unknown) {
+          try {
+            window.opener.postMessage(
+              {
+                type: 'GOOGLE_BRIDGE_AUTH_ERROR',
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : 'Google sign-in could not be completed.',
+              },
+              targetOrigin
+            );
+          } catch {
+            // Ignore postMessage failure
+          }
           window.close();
         }
       });
