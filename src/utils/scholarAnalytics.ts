@@ -243,20 +243,22 @@ export const AUTHORITATIVE_JOURNAL_IMPACT_FACTORS: Record<string, number> = {
 };
 
 /**
- * Authoritative Journal Quartile Catalog (Clarivate JCR SCIE/SSCI & Scopus).
- * Provides grounded, official quartiles for widely-indexed scientific venues.
+ * Authoritative Journal Quartile Catalog (Official SCImago SJR 2025 / Scopus).
+ * Strictly exact-matched (never prefix-matched) to prevent cross-journal contamination.
  */
 export const AUTHORITATIVE_JOURNAL_QUARTILES: Record<string, Quartile> = {
-  // Q1 Journals
+  // Q1 Journals (Official SCImago SJR 2025)
   'nature': 'Q1',
   'science': 'Q1',
   'nature communications': 'Q1',
   'science advances': 'Q1',
   'pnas': 'Q1',
   'proceedings of the national academy of sciences': 'Q1',
+  'proceedings of the national academy of sciences of the united states of america': 'Q1',
   'neuron': 'Q1',
   'jama': 'Q1',
   'the lancet': 'Q1',
+  'lancet': 'Q1',
   'nature reviews neuroscience': 'Q1',
   'nature reviews. neuroscience': 'Q1',
   'nature biomedical engineering': 'Q1',
@@ -271,13 +273,11 @@ export const AUTHORITATIVE_JOURNAL_QUARTILES: Record<string, Quartile> = {
   'neural networks': 'Q1',
   'journal of machine learning research': 'Q1',
   'neural computation': 'Q1',
-  'advances in neural information processing systems': 'Q1',
   'cognitive science': 'Q1',
   'trends in cognitive sciences': 'Q1',
   'communications of the acm': 'Q1',
   'artificial intelligence': 'Q1',
   'ieee signal processing magazine': 'Q1',
-  'materials': 'Q1',
   'materials & design': 'Q1',
   'materials and design': 'Q1',
   'polymer testing': 'Q1',
@@ -332,15 +332,27 @@ export const AUTHORITATIVE_JOURNAL_QUARTILES: Record<string, Quartile> = {
   'data in brief': 'Q1',
   'results in engineering': 'Q1',
   'psychological review': 'Q1',
+  'ieee access': 'Q1',
+  'sustainability': 'Q1',
+  'energy reports': 'Q1',
+  'international journal of thermofluids': 'Q1',
+  'sensors': 'Q1',
+  'plos one': 'Q1',
+  'scientific reports': 'Q1',
+  'heliyon': 'Q1',
+  'frontiers in plant science': 'Q1',
+  'ieee/acm transactions on audio speech and language processing': 'Q1',
+  'cognition': 'Q1',
+  'topics in cognitive science': 'Q1',
+  'physica d nonlinear phenomena': 'Q1',
+  'array': 'Q1',
+  'statistics in medicine': 'Q1',
 
-  // Q2 Journals
+  // Q2 Journals (Official SCImago SJR 2025)
+  'materials': 'Q2',
   'biomedical materials': 'Q2',
   'coatings': 'Q2',
-  'ieee access': 'Q2',
-  'sustainability': 'Q2',
-  'energy reports': 'Q2',
   'vehicles': 'Q2',
-  'international journal of thermofluids': 'Q2',
   'wind energy': 'Q2',
   'energy science & engineering': 'Q2',
   'physica scripta': 'Q2',
@@ -349,59 +361,67 @@ export const AUTHORITATIVE_JOURNAL_QUARTILES: Record<string, Quartile> = {
   'symmetry': 'Q2',
   'electronics': 'Q2',
   'applied sciences': 'Q2',
-  'sensors': 'Q2',
-  'plos one': 'Q2',
-  'scientific reports': 'Q2',
-  'heliyon': 'Q2',
-  'frontiers in plant science': 'Q2',
   'biomed research international': 'Q2',
   'computer speech & language': 'Q2',
-  'ieee/acm transactions on audio speech and language processing': 'Q2',
-  'cognition': 'Q2',
-  'topics in cognitive science': 'Q2',
-  'physica d nonlinear phenomena': 'Q2',
   'metals': 'Q2',
   'data': 'Q2',
-  'array': 'Q2',
+  'energy exploration & exploitation': 'Q2',
+  'the journal of engineering': 'Q2',
+  'journal of engineering': 'Q2',
 
-  // Q3 Journals
-  'energy exploration & exploitation': 'Q3',
+  // Q3 Journals (Official SCImago SJR 2025)
   'journal of renewable and sustainable energy': 'Q3',
-  'the journal of engineering': 'Q3',
   'perception': 'Q3',
   'journal of motor behavior': 'Q3',
-  'scientific american': 'Q3',
-  'statistics in medicine': 'Q3',
+  'international journal of electronics': 'Q3',
+  'marine technology society journal': 'Q3',
 
-  // Q4 Journals
-  'international journal of electronics': 'Q4',
-  'marine technology society journal': 'Q4',
+  // Q4 Journals (Official SCImago SJR 2025)
+  'scientific american': 'Q4',
   'international journal of electronics letters': 'Q4',
-  'international journal of computer applications': 'Q4',
+
+  // Explicitly Unindexed / Non-Scopus Venues
   'international journal of computer science and network security': 'Unranked',
 };
+
+function normalizeVenueLookupKey(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/&amp;/g, ' and ')
+    .replace(/&/g, ' and ')
+    .replace(/[:\-.,/()[\]'’`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 export function getAuthoritativeQuartile(venue: string): Quartile | undefined {
   const clean = (venue || '').toLowerCase().trim();
   if (!clean || clean === 'academic venue' || clean === 'unranked') return undefined;
   if (AUTHORITATIVE_JOURNAL_QUARTILES[clean]) return AUTHORITATIVE_JOURNAL_QUARTILES[clean];
 
-  const simplified = clean.replace(/[:\-.,&]/g, ' ').replace(/\s+/g, ' ').trim();
+  const simplified = normalizeVenueLookupKey(clean);
+  if (!simplified) return undefined;
+  const simplifiedNoThe = simplified.startsWith('the ')
+    ? simplified.slice(4)
+    : simplified;
+
   for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
-    const vSimplified = vKey.replace(/[:\-.,&]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (simplified === vSimplified) return val;
-  }
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_QUARTILES)) {
-    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) return val;
+    const vSimplified = normalizeVenueLookupKey(vKey);
+    const vNoThe = vSimplified.startsWith('the ')
+      ? vSimplified.slice(4)
+      : vSimplified;
+    if (simplified === vSimplified || simplifiedNoThe === vNoThe) {
+      return val;
+    }
   }
   return undefined;
 }
 
 /**
  * Returns the authoritative Clarivate Journal Impact Factor (JIF) for a given venue.
- * Checks the verified Clarivate JCR dictionary first, then falls back to server-resolved
- * 2-year mean citedness metrics for any other indexed peer-reviewed journal.
- * Conferences, book chapters, preprints, or non-indexed trade venues return undefined.
+ * Checks the verified Clarivate JCR dictionary using exact normalized matching only
+ * (never prefix matching), then falls back to server-resolved 2-year mean citedness
+ * metrics for any other indexed peer-reviewed journal.
  */
 export function getJournalImpactFactor(
   venue: string,
@@ -421,23 +441,22 @@ export function getJournalImpactFactor(
     return AUTHORITATIVE_JOURNAL_IMPACT_FACTORS[clean];
   }
 
-  // 2. Simplified match removing punctuation and colons
-  const simplified = clean.replace(/[:\-.,&]/g, ' ').replace(/\s+/g, ' ').trim();
+  // 2. Exact normalized match removing punctuation, ampersands, and leading "the"
+  const simplified = normalizeVenueLookupKey(clean);
+  const simplifiedNoThe = simplified.startsWith('the ')
+    ? simplified.slice(4)
+    : simplified;
   for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
-    const vSimplified = vKey.replace(/[:\-.,&]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (simplified === vSimplified) {
+    const vSimplified = normalizeVenueLookupKey(vKey);
+    const vNoThe = vSimplified.startsWith('the ')
+      ? vSimplified.slice(4)
+      : vSimplified;
+    if (simplified === vSimplified || simplifiedNoThe === vNoThe) {
       return val;
     }
   }
 
-  // 3. Prefix match (for journals with subtitle variants)
-  for (const [vKey, val] of Object.entries(AUTHORITATIVE_JOURNAL_IMPACT_FACTORS)) {
-    if (vKey.length >= 6 && (clean.startsWith(vKey) || clean === vKey)) {
-      return val;
-    }
-  }
-
-  // 4. Fallback to live OpenAlex / Crossref 2-year mean citedness for indexed journals
+  // 3. Fallback to live SCImago / OpenAlex / Crossref 2-year mean citedness for indexed journals
   if (
     explicitIf !== undefined &&
     explicitIf !== null &&
@@ -504,8 +523,13 @@ export function normalizePublicationsVenueConsistency(
     const authoritativeQ = isJournalType
       ? getAuthoritativeQuartile(targetVenue)
       : undefined;
+    const serverQuartile = canon ? canon.quartile : p.quartile;
     const targetQuartile: Quartile = isJournalType
-      ? authoritativeQ || (canon ? canon.quartile : p.quartile)
+      ? authoritativeQ === 'Unranked'
+        ? 'Unranked'
+        : serverQuartile && serverQuartile !== 'Unranked'
+        ? serverQuartile
+        : authoritativeQ || 'Unranked'
       : 'Unranked';
     const impactFactor = getJournalImpactFactor(targetVenue, targetType, p.impactFactor);
 
@@ -2084,7 +2108,6 @@ export function isSameResearcherName(
       tMid.length > 0 &&
       cMid.some(
         (cm) =>
-          cm.length >= 2 &&
           !NAME_PREFIX_TOKENS.has(cm) &&
           !tMid.some((tm) => tm === cm || tm[0] === cm[0])
       );
@@ -2092,7 +2115,25 @@ export function isSameResearcherName(
     if (tFirst && cFirst && !hasConflictingMiddleWords) {
       if (tFirst === cFirst && !NAME_PREFIX_TOKENS.has(tFirst)) return true;
       if (tFirst[0] === cFirst[0] && (tFirst.length === 1 || cFirst.length === 1)) {
-        return true;
+        const prefixInvolved =
+          NAME_PREFIX_TOKENS.has(tFirst) || NAME_PREFIX_TOKENS.has(cFirst);
+        if (!prefixInvolved) {
+          return true;
+        }
+        // When a common prefix (e.g. Md., Mohammad, Syed) matches a single initial ("M."),
+        // require an explicit matching middle token/initial so distinct authors sharing a surname
+        // (e.g. "M. Hasan" vs "Md. Arif Hasan") are not falsely treated as the same researcher.
+        if (
+          cMid.length > 0 &&
+          tMid.length > 0 &&
+          cMid.some(
+            (cm) =>
+              !NAME_PREFIX_TOKENS.has(cm) &&
+              tMid.some((tm) => tm === cm || tm[0] === cm[0])
+          )
+        ) {
+          return true;
+        }
       }
     }
   }

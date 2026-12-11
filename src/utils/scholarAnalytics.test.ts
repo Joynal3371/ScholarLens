@@ -276,8 +276,8 @@ test('aggregateCountries counts resolved countries on unlisted-university co-aut
   );
 });
 
-test('getJournalImpactFactor and getAuthoritativeQuartile resolve authoritative metrics for top peer-reviewed journals', () => {
-  assert.equal(getAuthoritativeQuartile('Materials'), 'Q1');
+test('getJournalImpactFactor and getAuthoritativeQuartile resolve authoritative metrics for top peer-reviewed journals without prefix contamination', () => {
+  assert.equal(getAuthoritativeQuartile('Materials'), 'Q2');
   assert.equal(getJournalImpactFactor('Materials', 'Journal'), 3.1);
 
   assert.equal(getAuthoritativeQuartile('Food Hydrocolloids'), 'Q1');
@@ -294,6 +294,17 @@ test('getJournalImpactFactor and getAuthoritativeQuartile resolve authoritative 
 
   assert.equal(getAuthoritativeQuartile('Biomedical Materials'), 'Q2');
   assert.equal(getJournalImpactFactor('Biomedical Materials', 'Journal'), 3.7);
+
+  assert.equal(getAuthoritativeQuartile('IEEE Access'), 'Q1');
+  assert.equal(getAuthoritativeQuartile('Scientific Reports'), 'Q1');
+  assert.equal(getAuthoritativeQuartile('International Journal of Electronics'), 'Q3');
+
+  // Strict exact matching: distinct journals sharing a prefix MUST NOT inherit another journal's quartile or IF
+  assert.equal(getAuthoritativeQuartile('Energy Sources, Part A: Recovery, Utilization, and Environmental Effects'), undefined);
+  assert.equal(getAuthoritativeQuartile('Science World Journal'), undefined);
+  assert.equal(getAuthoritativeQuartile('Sensors and Actuators B: Chemical'), undefined);
+  assert.equal(getJournalImpactFactor('Materials Today', 'Journal', 21.1), 21.1);
+  assert.equal(getAuthoritativeQuartile('GUB Journal of Science and Engineering'), undefined);
 });
 
 test('computeProfileStatistics ignores undated publications in yearlyTrend and never fabricates synthetic Q1/Q2/Conference counts', () => {

@@ -335,7 +335,8 @@ export function shouldExcludeNonPaperRecord(params: {
         vLower
       )) ||
     /^seta-d-\d+/i.test(vLower) ||
-    ((rawVenue.includes('…') || rawVenue.includes('...')) &&
+    (!fromGs &&
+      (rawVenue.includes('…') || rawVenue.includes('...')) &&
       !/conference|symposium|workshop|proceedings|journal|ieee|international|lecture|transactions|nature|science|acm|springer|elsevier|wiley|mdpi/i.test(
         vLower
       ) &&
@@ -389,7 +390,6 @@ export function shouldExcludeNonPaperRecord(params: {
     'dans data station',
     'data archiving and networked services',
     '(dans)',
-    'dans ',
     '[google scholar]',
     'stays neutral with regard to jurisdictional claims',
     'zenodo',

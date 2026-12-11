@@ -92,6 +92,10 @@ import {
   matchGsTitleToOpenAlexWork,
   detectFirstAuthorFromGsText,
 } from './src/server/scholarAccuracyHelpers';
+import {
+  scimagoSjrIndex,
+  normalizeJournalTitleKey,
+} from './src/server/scimagoIndex';
 export { shouldExcludeNonPaperRecord };
 import {
   CoAuthorAffiliation,
@@ -475,7 +479,7 @@ async function fetchOpenAlexJson(
   const isBudgetExhausted =
     !apiKey && Date.now() < openAlexBudgetExhaustedUntil;
   const isZeroCreditEndpoint =
-    /^https:\/\/api\.openalex\.org\/(?:institutions|authors|sources|works)\/[A-Za-z0-9]+(?:\?|$)/i.test(
+    /^https:\/\/api\.openalex\.org\/(?:institutions|authors|sources|works)\/(?:[A-Za-z0-9]+|https?:\/\/doi\.org\/.+|doi:.+|issn:[0-9Xx-]+|orcid:.+)(?:\?|$)/i.test(
       canonicalUrl
     ) ||
     /^https:\/\/api\.openalex\.org\/autocomplete\//i.test(canonicalUrl);
@@ -534,14 +538,18 @@ async function fetchOpenAlexJson(
         let isDailyBudget = false;
         try {
           const errText = await res.text();
-          if (/daily_budget|creditsRemaining":\s*0|dailyRemainingUsd":\s*0/i.test(errText)) {
+          if (
+            /insufficient\s+budget|budget\s+is\s+used\s+up|daily_budget|creditsRemaining":\s*0|dailyRemainingUsd":\s*0/i.test(
+              errText
+            )
+          ) {
             isDailyBudget = true;
           }
         } catch {
           // Ignore body read errors
         }
         if (isDailyBudget && !apiKey) {
-          openAlexBudgetExhaustedUntil = Date.now() + 5 * 60 * 1000;
+          openAlexBudgetExhaustedUntil = Date.now() + 10 * 60 * 1000;
           break;
         }
         if (attempt + 1 < maxAttempts) {
@@ -1751,12 +1759,41 @@ async function scrapeGoogleScholarFullProfile(
 
     const extraPagesTask = (async () => {
       if (firstRows.length < 100) return;
-      const morePages = await Promise.all([
-        fetchScholarPageHtml(makePageUrl(100), false),
-        fetchScholarPageHtml(makePageUrl(200), false),
-      ]);
-      for (const pHtml of morePages) {
-        if (pHtml) pagesHtml.push(pHtml);
+      // Dynamically paginate ALL Google Scholar publication pages (up to 1,500 papers) in parallel batches of 3
+      // stopping immediately once a page has < 100 rows or Google Scholar's empty-table marker.
+      const MAX_PAGES = 15;
+      const BATCH_SIZE = 3;
+      for (let startPage = 1; startPage < MAX_PAGES; startPage += BATCH_SIZE) {
+        const batchIndices: number[] = [];
+        for (let p = startPage; p < Math.min(MAX_PAGES, startPage + BATCH_SIZE); p++) {
+          batchIndices.push(p);
+        }
+        const batchResults = await Promise.all(
+          batchIndices.map(async (pageIdx) => {
+            const url = makePageUrl(pageIdx * 100);
+            let html = await fetchScholarPageHtml(url, false);
+            if (!html) {
+              html = await fetchScholarPageHtml(url, true);
+            }
+            return { pageIdx, html };
+          })
+        );
+        let reachedEnd = false;
+        for (const item of batchResults) {
+          if (!item.html) {
+            reachedEnd = true;
+            continue;
+          }
+          const rowsInPage = [...item.html.matchAll(/<tr class="gsc_a_tr">/g)];
+          const hasEmptyMarker = item.html.includes('class="gsc_a_e"');
+          if (rowsInPage.length > 0 && !hasEmptyMarker) {
+            pagesHtml.push(item.html);
+          }
+          if (rowsInPage.length < 100 || hasEmptyMarker) {
+            reachedEnd = true;
+          }
+        }
+        if (reachedEnd) break;
       }
     })();
 
@@ -1896,7 +1933,7 @@ async function scrapeGoogleScholarFullProfile(
     await Promise.race([
       Promise.allSettled([extraPagesTask, colleaguesTask]),
       new Promise<void>((resolve) =>
-        setTimeout(resolve, firstRows.length >= 100 ? 4500 : 2500)
+        setTimeout(resolve, firstRows.length >= 100 ? 14000 : 2800)
       ),
     ]);
     await Promise.race([
@@ -1950,8 +1987,8 @@ async function scrapeGoogleScholarFullProfile(
         let year = yrMatch?.[1] ? Number(yrMatch[1]) : 0;
         if (!year) {
           const fallbackYr =
-            rawVenueLine.match(/\b(19[5-9]\d|20[0-2]\d)\b/) ||
-            rawTitle.match(/\b(19[5-9]\d|20[0-2]\d)\b/);
+            rawVenueLine.match(/\b(19[5-9]\d|20[0-3]\d)\b/) ||
+            rawTitle.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
           year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 0;
         }
 
@@ -2004,6 +2041,72 @@ async function scrapeGoogleScholarFullProfile(
   }
 }
 
+/**
+ * Fetches an individual Google Scholar citation detail page (`view_op=view_citation`)
+ * to recover untruncated full author lists and full venue/year metadata when the listing row ended with `...`.
+ */
+async function fetchScholarCitationDetail(scholarUrl: string): Promise<{
+  authorsText?: string;
+  venue?: string;
+  year?: number;
+} | null> {
+  if (!scholarUrl || !scholarUrl.includes('view_op=view_citation')) {
+    return null;
+  }
+  try {
+    await acquireScholarDirectSlot();
+    const resp = await fetch(scholarUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+        ...(scholarCookieJar ? { Cookie: scholarCookieJar } : {}),
+      },
+      signal: AbortSignal.timeout(2600),
+    });
+    updateScholarCookies(resp);
+    if (!resp.ok) return null;
+    const html = await resp.text();
+    if (!html.includes('gsc_oci_field')) return null;
+
+    const fields = [
+      ...html.matchAll(
+        /<div class="gsc_oci_field">([\s\S]*?)<\/div>\s*<div class="gsc_oci_value">([\s\S]*?)<\/div>/gi
+      ),
+    ];
+    let authorsText: string | undefined;
+    let venue: string | undefined;
+    let year: number | undefined;
+    for (const m of fields) {
+      const label = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ''))
+        .trim()
+        .toLowerCase();
+      const val = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' '))
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!val) continue;
+      if (label === 'authors' || label === 'inventors') {
+        authorsText = val;
+      } else if (
+        !venue &&
+        (label === 'journal' ||
+          label === 'conference' ||
+          label === 'book' ||
+          label === 'source')
+      ) {
+        venue = cleanVenueName(val);
+      } else if (label === 'publication date') {
+        const yMatch = val.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
+        if (yMatch?.[1]) year = Number(yMatch[1]);
+      }
+    }
+    if (!authorsText && !venue && !year) return null;
+    return { authorsText, venue, year };
+  } catch {
+    return null;
+  }
+}
+
 function tokenizeTitle(title: string): string[] {
   return title
     .toLowerCase()
@@ -2025,13 +2128,18 @@ interface OfficialJournalMetrics {
   worksCount: number;
   top10RecentCitAvg?: number;
   crossrefNormScore?: number;
+  scimagoQuartile?: Exclude<Quartile, 'Unranked'>;
+  scimagoType?: string;
+  scimagoSjr?: number;
 }
 
 const officialSourceByNameCache = new Map<string, OfficialJournalMetrics>();
 
 /**
- * Queries OpenAlex `/sources` and Crossref `/journals` + `/works` by clean journal title or ISSN
- * to obtain official journal metrics (2-year mean citedness, h-index, ISSN, DOAJ, CORE status, and Crossref 3-year citation distribution).
+ * Resolves authoritative journal metrics strictly from:
+ * 1. Official SCImago SJR 2025 database (31,605 Scopus-indexed journals by exact ISSN or exact normalized title)
+ * 2. Zero-credit OpenAlex `/sources/issn:` or exact-title OpenAlex source lookup
+ * 3. Exact-title Crossref `/journals` lookup (never blindly accepting unrelated `items[0]`)
  */
 const negativeSourceNameCache = new Set<string>();
 
@@ -2042,44 +2150,139 @@ async function resolveOfficialJournalMetricsByVenue(
   const clean = cleanVenueName(venueName);
   const key = clean.toLowerCase();
   if (!clean || key === 'academic venue') return undefined;
-  if (officialSourceByNameCache.has(key)) {
+
+  const cacheKey = issn ? `${key}::${issn}` : key;
+  if (officialSourceByNameCache.has(cacheKey)) {
+    return officialSourceByNameCache.get(cacheKey);
+  }
+  if (!issn && officialSourceByNameCache.has(key)) {
     return officialSourceByNameCache.get(key);
   }
-  if (negativeSourceNameCache.has(key)) {
+
+  // 1. Instant authoritative lookup in official SCImago SJR 2025 index (exact ISSN or exact title)
+  const scimagoHit = scimagoSjrIndex.lookup({
+    venue: clean,
+    issns: issn ? [issn] : undefined,
+  });
+  if (scimagoHit) {
+    const metrics: OfficialJournalMetrics = {
+      id: scimagoHit.issns[0] ? `SCIMAGO:${scimagoHit.issns[0]}` : `SCIMAGO:${key}`,
+      display_name: scimagoHit.title,
+      type: scimagoHit.type,
+      issn_l: scimagoHit.issns[0] || issn || null,
+      issns: scimagoHit.issns.length > 0 ? scimagoHit.issns : issn ? [issn] : [],
+      is_in_doaj: false,
+      is_core: true,
+      twoYrMeanCitedness: scimagoHit.cites2yr,
+      hIndex: scimagoHit.hIndex,
+      worksCount: 0,
+      scimagoQuartile: scimagoHit.quartile,
+      scimagoType: scimagoHit.type,
+      scimagoSjr: scimagoHit.sjr,
+    };
+    officialSourceByNameCache.set(cacheKey, metrics);
+    officialSourceByNameCache.set(key, metrics);
+    return metrics;
+  }
+
+  if (negativeSourceNameCache.has(cacheKey)) {
     return undefined;
   }
 
-  try {
-    const queryUrl = issn
-      ? `https://api.openalex.org/sources?filter=issn:${encodeURIComponent(
-          issn
-        )}&per-page=3&select=id,display_name,type,issn_l,issn,is_in_doaj,is_core,summary_stats,works_count`
-      : `https://api.openalex.org/sources?search=${encodeURIComponent(
-          clean
-        )}&per-page=5&select=id,display_name,type,issn_l,issn,is_in_doaj,is_core,summary_stats,works_count`;
+  const targetTitleKey = normalizeJournalTitleKey(clean);
 
-    const data = await fetchOpenAlexJson(queryUrl, 3200);
-    if (data) {
-      const results: any[] = Array.isArray(data?.results) ? data.results : [];
-      const exactOrBest =
-        results.find(
-          (r) => String(r.display_name || '').toLowerCase() === key
-        ) || results[0];
-      if (exactOrBest) {
+  // 2. Zero-credit OpenAlex lookup by exact ISSN, or strict exact-title search
+  try {
+    if (issn) {
+      const exactByIssn = await fetchOpenAlexJson(
+        `https://api.openalex.org/sources/issn:${encodeURIComponent(issn)}`,
+        2600
+      );
+      if (exactByIssn?.id) {
+        const oaIssns: string[] = Array.isArray(exactByIssn.issn)
+          ? exactByIssn.issn
+          : exactByIssn.issn_l
+          ? [exactByIssn.issn_l]
+          : [issn];
+        const scimagoFromOa = scimagoSjrIndex.lookup({
+          venue: String(exactByIssn.display_name || clean),
+          issns: oaIssns,
+        });
         const metrics: OfficialJournalMetrics = {
-          id: String(exactOrBest.id || '').replace('https://openalex.org/', ''),
-          display_name: String(exactOrBest.display_name || clean),
-          type: exactOrBest.type ? String(exactOrBest.type) : undefined,
-          issn_l: exactOrBest.issn_l || null,
-          issns: Array.isArray(exactOrBest.issn) ? exactOrBest.issn : [],
-          is_in_doaj: Boolean(exactOrBest.is_in_doaj),
-          is_core: Boolean(exactOrBest.is_core),
-          twoYrMeanCitedness: Number(
-            exactOrBest.summary_stats?.['2yr_mean_citedness'] || 0
-          ),
-          hIndex: Number(exactOrBest.summary_stats?.h_index || 0),
-          worksCount: Number(exactOrBest.works_count || 0),
+          id: String(exactByIssn.id).replace('https://openalex.org/', ''),
+          display_name: String(exactByIssn.display_name || clean),
+          type: exactByIssn.type ? String(exactByIssn.type) : undefined,
+          issn_l: exactByIssn.issn_l || issn,
+          issns: oaIssns,
+          is_in_doaj: Boolean(exactByIssn.is_in_doaj),
+          is_core: Boolean(exactByIssn.is_core || scimagoFromOa),
+          twoYrMeanCitedness:
+            scimagoFromOa?.cites2yr ||
+            Number(exactByIssn.summary_stats?.['2yr_mean_citedness'] || 0),
+          hIndex:
+            scimagoFromOa?.hIndex ||
+            Number(exactByIssn.summary_stats?.h_index || 0),
+          worksCount: Number(exactByIssn.works_count || 0),
+          ...(scimagoFromOa
+            ? {
+                scimagoQuartile: scimagoFromOa.quartile,
+                scimagoType: scimagoFromOa.type,
+                scimagoSjr: scimagoFromOa.sjr,
+              }
+            : {}),
         };
+        officialSourceByNameCache.set(cacheKey, metrics);
+        officialSourceByNameCache.set(key, metrics);
+        return metrics;
+      }
+    } else {
+      const queryUrl = `https://api.openalex.org/sources?search=${encodeURIComponent(
+        clean
+      )}&per-page=5&select=id,display_name,type,issn_l,issn,is_in_doaj,is_core,summary_stats,works_count`;
+      const data = await fetchOpenAlexJson(queryUrl, 2800);
+      const results: any[] = Array.isArray(data?.results) ? data.results : [];
+      // Strictly require an exact normalized title match (never blindly pick an unrelated results[0]!)
+      const exactMatch = results.find((r) => {
+        const candKey = normalizeJournalTitleKey(String(r.display_name || ''));
+        return (
+          candKey === targetTitleKey ||
+          candKey.replace(/^the\s+/, '') === targetTitleKey.replace(/^the\s+/, '')
+        );
+      });
+      if (exactMatch) {
+        const oaIssns: string[] = Array.isArray(exactMatch.issn)
+          ? exactMatch.issn
+          : exactMatch.issn_l
+          ? [exactMatch.issn_l]
+          : [];
+        const scimagoFromOa = scimagoSjrIndex.lookup({
+          venue: String(exactMatch.display_name || clean),
+          issns: oaIssns,
+        });
+        const metrics: OfficialJournalMetrics = {
+          id: String(exactMatch.id || '').replace('https://openalex.org/', ''),
+          display_name: String(exactMatch.display_name || clean),
+          type: exactMatch.type ? String(exactMatch.type) : undefined,
+          issn_l: exactMatch.issn_l || null,
+          issns: oaIssns,
+          is_in_doaj: Boolean(exactMatch.is_in_doaj),
+          is_core: Boolean(exactMatch.is_core || scimagoFromOa),
+          twoYrMeanCitedness:
+            scimagoFromOa?.cites2yr ||
+            Number(exactMatch.summary_stats?.['2yr_mean_citedness'] || 0),
+          hIndex:
+            scimagoFromOa?.hIndex ||
+            Number(exactMatch.summary_stats?.h_index || 0),
+          worksCount: Number(exactMatch.works_count || 0),
+          ...(scimagoFromOa
+            ? {
+                scimagoQuartile: scimagoFromOa.quartile,
+                scimagoType: scimagoFromOa.type,
+                scimagoSjr: scimagoFromOa.sjr,
+              }
+            : {}),
+        };
+        officialSourceByNameCache.set(cacheKey, metrics);
         officialSourceByNameCache.set(key, metrics);
         return metrics;
       }
@@ -2088,13 +2291,9 @@ async function resolveOfficialJournalMetricsByVenue(
     // Fallback to Crossref below
   }
 
-  // Fallback: Official Crossref `/journals` + `/works` 3-year volume-normalized citation impact
+  // 3. Exact-title Crossref `/journals` lookup strictly to obtain verified ISSN -> SCImago / OpenAlex lookup
   try {
-    let resolvedIssns: string[] = issn ? [issn] : [];
-    let resolvedTitle = clean;
-    let totalDois = 0;
-
-    if (resolvedIssns.length === 0) {
+    if (!issn) {
       const crJRes = await fetch(
         `https://api.crossref.org/journals?query=${encodeURIComponent(
           clean
@@ -2109,145 +2308,161 @@ async function resolveOfficialJournalMetricsByVenue(
       if (crJRes.ok) {
         const crJData = (await crJRes.json()) as any;
         const items: any[] = crJData?.message?.items || [];
-        const normKey = key.replace(/[^a-z0-9]/g, '');
-        const exact =
-          items.find(
-            (it) =>
-              String(it.title || '')
-                .toLowerCase()
-                .replace(/[^a-z0-9]/g, '') === normKey
-          ) ||
-          items.find((it) => {
-            const t = String(it.title || '').toLowerCase();
-            return t.includes(key) || key.includes(t);
-          }) ||
-          items[0];
+        const exact = items.find((it) => {
+          const candKey = normalizeJournalTitleKey(String(it.title || ''));
+          return (
+            candKey === targetTitleKey ||
+            candKey.replace(/^the\s+/, '') === targetTitleKey.replace(/^the\s+/, '')
+          );
+        });
         if (exact && Array.isArray(exact.ISSN) && exact.ISSN.length > 0) {
-          resolvedIssns = exact.ISSN.map((x: any) => String(x));
-          resolvedTitle = cleanVenueName(String(exact.title || clean));
-          totalDois = Number(exact.counts?.['total-dois'] || 0);
+          const resolvedIssns = exact.ISSN.map((x: any) => String(x));
+          const scimagoFromCr = scimagoSjrIndex.lookup({
+            venue: String(exact.title || clean),
+            issns: resolvedIssns,
+          });
+          if (scimagoFromCr) {
+            const metrics: OfficialJournalMetrics = {
+              id: `SCIMAGO:${resolvedIssns[0]}`,
+              display_name: scimagoFromCr.title,
+              type: scimagoFromCr.type,
+              issn_l: resolvedIssns[0],
+              issns: resolvedIssns,
+              is_in_doaj: false,
+              is_core: true,
+              twoYrMeanCitedness: scimagoFromCr.cites2yr,
+              hIndex: scimagoFromCr.hIndex,
+              worksCount: Number(exact.counts?.['total-dois'] || 0),
+              scimagoQuartile: scimagoFromCr.quartile,
+              scimagoType: scimagoFromCr.type,
+              scimagoSjr: scimagoFromCr.sjr,
+            };
+            officialSourceByNameCache.set(cacheKey, metrics);
+            officialSourceByNameCache.set(key, metrics);
+            return metrics;
+          }
         }
-      }
-    }
-
-    if (resolvedIssns.length > 0) {
-      const currentYear = new Date().getFullYear();
-      const fromYear = currentYear - 3;
-      const issnFilter = resolvedIssns
-        .map((id) => `issn:${encodeURIComponent(id)}`)
-        .join(',');
-      const crWRes = await fetch(
-        `https://api.crossref.org/works?filter=${issnFilter},from-pub-date:${fromYear}-01-01&sort=is-referenced-by-count&order=desc&rows=10&select=is-referenced-by-count&mailto=research@scholarlens.org`,
-        {
-          headers: {
-            'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
-          },
-          signal: AbortSignal.timeout(2400),
-        }
-      );
-      if (crWRes.ok) {
-        const crWData = (await crWRes.json()) as any;
-        const total3yr = Number(crWData?.message?.['total-results'] || 0);
-        const works: any[] = crWData?.message?.items || [];
-        const cits = works.map((w) =>
-          Number(w['is-referenced-by-count'] || 0)
-        );
-        const top10Avg =
-          cits.length > 0
-            ? cits.reduce((a, b) => a + b, 0) / cits.length
-            : 0;
-        let h3yr = 0;
-        for (let i = 0; i < cits.length; i++) {
-          if (cits[i] >= i + 1) h3yr = i + 1;
-        }
-        const crossrefNormScore =
-          total3yr > 0
-            ? top10Avg / Math.pow(Math.log10(Math.max(15, total3yr)), 2.2)
-            : 0;
-        const metrics: OfficialJournalMetrics = {
-          id: `ISSN:${resolvedIssns[0]}`,
-          display_name: resolvedTitle,
-          type: 'journal',
-          issn_l: resolvedIssns[0],
-          issns: resolvedIssns,
-          is_in_doaj: false,
-          is_core: total3yr >= 40 || totalDois > 200,
-          twoYrMeanCitedness: Number((crossrefNormScore / 4).toFixed(2)),
-          hIndex: h3yr,
-          worksCount: total3yr || totalDois || works.length,
-          top10RecentCitAvg: top10Avg,
-          crossrefNormScore,
-        };
-        officialSourceByNameCache.set(key, metrics);
-        return metrics;
       }
     }
   } catch {
     // Ignore Crossref timeout
   }
 
-  negativeSourceNameCache.add(key);
+  negativeSourceNameCache.add(cacheKey);
   return undefined;
 }
 
-/**
- * Queries Crossref API (`https://api.crossref.org/works`) for any paper not matched in OpenAlex
- * to verify its official DOI, publisher landing page URL, document type, clean journal/conference title, and ISSN.
- */
-async function queryCrossrefWorkByTitle(
-  title: string
-): Promise<{
+interface CrossrefMatchedWork {
   doi?: string;
   url?: string;
   venue?: string;
   workType?: string;
   issn?: string;
+  issns?: string[];
   year?: number;
-} | null> {
+  authors?: { name: string; orcid?: string; affiliations: string[] }[];
+}
+
+/**
+ * Queries Crossref API (`https://api.crossref.org/works`) for any paper not matched in OpenAlex
+ * to verify its official DOI, complete author list, publisher landing page URL, document type, clean venue title, and ISSNs.
+ */
+async function queryCrossrefWorkByTitle(
+  title: string,
+  expectedAuthorName?: string,
+  expectedYear?: number
+): Promise<CrossrefMatchedWork | null> {
   try {
     const res = await fetch(
       `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(
         title
-      )}&rows=2`,
+      )}&rows=3&mailto=research@scholarlens.org`,
       {
         headers: {
           'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
         },
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(3200),
       }
     );
     if (!res.ok) return null;
     const data = (await res.json()) as any;
     const items: any[] = data?.message?.items || [];
     const gsTokens = new Set(tokenizeTitle(title));
+    const gsNorm = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+
     for (const item of items) {
       const crTitle = String(item.title?.[0] || '');
+      const crNorm = crTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
       const crTokens = tokenizeTitle(crTitle);
-      if (crTokens.length < 3 || gsTokens.size < 3) continue;
-      let overlap = 0;
-      for (const t of crTokens) {
-        if (gsTokens.has(t)) overlap++;
+
+      let titleMatched = gsNorm.length >= 6 && crNorm === gsNorm;
+      if (!titleMatched && crTokens.length >= 3 && gsTokens.size >= 3) {
+        let overlap = 0;
+        for (const t of crTokens) {
+          if (gsTokens.has(t)) overlap++;
+        }
+        const score = overlap / Math.max(gsTokens.size, crTokens.length);
+        const minScore = overlap / Math.min(gsTokens.size, crTokens.length);
+        if (score >= 0.72 || (minScore >= 0.85 && Math.min(gsTokens.size, crTokens.length) >= 5)) {
+          titleMatched = true;
+        }
       }
-      const score = overlap / Math.min(gsTokens.size, crTokens.length);
-      if (score >= 0.75) {
-        const doi = item.DOI ? String(item.DOI) : undefined;
-        const url =
-          item.resource?.primary?.URL ||
-          item.URL ||
-          (doi ? `https://doi.org/${doi}` : undefined);
-        const venue = item['container-title']?.[0]
-          ? cleanVenueName(String(item['container-title'][0]))
-          : undefined;
-        const workType = item.type ? String(item.type) : undefined;
-        const issn = item.ISSN?.[0] ? String(item.ISSN[0]) : undefined;
-        const year =
-          Number(
-            item.published?.['date-parts']?.[0]?.[0] ||
-              item['published-print']?.['date-parts']?.[0]?.[0] ||
-              item['published-online']?.['date-parts']?.[0]?.[0]
-          ) || undefined;
-        return { doi, url, venue, workType, issn, year };
+      if (!titleMatched) continue;
+
+      const year =
+        Number(
+          item.published?.['date-parts']?.[0]?.[0] ||
+            item['published-print']?.['date-parts']?.[0]?.[0] ||
+            item['published-online']?.['date-parts']?.[0]?.[0] ||
+            item.issued?.['date-parts']?.[0]?.[0]
+        ) || undefined;
+
+      if (expectedYear && expectedYear >= 1950 && year && Math.abs(year - expectedYear) > 2) {
+        continue;
       }
+
+      const rawAuthors: any[] = Array.isArray(item.author) ? item.author : [];
+      const authors = rawAuthors
+        .map((au) => {
+          const fullName = `${String(au?.given || '').trim()} ${String(
+            au?.family || ''
+          ).trim()}`.trim();
+          const orcid = au?.ORCID
+            ? String(au.ORCID)
+                .replace(/^https?:\/\/orcid\.org\//i, '')
+                .trim()
+            : undefined;
+          const affiliations = Array.isArray(au?.affiliation)
+            ? au.affiliation
+                .map((af: any) => String(af?.name || '').trim())
+                .filter(Boolean)
+            : [];
+          return { name: fullName, ...(orcid ? { orcid } : {}), affiliations };
+        })
+        .filter((a) => a.name.length >= 2);
+
+      // Verify target author is actually among Crossref authors when available (prevents matching a different paper with a similar title)
+      if (expectedAuthorName && authors.length > 0 && crNorm !== gsNorm) {
+        const hasTarget = authors.some((a) =>
+          isSameResearcherName(a.name, expectedAuthorName)
+        );
+        if (!hasTarget) continue;
+      }
+
+      const doi = item.DOI ? String(item.DOI).trim() : undefined;
+      const url =
+        item.resource?.primary?.URL ||
+        item.URL ||
+        (doi ? `https://doi.org/${doi}` : undefined);
+      const venue = item['container-title']?.[0]
+        ? cleanVenueName(String(item['container-title'][0]))
+        : undefined;
+      const workType = item.type ? String(item.type) : undefined;
+      const issns = Array.isArray(item.ISSN)
+        ? item.ISSN.map((x: any) => String(x)).filter(Boolean)
+        : [];
+      const issn = issns[0];
+      return { doi, url, venue, workType, issn, issns, year, authors };
     }
   } catch {
     // Ignore Crossref timeout
@@ -2353,9 +2568,9 @@ function classifyPublicationType(
 }
 
 /**
- * Computes Journal Quartile (Q1, Q2, Q3, Q4, Unranked) strictly from official source metrics
- * (OpenAlex / Crossref 2-year mean citedness, volume-normalized 3-year citation score, h-index, ISSN, and CORE/DOAJ indexing status)
- * with zero hardcoded journal tables and zero paper-citation guessing.
+ * Computes Journal Quartile (Q1, Q2, Q3, Q4, Unranked) strictly from the official
+ * SCImago SJR 2025 database (31,605 Scopus-indexed journals matched by exact ISSN or exact normalized title),
+ * with strict non-indexed gating so unindexed regional/predatory journals are NEVER falsely ranked.
  */
 function classifyQuartileFromOfficialMetrics(
   type: PublicationType,
@@ -2371,64 +2586,64 @@ function classifyQuartileFromOfficialMetrics(
     return 'Unranked';
   }
 
+  // 1. Pre-resolved SCImago SJR 2025 official quartile on sourceMetrics
+  if (sourceMetrics?.scimagoQuartile) {
+    if (sourceMetrics.scimagoType === 'conference and proceedings') {
+      return 'Unranked';
+    }
+    return sourceMetrics.scimagoQuartile;
+  }
+
+  // 2. Direct lookup in official SCImago SJR 2025 index (exact ISSN first, then exact normalized title)
+  const candidateIssns: string[] = [];
+  if (sourceMetrics?.issn_l) candidateIssns.push(sourceMetrics.issn_l);
+  if (Array.isArray(sourceMetrics?.issns)) candidateIssns.push(...sourceMetrics.issns);
+
+  const scimagoHit =
+    scimagoSjrIndex.lookup({
+      venue,
+      issns: candidateIssns,
+    }) ||
+    (sourceMetrics?.display_name &&
+    sourceMetrics.display_name.toLowerCase() !== v
+      ? scimagoSjrIndex.lookup({
+          venue: sourceMetrics.display_name,
+          issns: candidateIssns,
+        })
+      : undefined);
+
+  if (scimagoHit) {
+    if (scimagoHit.type === 'conference and proceedings') {
+      return 'Unranked';
+    }
+    return scimagoHit.quartile;
+  }
+
+  // 3. Exact authoritative dictionary fallback (for major venues with alternate naming)
   const authQ = getAuthoritativeQuartile(venue);
   if (authQ) {
     return authQ;
   }
 
-  if (!sourceMetrics) {
+  // 4. Strict Indexing Gate: if OpenAlex explicitly reports `is_core === false`,
+  // the journal is NOT indexed in Scopus/Web of Science Core Collection -> strictly Unranked!
+  if (!sourceMetrics || sourceMetrics.is_core === false) {
     return 'Unranked';
   }
 
-  const impact2Yr = sourceMetrics.twoYrMeanCitedness;
-  const hIdx = sourceMetrics.hIndex;
-  const normScore = sourceMetrics.crossrefNormScore;
-  const worksCount = sourceMetrics.worksCount || 0;
   const hasIssn = Boolean(
     sourceMetrics.issn_l || (sourceMetrics.issns && sourceMetrics.issns.length > 0)
   );
-
-  // If computed via Crossref 3-year volume-normalized citation distribution
-  if (normScore !== undefined) {
-    if (!hasIssn || worksCount < 20) return 'Unranked';
-    if (
-      normScore >= 6.0 ||
-      (normScore >= 3.8 && worksCount >= 400)
-    ) {
-      return 'Q1';
-    }
-    if (normScore >= 2.8 || (normScore >= 2.0 && worksCount >= 200)) return 'Q2';
-    if (normScore >= 1.2) return 'Q3';
-    if (normScore >= 0.4 || hasIssn) return 'Q4';
+  if (!hasIssn) {
     return 'Unranked';
   }
 
-  if (!hasIssn && hIdx < 10 && impact2Yr < 0.3) {
-    return 'Unranked';
-  }
-
-  // If computed via OpenAlex / Scopus 2-year mean citedness & h-index
-  // Calibrated against international Clarivate JCR & Scopus percentile distributions:
-  if (
-    impact2Yr >= 3.0 ||
-    hIdx >= 60 ||
-    (worksCount >= 200 && impact2Yr >= 2.4)
-  ) {
-    return 'Q1';
-  }
-  if (
-    impact2Yr >= 1.6 ||
-    hIdx >= 25 ||
-    (worksCount >= 80 && impact2Yr >= 1.2)
-  ) {
-    return 'Q2';
-  }
-  if (impact2Yr >= 0.8 || hIdx >= 10) {
-    return 'Q3';
-  }
-  if (hasIssn || impact2Yr >= 0.1 || hIdx >= 3 || sourceMetrics.is_core) {
-    return 'Q4';
-  }
+  // 5. Conservative fallback ONLY for newly-indexed CWTS Core (`is_core === true`) journals not yet in SCImago 2025
+  const impact2Yr = sourceMetrics.twoYrMeanCitedness || 0;
+  if (impact2Yr >= 6.5) return 'Q1';
+  if (impact2Yr >= 3.2) return 'Q2';
+  if (impact2Yr >= 1.4) return 'Q3';
+  if (impact2Yr >= 0.25) return 'Q4';
   return 'Unranked';
 }
 
@@ -3229,7 +3444,7 @@ export async function buildLiveResearcherProfile(
   let scraped = effectiveUserId
     ? await Promise.race([
         scrapeGoogleScholarFullProfile(effectiveUserId),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 10000)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 24000)),
       ])
     : null;
 
@@ -4948,7 +5163,7 @@ export async function buildLiveResearcherProfile(
   if (scraped?.sidebarCoAuthors && scraped.sidebarCoAuthors.length > 0) {
     await Promise.race([
       Promise.allSettled(
-        scraped.sidebarCoAuthors.slice(0, 12).map(async (sAuth) => {
+        scraped.sidebarCoAuthors.slice(0, 40).map(async (sAuth) => {
           if (!sAuth.affiliation && !sAuth.verifiedDomain) return;
           const cleanedAffil = (sAuth.affiliation || '')
             .replace(
@@ -5017,7 +5232,7 @@ export async function buildLiveResearcherProfile(
           }
         })
       ),
-      new Promise<void>((resolve) => setTimeout(resolve, 2200)),
+      new Promise<void>((resolve) => setTimeout(resolve, 3600)),
     ]);
   }
 
@@ -5719,15 +5934,167 @@ export async function buildLiveResearcherProfile(
   }
 
   if (scraped && scraped.publications.length > 0) {
+    // Pass 1: Parallel Crossref + Zero-Credit OpenAlex DOI + Google Scholar Detail recovery
+    // for unmatched GS papers (especially papers with truncated `...` author lists or missing/truncated venues)
+    const crossrefByGsIndex = new Map<number, CrossrefMatchedWork>();
+    const gsDetailByGsIndex = new Map<
+      number,
+      { authorsText?: string; venue?: string; year?: number }
+    >();
+
+    const unmatchedIndices = scraped.publications
+      .map((pub, idx) => {
+        const isTruncatedAuthors =
+          pub.authorsText.includes('...') || pub.authorsText.includes('…');
+        const isMissingOrTruncVenue =
+          !pub.venueText ||
+          pub.venueText === 'Academic Venue' ||
+          pub.venueText.endsWith('...') ||
+          pub.venueText.endsWith('…');
+        return {
+          idx,
+          pub,
+          priority:
+            (isTruncatedAuthors ? 1000 : 0) +
+            (isMissingOrTruncVenue ? 500 : 0) +
+            Math.min(400, pub.citations),
+        };
+      })
+      .filter((x) => !gsMatchedOaWorkByIndex.has(x.idx))
+      .sort((a, b) => b.priority - a.priority || b.pub.year - a.pub.year);
+
+    const crossrefCandidates = unmatchedIndices.slice(0, 36);
+    if (crossrefCandidates.length > 0) {
+      const crQueue = [...crossrefCandidates];
+      const crConcurrency = 6;
+      const crDeadline = Date.now() + 6200;
+      await Promise.all(
+        Array.from({ length: Math.min(crConcurrency, crQueue.length) }, async () => {
+          while (crQueue.length > 0 && Date.now() < crDeadline) {
+            const item = crQueue.shift();
+            if (!item) break;
+            const cr = await queryCrossrefWorkByTitle(
+              item.pub.title,
+              targetName,
+              item.pub.year
+            );
+            if (cr) {
+              crossrefByGsIndex.set(item.idx, cr);
+            }
+          }
+        })
+      );
+    }
+
+    // Pass 2: For every DOI recovered via Crossref, fetch the 0-credit OpenAlex DOI singleton
+    // to upgrade the paper with full OpenAlex authorships + ROR institutions + official source ISSN!
+    const doiLookupEntries = [...crossrefByGsIndex.entries()]
+      .filter(([, cr]) => Boolean(cr.doi))
+      .slice(0, 28);
+    if (doiLookupEntries.length > 0) {
+      const doiQueue = [...doiLookupEntries];
+      const doiDeadline = Date.now() + 4500;
+      const doiWorkers = 6;
+      await Promise.all(
+        Array.from({ length: Math.min(doiWorkers, doiQueue.length) }, async () => {
+          while (doiQueue.length > 0 && Date.now() < doiDeadline) {
+            const entry = doiQueue.shift();
+            if (!entry) break;
+            const [gIdx, cr] = entry;
+            if (!cr.doi) continue;
+            const oaWork = await fetchOpenAlexJson(
+              `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(
+                cr.doi
+              )}`,
+              2400
+            );
+            if (oaWork?.id && Array.isArray(oaWork.authorships) && oaWork.authorships.length > 0) {
+              gsMatchedOaWorkByIndex.set(gIdx, oaWork);
+              const srcId = oaWork.primary_location?.source?.id
+                ? String(oaWork.primary_location.source.id).replace(
+                    'https://openalex.org/',
+                    ''
+                  )
+                : '';
+              const srcIssns: string[] = Array.isArray(oaWork.primary_location?.source?.issn)
+                ? oaWork.primary_location.source.issn
+                : cr.issns || [];
+              const srcName = cleanVenueName(
+                String(oaWork.primary_location?.source?.display_name || cr.venue || '')
+              );
+              const scimagoHit = scimagoSjrIndex.lookup({
+                venue: srcName,
+                issns: srcIssns,
+              });
+              if (srcId && scimagoHit && !sourceMetricsCache.has(srcId)) {
+                sourceMetricsCache.set(srcId, {
+                  id: srcId,
+                  display_name: scimagoHit.title,
+                  type: scimagoHit.type,
+                  issn_l: scimagoHit.issns[0] || srcIssns[0] || null,
+                  issns: scimagoHit.issns.length > 0 ? scimagoHit.issns : srcIssns,
+                  is_in_doaj: Boolean(oaWork.primary_location?.source?.is_in_doaj),
+                  is_core: true,
+                  twoYrMeanCitedness: scimagoHit.cites2yr,
+                  hIndex: scimagoHit.hIndex,
+                  worksCount: 0,
+                  scimagoQuartile: scimagoHit.quartile,
+                  scimagoType: scimagoHit.type,
+                  scimagoSjr: scimagoHit.sjr,
+                });
+              }
+            }
+          }
+        })
+      );
+    }
+
+    // Pass 3: For remaining papers STILL having truncated `...` authors or missing venue (no OA/Crossref match),
+    // fetch Google Scholar citation detail page (`view_op=view_citation`) to recover complete author list & full venue
+    const stillTruncated = unmatchedIndices
+      .filter((x) => {
+        if (gsMatchedOaWorkByIndex.has(x.idx)) return false;
+        const cr = crossrefByGsIndex.get(x.idx);
+        if (cr?.authors && cr.authors.length > 0 && cr.venue) return false;
+        const hasTruncAuthors =
+          x.pub.authorsText.includes('...') || x.pub.authorsText.includes('…');
+        const hasMissingVenue =
+          !x.pub.venueText ||
+          x.pub.venueText === 'Academic Venue' ||
+          x.pub.venueText.endsWith('...') ||
+          x.pub.venueText.endsWith('…');
+        return Boolean(x.pub.scholarUrl) && (hasTruncAuthors || hasMissingVenue);
+      })
+      .slice(0, 12);
+
+    if (stillTruncated.length > 0) {
+      const gsDetailQueue = [...stillTruncated];
+      const gsDetailDeadline = Date.now() + 4200;
+      await Promise.all(
+        Array.from({ length: Math.min(3, gsDetailQueue.length) }, async () => {
+          while (gsDetailQueue.length > 0 && Date.now() < gsDetailDeadline) {
+            const item = gsDetailQueue.shift();
+            if (!item || !item.pub.scholarUrl) break;
+            const detail = await fetchScholarCitationDetail(item.pub.scholarUrl);
+            if (detail) {
+              gsDetailByGsIndex.set(item.idx, detail);
+            }
+          }
+        })
+      );
+    }
+
     // Pre-warm unique uncached journal venues across BOTH matched and unmatched GS papers
-    // (prioritized by highest citations first so top journals always get official quartile & IF).
-    const candidateVenues = new Set<string>();
+    // (SCImago SJR 2025 hits resolve in 0ms; remaining uncached journals query OpenAlex/Crossref strictly)
+    const candidateVenues = new Map<string, string | undefined>();
     const gsIndicesByCitations = scraped.publications
       .map((pub, idx) => ({ idx, citations: pub.citations }))
       .sort((a, b) => b.citations - a.citations);
     for (const { idx: gIdx } of gsIndicesByCitations) {
       const gsPub = scraped.publications[gIdx];
       const matchedOa = gsMatchedOaWorkByIndex.get(gIdx);
+      const cr = crossrefByGsIndex.get(gIdx);
+      const detail = gsDetailByGsIndex.get(gIdx);
       const oaSrc = matchedOa?.primary_location?.source;
       const oaSrcId = oaSrc?.id
         ? String(oaSrc.id).replace('https://openalex.org/', '')
@@ -5737,40 +6104,47 @@ export async function buildLiveResearcherProfile(
         oaSrc?.display_name && String(oaSrc?.type || '').toLowerCase() !== 'repository'
           ? cleanVenueName(String(oaSrc.display_name))
           : '';
-      const v = oaSrcName || cleanVenueName(gsPub.venueText || '');
+      const v =
+        oaSrcName ||
+        cr?.venue ||
+        detail?.venue ||
+        cleanVenueName(gsPub.venueText || '');
       const t = classifyPublicationType(
         String(oaSrc?.type || '').toLowerCase(),
-        String(matchedOa?.type || '').toLowerCase(),
+        String(matchedOa?.type || cr?.workType || '').toLowerCase(),
         v,
         gsPub.title
       );
+      const issnHint = oaSrc?.issn_l || oaSrc?.issn?.[0] || cr?.issn;
       if (
         (t === 'Journal' || t === 'Review') &&
         v &&
         v !== 'Academic Venue' &&
-        !getAuthoritativeQuartile(v) &&
+        !scimagoSjrIndex.lookup({ venue: v, issns: issnHint ? [issnHint] : undefined }) &&
         !officialSourceByNameCache.has(v.toLowerCase())
       ) {
-        candidateVenues.add(v);
+        if (!candidateVenues.has(v)) {
+          candidateVenues.set(v, issnHint);
+        }
         if (candidateVenues.size >= 28) break;
       }
     }
     if (candidateVenues.size > 0) {
       await Promise.race([
         Promise.allSettled(
-          Array.from(candidateVenues).map((v) =>
-            resolveOfficialJournalMetricsByVenue(v).catch(() => undefined)
+          Array.from(candidateVenues.entries()).map(([v, issnHint]) =>
+            resolveOfficialJournalMetricsByVenue(v, issnHint).catch(() => undefined)
           )
         ),
         new Promise<void>((resolve) => setTimeout(resolve, 3500)),
       ]);
     }
 
-    const allowPerPaperCrossref = scraped.publications.length <= 15;
-
     for (let gIdx = 0; gIdx < scraped.publications.length; gIdx++) {
       const gsPub = scraped.publications[gIdx];
       const matchedOaWork = gsMatchedOaWorkByIndex.get(gIdx);
+      const crossref = crossrefByGsIndex.get(gIdx) || null;
+      const gsDetail = gsDetailByGsIndex.get(gIdx) || null;
 
       if (matchedOaWork) {
         consumedOaWorks.add(matchedOaWork);
@@ -5781,7 +6155,9 @@ export async function buildLiveResearcherProfile(
           /\b(?:arxiv|biorxiv|medrxiv|hal\s|pubmed\s+central|europe\s+pmc|citeseerx|zenodo)\b/i.test(
             oaDetails.venue || ''
           );
-        const cleanGsVenue = cleanVenueName(gsPub.venueText || '');
+        const cleanGsVenue = cleanVenueName(
+          gsDetail?.venue || crossref?.venue || gsPub.venueText || ''
+        );
         const venue = cleanVenueName(
           !oaVenueIsRepo &&
             oaDetails.venue &&
@@ -5794,7 +6170,7 @@ export async function buildLiveResearcherProfile(
             : oaDetails.venue || cleanGsVenue || 'Academic Venue'
         );
 
-        const year = gsPub.year || oaDetails.year || 0;
+        const year = gsPub.year || oaDetails.year || crossref?.year || gsDetail?.year || 0;
         const citations = gsPub.citations;
 
         // Exclude only genuine non-paper items (datasets, patents, errata, theses) — never drop real GS papers due to OpenAlex repository/preprint tags
@@ -5812,10 +6188,46 @@ export async function buildLiveResearcherProfile(
           continue;
         }
 
-        const srcMetrics =
+        const oaSourceIssns: string[] = [];
+        if (matchedOaWork.primary_location?.source?.issn_l) {
+          oaSourceIssns.push(String(matchedOaWork.primary_location.source.issn_l));
+        }
+        if (Array.isArray(matchedOaWork.primary_location?.source?.issn)) {
+          oaSourceIssns.push(
+            ...matchedOaWork.primary_location.source.issn.map((x: any) => String(x))
+          );
+        }
+        if (crossref?.issns) oaSourceIssns.push(...crossref.issns);
+
+        const scimagoDirect = scimagoSjrIndex.lookup({
+          venue,
+          issns: oaSourceIssns,
+        });
+        const cachedSrcMetrics =
           (oaDetails.sourceId
             ? sourceMetricsCache.get(oaDetails.sourceId)
             : undefined) || officialSourceByNameCache.get(venue.toLowerCase());
+        const srcMetrics: OfficialJournalMetrics | undefined = scimagoDirect
+          ? {
+              ...(cachedSrcMetrics || {
+                id: oaDetails.sourceId || `SCIMAGO:${scimagoDirect.issns[0] || venue}`,
+                display_name: scimagoDirect.title,
+                worksCount: 0,
+              }),
+              type: scimagoDirect.type,
+              issn_l: scimagoDirect.issns[0] || cachedSrcMetrics?.issn_l || null,
+              issns:
+                scimagoDirect.issns.length > 0
+                  ? scimagoDirect.issns
+                  : cachedSrcMetrics?.issns || oaSourceIssns,
+              is_core: true,
+              twoYrMeanCitedness: scimagoDirect.cites2yr,
+              hIndex: scimagoDirect.hIndex,
+              scimagoQuartile: scimagoDirect.quartile,
+              scimagoType: scimagoDirect.type,
+              scimagoSjr: scimagoDirect.sjr,
+            }
+          : cachedSrcMetrics;
 
         const effectiveSourceType = oaVenueIsRepo ? '' : oaDetails.sourceType;
         const type = classifyPublicationType(
@@ -5830,8 +6242,15 @@ export async function buildLiveResearcherProfile(
           srcMetrics
         );
 
+        // If OpenAlex returned 0 co-authors on a multi-author GS paper, recover co-authors from GS detail or GS text
+        const effectiveCoAuthors =
+          oaDetails.coAuthors.length > 0
+            ? oaDetails.coAuthors
+            : parseScholarCoAuthors(gsDetail?.authorsText || gsPub.authorsText);
+
         const paperUrl =
           oaDetails.landingPageUrl ||
+          crossref?.url ||
           gsPub.scholarUrl ||
           `https://scholar.google.com/scholar?q=${encodeURIComponent(
             gsPub.title
@@ -5849,9 +6268,9 @@ export async function buildLiveResearcherProfile(
           type,
           authorshipRole: oaDetails.authorshipRole,
           openAccess: oaDetails.openAccess,
-          doi: oaDetails.doi,
+          doi: oaDetails.doi || crossref?.doi,
           url: paperUrl,
-          coAuthors: oaDetails.coAuthors,
+          coAuthors: effectiveCoAuthors,
           authorAffiliation: oaDetails.authorAffiliation,
           impactFactor: getJournalImpactFactor(
             venue,
@@ -5860,11 +6279,8 @@ export async function buildLiveResearcherProfile(
           ),
         });
       } else {
-        const crossref = allowPerPaperCrossref
-          ? await queryCrossrefWorkByTitle(gsPub.title)
-          : null;
         const cleanVenue = cleanVenueName(
-          crossref?.venue || gsPub.venueText || 'Academic Venue'
+          crossref?.venue || gsDetail?.venue || gsPub.venueText || 'Academic Venue'
         );
 
         if (
@@ -5873,28 +6289,131 @@ export async function buildLiveResearcherProfile(
             venue: cleanVenue,
             workType: crossref?.workType,
             citations: gsPub.citations,
-            year: gsPub.year || crossref?.year || 0,
+            year: gsPub.year || crossref?.year || gsDetail?.year || 0,
             fromGoogleScholar: true,
           })
         ) {
           continue;
         }
 
-        const coAuthors = parseScholarCoAuthors(gsPub.authorsText);
+        // Recover full co-author list: prefer complete Crossref author list > full GS detail authors > GS listing authors
+        let coAuthors: CoAuthorAffiliation[];
+        let authorshipRole: AuthorshipRole = detectFirstAuthorFromGsText(
+          gsDetail?.authorsText || gsPub.authorsText,
+          targetName,
+          isSameResearcherName
+        );
+        if (crossref?.authors && crossref.authors.length > 0) {
+          if (isSameResearcherName(crossref.authors[0].name, targetName)) {
+            authorshipRole = 'First Author';
+          }
+          coAuthors = [];
+          const seenCrNames = new Set<string>();
+          for (const crAuth of crossref.authors) {
+            if (!crAuth.name || isSameResearcherName(crAuth.name, targetName)) {
+              continue;
+            }
+            const lower = crAuth.name.toLowerCase().trim();
+            if (seenCrNames.has(lower)) continue;
+            seenCrNames.add(lower);
+
+            const words = lower.replace(/[^a-z\s-]/g, ' ').split(/\s+/).filter(Boolean);
+            const abbrev =
+              words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : '';
+            const knownEntry =
+              knownCoAuthorByName.get(lower) ||
+              (abbrev ? knownCoAuthorByName.get(abbrev) : undefined);
+
+            let matchedInst = matchAuthorToSidebar(crAuth.name) || knownEntry?.mapped;
+            if (!matchedInst && crAuth.affiliations.length > 0) {
+              const rawAffInfo = extractInstitutionFromRawAffiliations(
+                crAuth.affiliations,
+                undefined
+              );
+              if (rawAffInfo?.institutionName && rawAffilFallbackLookups < 10) {
+                rawAffilFallbackLookups++;
+                const resolved = await resolveInstitutionFromOfficialSources(
+                  rawAffInfo.institutionName,
+                  rawAffInfo.countryCode || '',
+                  undefined,
+                  geoCache
+                );
+                if (resolved.universityId !== 'unlisted') {
+                  matchedInst = resolved;
+                }
+              }
+            }
+            const colMeta = lookupColleagueAvatarMeta(
+              crAuth.name,
+              matchedInst?.countryCode || homeMapped.countryCode
+            );
+            const resolvedUserId = colMeta?.userId || knownEntry?.scholarUserId;
+            const resolvedOrcid = crAuth.orcid || knownEntry?.orcid;
+
+            if (matchedInst) {
+              coAuthors.push({
+                name: crAuth.name,
+                ...matchedInst,
+                isHomeInstitution:
+                  matchedInst.universityId === homeMapped.universityId,
+                ...(resolvedOrcid ? { orcid: resolvedOrcid } : {}),
+                ...(resolvedUserId ? { scholarUserId: resolvedUserId } : {}),
+              });
+            } else {
+              coAuthors.push({
+                name: crAuth.name,
+                universityId: 'unlisted',
+                universityName: 'Independent / Unlisted',
+                city: 'Unlisted',
+                country: 'Unlisted',
+                countryCode: 'UN',
+                continent: 'Asia',
+                lat: 0,
+                lng: 0,
+                isHomeInstitution: false,
+                ...(resolvedOrcid ? { orcid: resolvedOrcid } : {}),
+                ...(resolvedUserId ? { scholarUserId: resolvedUserId } : {}),
+              });
+            }
+          }
+        } else {
+          coAuthors = parseScholarCoAuthors(
+            gsDetail?.authorsText || gsPub.authorsText
+          );
+        }
+
         const type = classifyPublicationType(
           '',
           crossref?.workType || '',
           cleanVenue,
           gsPub.title
         );
-        const srcMetrics =
-          officialSourceByNameCache.get(cleanVenue.toLowerCase()) ||
-          (allowPerPaperCrossref && (type === 'Journal' || type === 'Review')
-            ? await resolveOfficialJournalMetricsByVenue(
-                cleanVenue,
-                crossref?.issn
-              )
-            : undefined);
+        const scimagoDirect = scimagoSjrIndex.lookup({
+          venue: cleanVenue,
+          issns: crossref?.issns || (crossref?.issn ? [crossref.issn] : undefined),
+        });
+        const srcMetrics: OfficialJournalMetrics | undefined = scimagoDirect
+          ? {
+              id: scimagoDirect.issns[0]
+                ? `SCIMAGO:${scimagoDirect.issns[0]}`
+                : `SCIMAGO:${cleanVenue.toLowerCase()}`,
+              display_name: scimagoDirect.title,
+              type: scimagoDirect.type,
+              issn_l: scimagoDirect.issns[0] || crossref?.issn || null,
+              issns:
+                scimagoDirect.issns.length > 0
+                  ? scimagoDirect.issns
+                  : crossref?.issns || [],
+              is_in_doaj: false,
+              is_core: true,
+              twoYrMeanCitedness: scimagoDirect.cites2yr,
+              hIndex: scimagoDirect.hIndex,
+              worksCount: 0,
+              scimagoQuartile: scimagoDirect.quartile,
+              scimagoType: scimagoDirect.type,
+              scimagoSjr: scimagoDirect.sjr,
+            }
+          : officialSourceByNameCache.get(cleanVenue.toLowerCase());
         const quartile = classifyQuartileFromOfficialMetrics(
           type,
           cleanVenue,
@@ -5912,16 +6431,12 @@ export async function buildLiveResearcherProfile(
         finalPublications.push({
           id: `gs-${gIdx}`,
           title: gsPub.title,
-          year: gsPub.year || crossref?.year || 0,
+          year: gsPub.year || crossref?.year || gsDetail?.year || 0,
           citations: gsPub.citations,
           venue: cleanVenue,
           quartile,
           type,
-          authorshipRole: detectFirstAuthorFromGsText(
-            gsPub.authorsText,
-            targetName,
-            isSameResearcherName
-          ),
+          authorshipRole,
           openAccess: Boolean(srcMetrics?.is_in_doaj),
           doi: crossref?.doi,
           url: paperUrl,
