@@ -1,6 +1,5 @@
 import React from 'react';
 import { Search, AlertCircle, ArrowRight } from 'lucide-react';
-import { PRESET_PROFILES } from '../utils/scholarPresets';
 
 interface ResearcherLandingSectionProps {
   scholarUrlInput: string;
@@ -132,48 +131,23 @@ export const ResearcherLandingSection: React.FC<
           )}
         </form>
 
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-xs text-slate-400">
-          {ownScholarUserId && (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenResearcher(
-                    ownScholarName || ownScholarUserId,
-                    ownScholarUserId
-                  )
-                }
-                className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
-              >
-                <span>My profile</span>
-                <ArrowRight className="w-3 h-3" />
-              </button>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-            </>
-          )}
-
-          <span>Examples:</span>
-          {PRESET_PROFILES.map((profile, idx) => (
-            <React.Fragment key={profile.id}>
-              {idx > 0 && (
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenResearcher(profile.name, profile.scholarUserId)
-                }
-                className="text-slate-500 hover:text-[#0B1120] transition-colors cursor-pointer"
-              >
-                {profile.name}
-              </button>
-            </React.Fragment>
-          ))}
-        </div>
+        {ownScholarUserId && (
+          <div className="mt-5 flex items-center justify-center text-xs">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenResearcher(
+                  ownScholarName || ownScholarUserId,
+                  ownScholarUserId
+                )
+              }
+              className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
+            >
+              <span>My profile</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );
