@@ -433,7 +433,7 @@ export default function App() {
   const fetchProfileFromServer = async (
     userId: string,
     queryName?: string,
-    forceRefresh: boolean = true,
+    forceRefresh: boolean = false,
     options?: { fromPopState?: boolean }
   ) => {
     if (analyzeAbortRef.current) {
@@ -443,13 +443,17 @@ export default function App() {
     analyzeAbortRef.current = controller;
 
     setScholarUrlInput('');
-    setActiveDepartment(null);
-    setIsAnalyzing(true);
-    setAnalyzingTarget({
-      scholarUserId: userId,
-      label: queryName?.trim() || undefined,
-    });
     setUrlError(null);
+    let loaderTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (analyzeAbortRef.current === controller) {
+        setActiveDepartment(null);
+        setIsAnalyzing(true);
+        setAnalyzingTarget({
+          scholarUserId: userId,
+          label: queryName?.trim() || undefined,
+        });
+      }
+    }, 120);
 
     try {
       const params = new URLSearchParams({
@@ -526,6 +530,10 @@ export default function App() {
       if (err?.name === 'AbortError') return;
       setUrlError('Network error while analyzing Google Scholar profile.');
     } finally {
+      if (loaderTimer) {
+        clearTimeout(loaderTimer);
+        loaderTimer = null;
+      }
       if (analyzeAbortRef.current === controller) {
         analyzeAbortRef.current = null;
         setIsAnalyzing(false);
@@ -587,7 +595,7 @@ export default function App() {
 
   const fetchDepartmentFromServer = async (
     departmentId: string,
-    forceRefresh: boolean = true,
+    forceRefresh: boolean = false,
     options?: { silent?: boolean; fromPopState?: boolean }
   ) => {
     const cleanId = departmentId.trim();
@@ -597,20 +605,25 @@ export default function App() {
       analyzeAbortRef.current.abort();
     }
     const controller = new AbortController();
+    let loaderTimer: ReturnType<typeof setTimeout> | null = null;
     if (!options?.silent) {
       analyzeAbortRef.current = controller;
-      setIsAnalyzing(true);
-      setAnalyzingTarget({
-        scholarUserId: cleanId,
-        label: undefined,
-        isDepartment: true,
-      });
+      loaderTimer = setTimeout(() => {
+        if (analyzeAbortRef.current === controller) {
+          setIsAnalyzing(true);
+          setAnalyzingTarget({
+            scholarUserId: cleanId,
+            label: undefined,
+            isDepartment: true,
+          });
+        }
+      }, 120);
     }
 
     setUrlError(null);
 
     try {
-      const headers = await getAuthorizedHeaders(false);
+      const headers = authUser ? await getAuthorizedHeaders(false) : {};
       const url = `/api/departments/${encodeURIComponent(cleanId)}${
         forceRefresh ? '?refresh=1' : ''
       }`;
@@ -636,6 +649,10 @@ export default function App() {
       if (err?.name === 'AbortError') return;
       setUrlError('Network error while loading department dashboard.');
     } finally {
+      if (loaderTimer) {
+        clearTimeout(loaderTimer);
+        loaderTimer = null;
+      }
       if (!options?.silent && analyzeAbortRef.current === controller) {
         analyzeAbortRef.current = null;
         setIsAnalyzing(false);
@@ -695,9 +712,9 @@ export default function App() {
     const initialDept = urlParams.get('dept')?.trim() || '';
     const initialUser = urlParams.get('user')?.trim() || '';
     if (initialDept) {
-      void fetchDepartmentFromServer(initialDept, true);
+      void fetchDepartmentFromServer(initialDept, false);
     } else if (initialUser) {
-      void fetchProfileFromServer(initialUser, undefined, true);
+      void fetchProfileFromServer(initialUser, undefined, false);
     }
   }, []);
 
@@ -885,7 +902,7 @@ export default function App() {
           pushNavHistory();
         }
         setActivePage('overview');
-        void fetchProfileFromServer(queryId, undefined, true);
+        void fetchProfileFromServer(queryId, undefined, false);
       }
     }
 
@@ -1099,7 +1116,7 @@ export default function App() {
     if (cleanId) {
       const effectiveName =
         cleanName && cleanName !== cleanId ? cleanName : undefined;
-      void fetchProfileFromServer(cleanId, effectiveName, true);
+      void fetchProfileFromServer(cleanId, effectiveName, false);
       return;
     }
     const parsed = parseGoogleScholarInput(cleanName);
@@ -1108,7 +1125,7 @@ export default function App() {
         parsed.queryName && parsed.queryName !== parsed.userId
           ? parsed.queryName
           : undefined;
-      void fetchProfileFromServer(parsed.userId, effectiveName, true);
+      void fetchProfileFromServer(parsed.userId, effectiveName, false);
     }
   };
 
@@ -1116,7 +1133,7 @@ export default function App() {
     const cleanId = departmentId.trim();
     if (!cleanId) return;
     pushNavHistory();
-    void fetchDepartmentFromServer(cleanId, true);
+    void fetchDepartmentFromServer(cleanId, false);
   };
 
   const userInitials = authUser
@@ -2299,7 +2316,7 @@ export default function App() {
                     }
                     setActivePage('overview');
                   }
-                  void fetchProfileFromServer(queryId, undefined, true);
+                  void fetchProfileFromServer(queryId, undefined, false);
                   return;
                 }
                 setIsProfileModalOpen(true);

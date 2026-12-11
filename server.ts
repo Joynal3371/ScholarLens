@@ -6740,6 +6740,7 @@ export async function buildLiveResearcherProfile(
 // Persistent 24-hour daily analysis cache (profiles & department dashboards)
 const dailyAnalysisCache = new DailyAnalysisCache({
   ttlMs: DAILY_CACHE_TTL_MS,
+  persistDebounceMs: 250,
 });
 const dailyCacheCleanupTimer = setInterval(() => {
   dailyAnalysisCache.pruneExpired();
@@ -10502,12 +10503,49 @@ app.post('/api/departments', async (req, res) => {
   }
 });
 
-// Retrieve & automatically aggregate latest Google Scholar data for a Department
+// Retrieve & automatically aggregate latest Google Scholar data for a Department (instant 24-hour cache fast path)
 app.get('/api/departments/:departmentId', async (req, res) => {
   try {
-    await ensurePreRegisteredDepartments();
     const departmentId = String(req.params.departmentId || '').trim();
     const forceRefresh = req.query.refresh === '1';
+
+    if (!forceRefresh && departmentId) {
+      const fastCached = dailyAnalysisCache.getDepartment(departmentId, null);
+      if (fastCached) {
+        const hasAuthCredentials =
+          Boolean(req.headers.authorization?.toLowerCase().startsWith('bearer ')) ||
+          Boolean(parseCookies(req.headers.cookie)[ORCID_SESSION_COOKIE_NAME]);
+        const sessionUser = hasAuthCredentials
+          ? await verifySessionUserFromRequest(req)
+          : null;
+
+        const userEmail = String(sessionUser?.emailOrId || '').trim().toLowerCase();
+        const needsDesignatedSync =
+          Boolean(sessionUser && userEmail) &&
+          DESIGNATED_DEPARTMENT_OWNERS.some(
+            (entry) =>
+              entry.ownerEmail.toLowerCase() === userEmail &&
+              entry.universityName.trim().toLowerCase() ===
+                fastCached.data.department.universityName.trim().toLowerCase() &&
+              entry.departmentName.trim().toLowerCase() ===
+                fastCached.data.department.departmentName.trim().toLowerCase() &&
+              fastCached.data.department.ownerUid !== sessionUser!.uid
+          );
+
+        if (!needsDesignatedSync) {
+          const viewerDashboard = dailyAnalysisCache.getDepartment(
+            departmentId,
+            sessionUser?.uid || null
+          );
+          if (viewerDashboard) {
+            res.json(viewerDashboard.data);
+            return;
+          }
+        }
+      }
+    }
+
+    await ensurePreRegisteredDepartments();
     const [sessionUser, fetchedDept] = await Promise.all([
       verifySessionUserFromRequest(req),
       getDepartmentStore().getDepartment(departmentId),
