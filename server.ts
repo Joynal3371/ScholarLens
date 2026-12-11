@@ -1393,6 +1393,193 @@ async function fetchScholarPageHtml(
   return null;
 }
 
+const scholarExtractedPhotoUrlsCache = new Map<
+  string,
+  { urls: string[]; isExplicitDefault: boolean; timestamp: number }
+>();
+
+function isDefaultScholarPlaceholderUrl(url: string): boolean {
+  return /avatar_scholar|cleardot\.gif|\/images\/branding/i.test(url);
+}
+
+function normalizeScholarImageUrl(rawUrl: string): string {
+  const decoded = decodeHtmlEntities(rawUrl || '').trim();
+  if (!decoded || decoded.startsWith('data:')) return '';
+  if (decoded.startsWith('//')) return `https:${decoded}`;
+  if (decoded.startsWith('/')) return `https://scholar.google.com${decoded}`;
+  if (/^https?:\/\//i.test(decoded)) return decoded;
+  return '';
+}
+
+function extractScholarPhotoUrlsFromHtml(
+  html: string,
+  userId: string
+): { urls: string[]; isExplicitDefault: boolean } {
+  const rawCandidates: string[] = [];
+  let sawPlaceholderInProfileImg = false;
+
+  const pushRaw = (raw: string | undefined) => {
+    if (!raw) return;
+    const norm = normalizeScholarImageUrl(raw);
+    if (!norm) return;
+    if (isDefaultScholarPlaceholderUrl(norm)) {
+      sawPlaceholderInProfileImg = true;
+      return;
+    }
+    rawCandidates.push(norm);
+  };
+
+  // 1. Primary Google Scholar avatar <img> tag (#gsc_prf_pup-img) — inspect srcset, src, and data-src
+  const imgTagMatch =
+    html.match(/<img[^>]*id=["']gsc_prf_pup-img["'][^>]*>/i) ||
+    html.match(/<div[^>]*id=["']gsc_prf_pua["'][^>]*>[\s\S]{0,600}?(<img[^>]*>)/i);
+  const imgTag = imgTagMatch?.[1] || imgTagMatch?.[0] || '';
+
+  if (imgTag) {
+    // Parse srcset entries and prefer highest resolution (e.g. 229w / 2x) first, keeping all variants
+    const srcsetMatch = imgTag.match(/\bsrcset=["']([^"']+)["']/i);
+    if (srcsetMatch?.[1]) {
+      const entries = srcsetMatch[1]
+        .split(',')
+        .map((part) => {
+          const tokens = part.trim().split(/\s+/);
+          const url = tokens[0] || '';
+          const descriptor = tokens[1] || '';
+          const weight = parseFloat(descriptor) || 0;
+          return { url, weight };
+        })
+        .filter((e) => Boolean(e.url))
+        .sort((a, b) => b.weight - a.weight);
+      for (const e of entries) {
+        pushRaw(e.url);
+      }
+    }
+
+    const srcMatch = imgTag.match(/\bsrc=["']([^"']+)["']/i);
+    pushRaw(srcMatch?.[1]);
+
+    const dataSrcMatch = imgTag.match(/\bdata-src=["']([^"']+)["']/i);
+    pushRaw(dataSrcMatch?.[1]);
+  }
+
+  // 2. OpenGraph meta portrait tag (Google Scholar includes medium_photo + exact citpid here)
+  const ogMatch =
+    html.match(
+      /<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["'][^>]*>/i
+    ) ||
+    html.match(
+      /<meta[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["'][^>]*>/i
+    );
+  pushRaw(ogMatch?.[1]);
+
+  // Expand extracted URLs into ordered, deduplicated candidates preserving citpid and keeping view_photo fallbacks
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  const addUnique = (u: string) => {
+    if (!u || seen.has(u) || isDefaultScholarPlaceholderUrl(u)) return;
+    seen.add(u);
+    ordered.push(u);
+  };
+
+  for (const url of rawCandidates) {
+    // Prefer medium_photo variant with exact citpid if available, while always keeping the exact original URL right after
+    if (url.includes('view_op=view_photo') || url.includes('view_op=small_photo')) {
+      const med = url.replace(/view_op=(view_photo|small_photo)/i, 'view_op=medium_photo');
+      if (med.startsWith('https://scholar.google.com/citations?')) {
+        addUnique(
+          med.replace(
+            'https://scholar.google.com/citations?',
+            'https://scholar.googleusercontent.com/citations?'
+          )
+        );
+      }
+      addUnique(med);
+    }
+
+    if (url.startsWith('https://scholar.google.com/citations?')) {
+      addUnique(
+        url.replace(
+          'https://scholar.google.com/citations?',
+          'https://scholar.googleusercontent.com/citations?'
+        )
+      );
+    }
+    addUnique(url);
+  }
+
+  const isExplicitDefault = sawPlaceholderInProfileImg && ordered.length === 0;
+  if (userId) {
+    scholarExtractedPhotoUrlsCache.set(userId.trim(), {
+      urls: ordered,
+      isExplicitDefault,
+      timestamp: Date.now(),
+    });
+  }
+
+  return { urls: ordered, isExplicitDefault };
+}
+
+async function fetchScholarPhotoBuffer(
+  initialUrl: string,
+  timeoutMs: number = 4200
+): Promise<{
+  contentType: string;
+  buffer: Buffer;
+  status?: number;
+  isDefaultAvatar?: boolean;
+} | null> {
+  let currentUrl = initialUrl;
+  const maxRedirects = 4;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    try {
+      const resp = await fetch(currentUrl, {
+        redirect: 'manual',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      const status = resp.status;
+      const loc = String(resp.headers.get('location') || '').trim();
+
+      if (status >= 300 && status < 400 && loc) {
+        if (isDefaultScholarPlaceholderUrl(loc)) {
+          return {
+            contentType: '',
+            buffer: Buffer.alloc(0),
+            status,
+            isDefaultAvatar: true,
+          };
+        }
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+
+      const ct = String(resp.headers.get('content-type') || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+
+      if (status === 200 && ct.startsWith('image/')) {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length > 250) {
+          return { contentType: ct, buffer: buf, status: 200 };
+        }
+      }
+
+      return { contentType: ct, buffer: Buffer.alloc(0), status };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 async function scrapeGoogleScholarFullProfile(
   userId: string
 ): Promise<ScrapedScholarProfile | null> {
@@ -1431,10 +1618,12 @@ async function scrapeGoogleScholarFullProfile(
     const verifiedDomain = domainMatch?.[1]?.replace(/\.$/, '') || '';
 
     const fieldMatches = [
-      ...firstPage.matchAll(/class="gsc_prf_inta[^"]*"[^>]*>([^<]+)<\/a>/gi),
+      ...firstPage.matchAll(
+        /<a[^>]*class=["'][^"']*gsc_prf_inta[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi
+      ),
     ];
     const fields = fieldMatches
-      .map((m) => decodeHtmlEntities(m[1]))
+      .map((m) => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, '')).trim())
       .filter(Boolean);
 
     const stdCells = [
@@ -1525,16 +1714,9 @@ async function scrapeGoogleScholarFullProfile(
       }
     }
 
-    // Run secondary pagination, avatar fetch, and colleague modal fetch concurrently with a strict 2.4s cap
+    // Run secondary pagination, avatar fetch, and colleague modal fetch concurrently
     let avatarDataUrl: string | undefined;
-    const imgTagMatch = firstPage.match(/<img[^>]*id="gsc_prf_pup-img"[^>]*>/i);
-    const rawImgSrcMatch = imgTagMatch?.[0]?.match(/src="([^"]+)"/i);
-    const extractedPhotoUrl = rawImgSrcMatch?.[1]
-      ? decodeHtmlEntities(rawImgSrcMatch[1])
-      : '';
-    const isDefaultPlaceholder =
-      extractedPhotoUrl.includes('avatar_scholar') ||
-      extractedPhotoUrl.includes('cleardot.gif');
+    const extractedPhotoMeta = extractScholarPhotoUrlsFromHtml(firstPage, userId);
 
     const extraPagesTask = (async () => {
       if (firstRows.length < 100) return;
@@ -1548,39 +1730,52 @@ async function scrapeGoogleScholarFullProfile(
     })();
 
     const avatarTask = (async () => {
-      if (isDefaultPlaceholder) return;
-      const photoCandidateUrls = [
-        extractedPhotoUrl.startsWith('https://scholar.googleusercontent.com')
-          ? extractedPhotoUrl.replace('view_op=view_photo', 'view_op=medium_photo')
-          : '',
+      if (extractedPhotoMeta.isExplicitDefault) return;
+      const photoCandidateUrls: string[] = [];
+      const seenCandidate = new Set<string>();
+      const pushCand = (u: string) => {
+        if (!u || seenCandidate.has(u)) return;
+        seenCandidate.add(u);
+        photoCandidateUrls.push(u);
+      };
+
+      for (const u of extractedPhotoMeta.urls) {
+        pushCand(u);
+      }
+      pushCand(
         `https://scholar.googleusercontent.com/citations?view_op=medium_photo&user=${encodeURIComponent(
           userId
-        )}`,
-      ].filter(Boolean);
+        )}`
+      );
+      pushCand(
+        `https://scholar.googleusercontent.com/citations?view_op=view_photo&user=${encodeURIComponent(
+          userId
+        )}`
+      );
+      pushCand(
+        `https://scholar.googleusercontent.com/citations?view_op=small_photo&user=${encodeURIComponent(
+          userId
+        )}`
+      );
+      pushCand(
+        `https://scholar.google.com/citations?view_op=view_photo&user=${encodeURIComponent(
+          userId
+        )}`
+      );
 
       for (const pUrl of photoCandidateUrls) {
-        try {
-          const pResp = await fetch(pUrl, {
-            redirect: 'manual',
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-              Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-            },
-            signal: AbortSignal.timeout(1700),
+        const fetched = await fetchScholarPhotoBuffer(pUrl, 3400);
+        if (fetched && fetched.status === 200 && fetched.buffer.length > 250) {
+          avatarDataUrl = `data:${fetched.contentType};base64,${fetched.buffer.toString(
+            'base64'
+          )}`;
+          avatarBufferCache.set(userId.trim(), {
+            contentType: fetched.contentType,
+            buffer: fetched.buffer,
+            timestamp: Date.now(),
           });
-          const ct = String(pResp.headers.get('content-type') || '');
-          if (pResp.status === 200 && ct.startsWith('image/')) {
-            const buf = Buffer.from(await pResp.arrayBuffer());
-            if (buf.length > 200) {
-              avatarDataUrl = `data:${ct.split(';')[0]};base64,${buf.toString(
-                'base64'
-              )}`;
-              break;
-            }
-          }
-        } catch {
-          // Try next candidate URL
+          negativeScholarPhotoCache.delete(userId.trim());
+          break;
         }
       }
     })();
@@ -6592,7 +6787,7 @@ async function fetchScholarAvatarWithQueue(
   }
 
   const negTs = negativeScholarPhotoCache.get(cleanId);
-  if (negTs && Date.now() - negTs < 2 * 60 * 60 * 1000) {
+  if (negTs && Date.now() - negTs < 15 * 60 * 1000) {
     return null;
   }
 
@@ -6604,68 +6799,110 @@ async function fetchScholarAvatarWithQueue(
   const taskPromise = (async () => {
     await acquireScholarAvatarSlot();
     try {
-      const candidateUrls = [
+      const candidateUrls: string[] = [];
+      const seenUrls = new Set<string>();
+      const pushUrl = (u: string) => {
+        if (!u || seenUrls.has(u)) return;
+        seenUrls.add(u);
+        candidateUrls.push(u);
+      };
+
+      const extractedCached = scholarExtractedPhotoUrlsCache.get(cleanId);
+      const hasFreshHtmlExtraction =
+        Boolean(extractedCached) &&
+        Date.now() - (extractedCached?.timestamp || 0) < 6 * 60 * 60 * 1000;
+
+      if (hasFreshHtmlExtraction && extractedCached?.isExplicitDefault) {
+        negativeScholarPhotoCache.set(cleanId, Date.now());
+        return null;
+      }
+
+      if (extractedCached?.urls?.length) {
+        for (const u of extractedCached.urls) {
+          pushUrl(u);
+        }
+      }
+
+      pushUrl(
         `https://scholar.googleusercontent.com/citations?view_op=medium_photo&user=${encodeURIComponent(
           cleanId
-        )}`,
+        )}`
+      );
+      pushUrl(
         `https://scholar.googleusercontent.com/citations?view_op=view_photo&user=${encodeURIComponent(
           cleanId
-        )}`,
-      ];
+        )}`
+      );
+      pushUrl(
+        `https://scholar.googleusercontent.com/citations?view_op=small_photo&user=${encodeURIComponent(
+          cleanId
+        )}`
+      );
+      pushUrl(
+        `https://scholar.google.com/citations?view_op=view_photo&user=${encodeURIComponent(
+          cleanId
+        )}`
+      );
+
+      let allConfirmedDefault = candidateUrls.length > 0;
 
       for (const gsCdnUrl of candidateUrls) {
         for (let attempt = 0; attempt < 2; attempt++) {
-          const res = await fetchStaticImageBuffer(gsCdnUrl, true, 4200);
-          if (res && res.status === 200 && res.buffer.length > 200) {
+          const res = await fetchScholarPhotoBuffer(gsCdnUrl, 4200);
+          if (res && res.status === 200 && res.buffer.length > 250) {
             avatarBufferCache.set(cleanId, {
               contentType: res.contentType,
               buffer: res.buffer,
               timestamp: Date.now(),
             });
+            negativeScholarPhotoCache.delete(cleanId);
             return { contentType: res.contentType, buffer: res.buffer };
           }
-          // If Google Scholar redirects to the generic default silhouette avatar_scholar_*.png, user has no custom photo
-          if (
-            res &&
-            res.status &&
-            res.status >= 300 &&
-            res.status < 400 &&
-            res.location
-          ) {
-            if (res.location.includes('avatar_scholar')) {
-              negativeScholarPhotoCache.set(cleanId, Date.now());
-              return null;
-            }
-            const resolvedRedirectUrl = new URL(
-              res.location,
-              gsCdnUrl
-            ).toString();
-            const redirRes = await fetchStaticImageBuffer(
-              resolvedRedirectUrl,
-              false,
-              4200
-            );
-            if (
-              redirRes &&
-              redirRes.status === 200 &&
-              redirRes.buffer.length > 200
-            ) {
-              avatarBufferCache.set(cleanId, {
-                contentType: redirRes.contentType,
-                buffer: redirRes.buffer,
-                timestamp: Date.now(),
-              });
-              return {
-                contentType: redirRes.contentType,
-                buffer: redirRes.buffer,
-              };
-            }
+          if (res?.isDefaultAvatar) {
+            // Do NOT abort loop on medium_photo default redirect: smaller photos often exist at view_photo/small_photo or with citpid!
+            break;
           }
+          allConfirmedDefault = false;
           if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 200));
+            await new Promise((r) => setTimeout(r, 180));
           }
         }
       }
+
+      // Fallback: if direct CDN endpoints failed (e.g. photo requires citpid or is hosted on lh*.googleusercontent.com),
+      // fetch the public Google Scholar profile HTML to extract the exact portrait URLs.
+      if (!hasFreshHtmlExtraction) {
+        const profileHtml = await fetchScholarPageHtml(
+          `https://scholar.google.com/citations?user=${encodeURIComponent(
+            cleanId
+          )}&hl=en`,
+          false
+        );
+        if (profileHtml) {
+          const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
+          if (extracted.isExplicitDefault) {
+            negativeScholarPhotoCache.set(cleanId, Date.now());
+            return null;
+          }
+          for (const extraUrl of extracted.urls) {
+            if (seenUrls.has(extraUrl)) continue;
+            seenUrls.add(extraUrl);
+            const res = await fetchScholarPhotoBuffer(extraUrl, 4200);
+            if (res && res.status === 200 && res.buffer.length > 250) {
+              avatarBufferCache.set(cleanId, {
+                contentType: res.contentType,
+                buffer: res.buffer,
+                timestamp: Date.now(),
+              });
+              negativeScholarPhotoCache.delete(cleanId);
+              return { contentType: res.contentType, buffer: res.buffer };
+            }
+          }
+        }
+      } else if (allConfirmedDefault) {
+        negativeScholarPhotoCache.set(cleanId, Date.now());
+      }
+
       return null;
     } finally {
       releaseScholarAvatarSlot();

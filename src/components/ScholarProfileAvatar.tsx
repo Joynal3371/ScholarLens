@@ -55,7 +55,7 @@ export const ScholarProfileAvatar: React.FC<ScholarProfileAvatarProps> = ({
   useEffect(() => {
     setCurrentSrc(getInitialSrc());
     setFallbackStep(0);
-  }, [avatarUrl, scholarUserId, name]);
+  }, [avatarUrl, scholarUserId, name, orcid, university]);
 
   const handleImageError = () => {
     const cleanId = (scholarUserId || '').trim();

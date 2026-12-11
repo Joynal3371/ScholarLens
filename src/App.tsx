@@ -1513,6 +1513,8 @@ export default function App() {
                   <ScholarProfileAvatar
                     scholarUserId={activeProfile.scholarUserId}
                     name={activeProfile.name}
+                    orcid={activeProfile.orcid}
+                    university={activeProfile.homeUniversity}
                     avatarUrl={
                       authUser?.scholarUserId &&
                       authUser.scholarUserId === activeProfile.scholarUserId &&
@@ -1532,6 +1534,22 @@ export default function App() {
                     <div className="text-sm text-slate-600 font-medium break-words mt-1 leading-snug max-w-3xl">
                       {activeProfile.affiliation}
                     </div>
+                    {activeProfile.fields && activeProfile.fields.length > 0 && (
+                      <div
+                        data-testid="active-researcher-fields"
+                        aria-label="Research Areas"
+                        className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-1.5 max-w-3xl"
+                      >
+                        {activeProfile.fields.map((field) => (
+                          <span
+                            key={field}
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium text-slate-600 bg-[#F4F6FA] border border-[#E2E7F0]"
+                          >
+                            {field}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-3 text-xs text-slate-500">
                       <a
@@ -1543,11 +1561,6 @@ export default function App() {
                         <span>Google Scholar Profile</span>
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
-                      {activeProfile.homeCountry && (
-                        <span className="text-slate-500 font-medium">
-                          {activeProfile.homeCountry}
-                        </span>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -1695,15 +1708,21 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* 6 Interactive Top-Accented Tier Cards */}
+                {/* 6 Interactive Legend-Dotted Tier Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q1')}
-                    className="surface-card-interactive rounded-xl border-t-[3px] border-t-[#1E40AF] p-3.5 text-left cursor-pointer group"
+                    className="surface-card-interactive rounded-xl p-3.5 text-left cursor-pointer group"
                   >
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
-                      Q1 Journals
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
+                        Q1 Journals
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-full bg-[#1E40AF] ring-2 ring-[#1E40AF]/15 shrink-0"
+                      />
                     </div>
                     <div
                       data-testid="kpi-q1-percentage"
@@ -1719,10 +1738,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q2')}
-                    className="surface-card-interactive rounded-xl border-t-[3px] border-t-[#0F766E] p-3.5 text-left cursor-pointer group"
+                    className="surface-card-interactive rounded-xl p-3.5 text-left cursor-pointer group"
                   >
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
-                      Q2 Journals
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
+                        Q2 Journals
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-full bg-[#0F766E] ring-2 ring-[#0F766E]/15 shrink-0"
+                      />
                     </div>
                     <div
                       data-testid="kpi-q2-percentage"
@@ -1738,10 +1763,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q3')}
-                    className="surface-card-interactive rounded-xl border-t-[3px] border-t-[#C27803] p-3.5 text-left cursor-pointer group"
+                    className="surface-card-interactive rounded-xl p-3.5 text-left cursor-pointer group"
                   >
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
-                      Q3 Journals
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
+                        Q3 Journals
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-full bg-[#C27803] ring-2 ring-[#C27803]/15 shrink-0"
+                      />
                     </div>
                     <div
                       data-testid="kpi-q3-percentage"
@@ -1757,10 +1788,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q4')}
-                    className="surface-card-interactive rounded-xl border-t-[3px] border-t-[#BE123C] p-3.5 text-left cursor-pointer group"
+                    className="surface-card-interactive rounded-xl p-3.5 text-left cursor-pointer group"
                   >
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
-                      Q4 Journals
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
+                        Q4 Journals
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-full bg-[#BE123C] ring-2 ring-[#BE123C]/15 shrink-0"
+                      />
                     </div>
                     <div
                       data-testid="kpi-q4-percentage"
@@ -1776,10 +1813,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleQuickFilterType('Conference')}
-                    className="surface-card-interactive rounded-xl border-t-[3px] border-t-[#4338CA] p-3.5 text-left cursor-pointer group"
+                    className="surface-card-interactive rounded-xl p-3.5 text-left cursor-pointer group"
                   >
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
-                      Conference
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
+                        Conference
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-full bg-[#4338CA] ring-2 ring-[#4338CA]/15 shrink-0"
+                      />
                     </div>
                     <div
                       data-testid="kpi-conference-percentage"
@@ -1795,10 +1838,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Unranked')}
-                    className="surface-card-interactive rounded-xl border-t-[3px] border-t-[#64748B] p-3.5 text-left cursor-pointer group"
+                    className="surface-card-interactive rounded-xl p-3.5 text-left cursor-pointer group"
                   >
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
-                      Others
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120] transition-colors">
+                        Others
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rounded-full bg-[#64748B] ring-2 ring-[#64748B]/15 shrink-0"
+                      />
                     </div>
                     <div
                       data-testid="kpi-others-percentage"

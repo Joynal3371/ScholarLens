@@ -188,19 +188,15 @@ export const DepartmentDirectorySection: React.FC<
             <span>Loading departments...</span>
           ) : departments.length === 0 ? (
             <>
-              <span>
-                {query.trim()
-                  ? 'No matching departments found.'
-                  : 'No departments registered yet?'}
-              </span>
+              {query.trim() && <span>No matching departments found.</span>}
               <button
                 type="button"
                 onClick={onCreateDepartment}
                 data-testid="open-create-department-btn"
-                className="inline-flex items-center gap-0.5 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
               >
-                <span>Register now</span>
-                <Plus className="w-3 h-3" />
+                <span>Register your department now</span>
+                <Plus className="w-3.5 h-3.5" />
               </button>
             </>
           ) : (
@@ -218,10 +214,10 @@ export const DepartmentDirectorySection: React.FC<
                 type="button"
                 onClick={onCreateDepartment}
                 data-testid="open-create-department-btn"
-                className="inline-flex items-center gap-0.5 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
               >
-                <span>Register new</span>
-                <Plus className="w-3 h-3" />
+                <span>Register your department now</span>
+                <Plus className="w-3.5 h-3.5" />
               </button>
             </>
           )}
