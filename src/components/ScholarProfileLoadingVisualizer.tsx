@@ -357,9 +357,8 @@ export const ScholarProfileLoadingVisualizer: React.FC<
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, SIZE, SIZE);
 
-      // Soft chromatic ambient contact shadow floating below the 3D sculpture
+      // Soft cool slate contact shadow floating below the 3D sculpture (original aesthetic)
       const shadowScale = 1 - hoverOffset * 0.025;
-      const shadowRgb = samplePrism(t * 0.14);
       const shadowGrad = ctx.createRadialGradient(
         cx,
         SIZE - 12,
@@ -368,9 +367,9 @@ export const ScholarProfileLoadingVisualizer: React.FC<
         SIZE - 12,
         34 * shadowScale
       );
-      shadowGrad.addColorStop(0, rgbaStr(shadowRgb, 0.2));
-      shadowGrad.addColorStop(0.55, 'rgba(99, 102, 241, 0.07)');
-      shadowGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
+      shadowGrad.addColorStop(0, 'rgba(15, 23, 42, 0.16)');
+      shadowGrad.addColorStop(0.55, 'rgba(30, 58, 138, 0.06)');
+      shadowGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
       ctx.save();
       ctx.translate(cx, SIZE - 12);
       ctx.scale(1, 0.26);
@@ -435,9 +434,8 @@ export const ScholarProfileLoadingVisualizer: React.FC<
         false
       );
 
-      // 2. Soft luminous translucent glass core sphere
+      // 2. Soft luminous translucent cool-slate glass core sphere (previous internal color)
       const coreRadius = scale * 0.78;
-      const coreTint = samplePrism(t * 0.12 + 0.1);
       const coreGrad = ctx.createRadialGradient(
         cx - coreRadius * 0.32,
         cy - coreRadius * 0.34,
@@ -447,16 +445,14 @@ export const ScholarProfileLoadingVisualizer: React.FC<
         coreRadius
       );
       coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
-      coreGrad.addColorStop(0.55, 'rgba(241, 245, 255, 0.46)');
-      coreGrad.addColorStop(1, rgbaStr(coreTint, 0.12));
+      coreGrad.addColorStop(0.58, 'rgba(235, 241, 250, 0.55)');
+      coreGrad.addColorStop(1, 'rgba(148, 163, 184, 0.18)');
       ctx.beginPath();
       ctx.arc(cx, cy, coreRadius, 0, Math.PI * 2);
       ctx.fillStyle = coreGrad;
       ctx.fill();
 
-      // 3. Living Kinetic 3D Structure:
-      // Each vertex breathes radially with a travelling 3D harmonic wave AND glides elastically
-      // along its local tangent plane so the connecting dots & edges morph fluidly in 3D space.
+      // 3. Living Kinetic 3D Structure (movement unchanged, previous obsidian-navy & cool slate/cobalt colors restored):
       const globalBreath = 1 + 0.06 * Math.sin(t * 1.45);
       const transformed = KINETIC_POLY.vertices.map((kv) => {
         // Travelling 3D wave across latitude + individual vertex phase
@@ -491,11 +487,10 @@ export const ScholarProfileLoadingVisualizer: React.FC<
           Math.sin(t * 0.36) * 0.24
         );
         const proj = project(rotated);
-        const rgb = samplePrism(kv.hueOffset + t * 0.13 + radialWave * 0.18);
-        return { ...proj, v3: rotated, rgb, radialWave };
+        return { ...proj, v3: rotated, radialWave };
       });
 
-      // Depth-sorted dynamic gradient edges connecting the moving dots
+      // Depth-sorted edges in original cool slate / obsidian ink
       const sortedEdges = KINETIC_POLY.edges
         .map(([i, j]) => {
           const a = transformed[i];
@@ -516,15 +511,21 @@ export const ScholarProfileLoadingVisualizer: React.FC<
 
       for (const edge of sortedEdges) {
         const depthT = Math.max(0, Math.min(1, (edge.z + 0.95) / 1.9));
-        const alpha = 0.14 + depthT * 0.52 + edge.tension * 0.14;
+        const alpha = 0.16 + depthT * 0.52 + edge.tension * 0.12;
         const grad = ctx.createLinearGradient(
           edge.a.x,
           edge.a.y,
           edge.b.x,
           edge.b.y
         );
-        grad.addColorStop(0, rgbaStr(edge.a.rgb, alpha));
-        grad.addColorStop(1, rgbaStr(edge.b.rgb, alpha));
+        const depthA = Math.max(0, Math.min(1, (edge.a.z + 0.95) / 1.9));
+        const depthB = Math.max(0, Math.min(1, (edge.b.z + 0.95) / 1.9));
+        const colorA: [number, number, number] =
+          depthA > 0.52 ? [15, 23, 42] : [59, 89, 152];
+        const colorB: [number, number, number] =
+          depthB > 0.52 ? [15, 23, 42] : [59, 89, 152];
+        grad.addColorStop(0, rgbaStr(colorA, alpha));
+        grad.addColorStop(1, rgbaStr(colorB, alpha));
 
         ctx.beginPath();
         ctx.moveTo(edge.a.x, edge.a.y);
@@ -535,7 +536,7 @@ export const ScholarProfileLoadingVisualizer: React.FC<
         ctx.stroke();
       }
 
-      // Luminous synaptic energy micro-pulses gliding along connecting edges between dots
+      // Subtle slate-cobalt micro-pulses gliding along connecting edges
       for (const pe of PULSE_EDGES) {
         const [i, j] = pe.edge;
         const a = transformed[i];
@@ -545,30 +546,30 @@ export const ScholarProfileLoadingVisualizer: React.FC<
         const py = a.y + (b.y - a.y) * frac;
         const pz = a.z + (b.z - a.z) * frac;
         const depthT = Math.max(0, Math.min(1, (pz + 0.95) / 1.9));
-        const pulseRgb: [number, number, number] = [
-          Math.round(a.rgb[0] + (b.rgb[0] - a.rgb[0]) * frac),
-          Math.round(a.rgb[1] + (b.rgb[1] - a.rgb[1]) * frac),
-          Math.round(a.rgb[2] + (b.rgb[2] - a.rgb[2]) * frac),
-        ];
-        const pulseAlpha = Math.sin(frac * Math.PI) * (0.28 + depthT * 0.65);
+        const pulseAlpha = Math.sin(frac * Math.PI) * (0.2 + depthT * 0.45);
         if (pulseAlpha > 0.06) {
           ctx.beginPath();
-          ctx.arc(px, py, 1.35 + depthT * 0.85, 0, Math.PI * 2);
-          ctx.fillStyle = rgbaStr(pulseRgb, pulseAlpha);
+          ctx.arc(px, py, 1.2 + depthT * 0.75, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(30, 58, 138, ${pulseAlpha.toFixed(3)})`;
           ctx.fill();
         }
       }
 
-      // Depth-sorted colorful jewel-like 3D connecting dots (vertices)
+      // Depth-sorted connecting dots in original obsidian-navy & cool slate-cobalt palette
       const sortedNodes = [...transformed].sort((a, b) => a.z - b.z);
       for (const node of sortedNodes) {
         const depthT = Math.max(0, Math.min(1, (node.z + 0.95) / 1.9));
         const waveBoost = (node.radialWave - 0.77) * 3.2;
         const r = Math.max(1.4, (1.75 + depthT * 1.55 + waveBoost) * node.p);
+        const nodeRgb: [number, number, number] = [
+          Math.round(59 + (11 - 59) * depthT),
+          Math.round(92 + (17 - 92) * depthT),
+          Math.round(166 + (32 - 166) * depthT),
+        ];
 
-        // Soft colored glow aura around front/expanding dots
-        if (depthT > 0.3) {
-          const glowR = r * 2.5;
+        // Subtle cool-slate halo around front/expanding dots
+        if (depthT > 0.35) {
+          const glowR = r * 2.2;
           const glow = ctx.createRadialGradient(
             node.x,
             node.y,
@@ -577,31 +578,31 @@ export const ScholarProfileLoadingVisualizer: React.FC<
             node.y,
             glowR
           );
-          glow.addColorStop(0, rgbaStr(node.rgb, 0.34 * depthT));
-          glow.addColorStop(1, rgbaStr(node.rgb, 0));
+          glow.addColorStop(0, rgbaStr(nodeRgb, 0.2 * depthT));
+          glow.addColorStop(1, rgbaStr(nodeRgb, 0));
           ctx.beginPath();
           ctx.arc(node.x, node.y, glowR, 0, Math.PI * 2);
           ctx.fillStyle = glow;
           ctx.fill();
         }
 
-        // Solid vibrant dot
+        // Solid obsidian-navy / slate-cobalt dot
         ctx.beginPath();
         ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = rgbaStr(node.rgb, 0.42 + depthT * 0.58);
+        ctx.fillStyle = rgbaStr(nodeRgb, 0.48 + depthT * 0.52);
         ctx.fill();
 
-        // Crisp 3D specular highlight on front-facing dots
-        if (depthT > 0.48) {
+        // Subtle specular highlight on front-facing dots
+        if (depthT > 0.52) {
           ctx.beginPath();
           ctx.arc(
             node.x - r * 0.28,
             node.y - r * 0.28,
-            r * 0.34,
+            r * 0.3,
             0,
             Math.PI * 2
           );
-          ctx.fillStyle = `rgba(255, 255, 255, ${(0.45 + depthT * 0.45).toFixed(
+          ctx.fillStyle = `rgba(226, 232, 240, ${(0.35 + depthT * 0.4).toFixed(
             3
           )})`;
           ctx.fill();

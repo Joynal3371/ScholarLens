@@ -1516,9 +1516,11 @@ export default function App() {
                     orcid={activeProfile.orcid}
                     university={activeProfile.homeUniversity}
                     avatarUrl={
-                      authUser?.scholarUserId &&
-                      authUser.scholarUserId === activeProfile.scholarUserId &&
-                      authUser.photoURL?.trim()
+                      activeProfile.avatarUrl?.startsWith('data:image/')
+                        ? activeProfile.avatarUrl
+                        : authUser?.scholarUserId &&
+                          authUser.scholarUserId === activeProfile.scholarUserId &&
+                          authUser.photoURL?.trim()
                         ? authUser.photoURL.trim()
                         : activeProfile.avatarUrl
                     }

@@ -1429,9 +1429,10 @@ function extractScholarPhotoUrlsFromHtml(
     rawCandidates.push(norm);
   };
 
-  // 1. Primary Google Scholar avatar <img> tag (#gsc_prf_pup-img) — inspect srcset, src, and data-src
+  // 1. Primary Google Scholar avatar <img> tag (#gsc_prf_pup-img / #gsc_prf_pup / #gsc_prf_pua) — inspect srcset, src, and data-src
   const imgTagMatch =
     html.match(/<img[^>]*id=["']gsc_prf_pup-img["'][^>]*>/i) ||
+    html.match(/<img[^>]*id=["']gsc_prf_pup["'][^>]*>/i) ||
     html.match(/<div[^>]*id=["']gsc_prf_pua["'][^>]*>[\s\S]{0,600}?(<img[^>]*>)/i);
   const imgTag = imgTagMatch?.[1] || imgTagMatch?.[0] || '';
 
@@ -1521,7 +1522,8 @@ function extractScholarPhotoUrlsFromHtml(
 
 async function fetchScholarPhotoBuffer(
   initialUrl: string,
-  timeoutMs: number = 4200
+  timeoutMs: number = 4200,
+  allowRelayFallback: boolean = false
 ): Promise<{
   contentType: string;
   buffer: Buffer;
@@ -1565,18 +1567,47 @@ async function fetchScholarPhotoBuffer(
         .trim()
         .toLowerCase();
 
-      if (status === 200 && ct.startsWith('image/')) {
+      if (status === 200 && ct.startsWith('image/') && !ct.includes('svg')) {
         const buf = Buffer.from(await resp.arrayBuffer());
         if (buf.length > 250) {
           return { contentType: ct, buffer: buf, status: 200 };
         }
       }
 
-      return { contentType: ct, buffer: Buffer.alloc(0), status };
+      break;
     } catch {
-      return null;
+      break;
     }
   }
+
+  if (allowRelayFallback && initialUrl.startsWith('https://')) {
+    try {
+      const relayResp = await fetch(
+        `https://allorigins.hexlet.app/raw?url=${encodeURIComponent(initialUrl)}`,
+        {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+            Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          },
+          signal: AbortSignal.timeout(Math.max(timeoutMs, 3800)),
+        }
+      );
+      const rct = String(relayResp.headers.get('content-type') || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (relayResp.status === 200 && rct.startsWith('image/') && !rct.includes('svg')) {
+        const buf = Buffer.from(await relayResp.arrayBuffer());
+        if (buf.length > 250) {
+          return { contentType: rct, buffer: buf, status: 200 };
+        }
+      }
+    } catch {
+      // Relay failed or timed out
+    }
+  }
+
   return null;
 }
 
@@ -1763,9 +1794,13 @@ async function scrapeGoogleScholarFullProfile(
         )}`
       );
 
-      for (const pUrl of photoCandidateUrls) {
-        const fetched = await fetchScholarPhotoBuffer(pUrl, 3400);
-        if (fetched && fetched.status === 200 && fetched.buffer.length > 250) {
+      if (photoCandidateUrls.length > 0) {
+        // Race the primary extracted URL(s) quickly first, then sequential fallback with relay support
+        const saveFetched = (fetched: {
+          contentType: string;
+          buffer: Buffer;
+          status?: number;
+        }) => {
           avatarDataUrl = `data:${fetched.contentType};base64,${fetched.buffer.toString(
             'base64'
           )}`;
@@ -1775,7 +1810,31 @@ async function scrapeGoogleScholarFullProfile(
             timestamp: Date.now(),
           });
           negativeScholarPhotoCache.delete(userId.trim());
-          break;
+        };
+
+        try {
+          const fastWinner = await Promise.any(
+            photoCandidateUrls.slice(0, 2).map(async (pUrl) => {
+              const res = await fetchScholarPhotoBuffer(pUrl, 2200, false);
+              if (res && res.status === 200 && res.buffer.length > 250) {
+                return res;
+              }
+              throw new Error('no-fast-avatar');
+            })
+          );
+          saveFetched(fastWinner);
+        } catch {
+          for (let i = 0; i < photoCandidateUrls.length; i++) {
+            const fetched = await fetchScholarPhotoBuffer(
+              photoCandidateUrls[i],
+              2400,
+              i === 0
+            );
+            if (fetched && fetched.status === 200 && fetched.buffer.length > 250) {
+              saveFetched(fetched);
+              break;
+            }
+          }
         }
       }
     })();
@@ -1835,10 +1894,14 @@ async function scrapeGoogleScholarFullProfile(
     })();
 
     await Promise.race([
-      Promise.allSettled([extraPagesTask, avatarTask, colleaguesTask]),
+      Promise.allSettled([extraPagesTask, colleaguesTask]),
       new Promise<void>((resolve) =>
         setTimeout(resolve, firstRows.length >= 100 ? 4500 : 2500)
       ),
+    ]);
+    await Promise.race([
+      avatarTask,
+      new Promise<void>((resolve) => setTimeout(resolve, 2600)),
     ]);
 
     const publications: ScrapedScholarPublication[] = [];
@@ -2579,6 +2642,30 @@ function isValidScholarId(id?: string): boolean {
   return /^[a-zA-Z0-9_-]{8,14}$/.test(trimmed) && !trimmed.includes(' ');
 }
 
+function isDerivedNameSlug(id?: string, queryName?: string): boolean {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return true;
+  if (cleanId === 'scholar_query') return true;
+  const cleanName = String(queryName || '').trim();
+  if (!cleanName) return false;
+  const slugA = cleanName
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 12);
+  const slugB = slugifyInstitution(cleanName).slice(0, 12);
+  const lowerId = cleanId.toLowerCase();
+  if (lowerId === slugA || lowerId === slugB) return true;
+  // Also reject pure all-lowercase slugs when a multi-word queryName is supplied
+  if (
+    cleanName.includes(' ') &&
+    /^[a-z0-9-]+$/.test(cleanId) &&
+    !/aaaaj$/i.test(cleanId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const ddgHtmlCache = new Map<string, { html: string; timestamp: number }>();
 let ddgQueueChain: Promise<void> = Promise.resolve();
 let ddgLastRequestAt = 0;
@@ -2701,6 +2788,57 @@ async function resolveGoogleScholarIdByName(
   const knownColleague = lookupColleagueAvatarMeta(clean, affiliationHint);
   if (knownColleague?.userId && isValidScholarId(knownColleague.userId)) {
     return knownColleague.userId;
+  }
+
+  // 1b. Check live in-memory profileCache & Firestore digests / registered researchers / departments
+  for (const entry of profileCache.values()) {
+    const prof = entry?.data?.profile;
+    if (
+      prof?.scholarUserId &&
+      isValidScholarId(prof.scholarUserId) &&
+      isSameResearcherName(prof.name, clean)
+    ) {
+      return prof.scholarUserId;
+    }
+  }
+  try {
+    const social = getSocialStore();
+    const [digests, registered, departments] = await Promise.all([
+      social.listResearcherWorksDigests().catch(() => ({} as Record<string, any>)),
+      social.listRegisteredResearchers().catch(() => []),
+      getDepartmentStore().listDepartments().catch(() => []),
+    ]);
+    for (const d of Object.values(digests || {})) {
+      if (
+        d?.scholarUserId &&
+        isValidScholarId(d.scholarUserId) &&
+        isSameResearcherName(String(d.name || ''), clean)
+      ) {
+        return String(d.scholarUserId).trim();
+      }
+    }
+    for (const u of registered || []) {
+      if (
+        u?.scholarUserId &&
+        isValidScholarId(u.scholarUserId) &&
+        isSameResearcherName(String(u.name || ''), clean)
+      ) {
+        return String(u.scholarUserId).trim();
+      }
+    }
+    for (const dept of departments || []) {
+      for (const fac of dept?.faculty || []) {
+        if (
+          fac?.scholarUserId &&
+          isValidScholarId(fac.scholarUserId) &&
+          isSameResearcherName(String(fac.name || ''), clean)
+        ) {
+          return String(fac.scholarUserId).trim();
+        }
+      }
+    }
+  } catch {
+    // Ignore store lookup failures
   }
 
   try {
@@ -3043,9 +3181,11 @@ export async function buildLiveResearcherProfile(
       ? cleanQueryNameInput
       : '';
 
-  let effectiveUserId = String(userIdInput || '').trim();
+  let effectiveUserId = isDerivedNameSlug(userIdInput, effectiveQueryName)
+    ? ''
+    : String(userIdInput || '').trim();
 
-  // If the user searched by researcher name without a valid Scholar ID, resolve official ID
+  // If the user searched by researcher name without a genuine Scholar ID, resolve official ID
   if (effectiveQueryName && !isValidScholarId(effectiveUserId)) {
     const resolvedScholarId = await resolveGoogleScholarIdByName(
       effectiveQueryName
@@ -6848,7 +6988,11 @@ async function fetchScholarAvatarWithQueue(
 
       for (const gsCdnUrl of candidateUrls) {
         for (let attempt = 0; attempt < 2; attempt++) {
-          const res = await fetchScholarPhotoBuffer(gsCdnUrl, 4200);
+          const res = await fetchScholarPhotoBuffer(
+            gsCdnUrl,
+            3400,
+            attempt === 1
+          );
           if (res && res.status === 200 && res.buffer.length > 250) {
             avatarBufferCache.set(cleanId, {
               contentType: res.contentType,
@@ -6864,19 +7008,19 @@ async function fetchScholarAvatarWithQueue(
           }
           allConfirmedDefault = false;
           if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 180));
+            await new Promise((r) => setTimeout(r, 140));
           }
         }
       }
 
       // Fallback: if direct CDN endpoints failed (e.g. photo requires citpid or is hosted on lh*.googleusercontent.com),
-      // fetch the public Google Scholar profile HTML to extract the exact portrait URLs.
+      // fetch the public Google Scholar profile HTML (with relay fallback allowed) to extract exact portrait URLs.
       if (!hasFreshHtmlExtraction) {
         const profileHtml = await fetchScholarPageHtml(
           `https://scholar.google.com/citations?user=${encodeURIComponent(
             cleanId
           )}&hl=en`,
-          false
+          true
         );
         if (profileHtml) {
           const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
@@ -6887,7 +7031,7 @@ async function fetchScholarAvatarWithQueue(
           for (const extraUrl of extracted.urls) {
             if (seenUrls.has(extraUrl)) continue;
             seenUrls.add(extraUrl);
-            const res = await fetchScholarPhotoBuffer(extraUrl, 4200);
+            const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
             if (res && res.status === 200 && res.buffer.length > 250) {
               avatarBufferCache.set(cleanId, {
                 contentType: res.contentType,
@@ -10042,6 +10186,18 @@ app.get('/api/scholar/avatar', async (req, res) => {
       cacheAndSend(gsImg);
       return;
     }
+    // 4a. If server image proxy couldn't download bytes yet, redirect to verified non-placeholder URL extracted from Scholar HTML so browser loads it directly
+    const extractedMeta = scholarExtractedPhotoUrlsCache.get(effectiveUserId);
+    if (
+      extractedMeta &&
+      !extractedMeta.isExplicitDefault &&
+      extractedMeta.urls[0] &&
+      !isDefaultScholarPlaceholderUrl(extractedMeta.urls[0])
+    ) {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.redirect(302, extractedMeta.urls[0]);
+      return;
+    }
   }
 
   // 4b. Multi-source co-author photo resolution: Wikidata P496/P1960/P18, ORCID institutional profile portrait, & affiliation-guided Scholar ID search
@@ -10411,14 +10567,16 @@ app.get('/api/scholar/analyze', async (req, res) => {
   }
 
   try {
-    const resolvedId = isValidScholarId(userId)
+    const hasRealUserId =
+      isValidScholarId(userId) && !isDerivedNameSlug(userId, queryName);
+    const resolvedId = hasRealUserId
       ? userId
       : queryName
-      ? (await resolveGoogleScholarIdByName(queryName)) || userId
+      ? (await resolveGoogleScholarIdByName(queryName)) || ''
       : userId;
 
     const finalResult = await buildLiveResearcherProfile(
-      resolvedId || userId,
+      resolvedId,
       queryName
     );
     if (!finalResult) {
