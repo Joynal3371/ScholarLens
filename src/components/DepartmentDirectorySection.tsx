@@ -3,28 +3,24 @@ import {
   Building2,
   Search,
   Plus,
-  Users,
-  MapPin,
-  ExternalLink,
   ArrowRight,
   AlertCircle,
 } from 'lucide-react';
 import { DepartmentSummary } from '../utils/departmentAnalytics';
-import { ScholarProfileAvatar } from './ScholarProfileAvatar';
 
 interface DepartmentDirectorySectionProps {
   onSelectDepartment: (departmentId: string) => void;
   onCreateDepartment: () => void;
 }
 
-export const DepartmentDirectorySection: React.FC<DepartmentDirectorySectionProps> = ({
-  onSelectDepartment,
-  onCreateDepartment,
-}) => {
+export const DepartmentDirectorySection: React.FC<
+  DepartmentDirectorySectionProps
+> = ({ onSelectDepartment, onCreateDepartment }) => {
   const [query, setQuery] = useState('');
   const [departments, setDepartments] = useState<DepartmentSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const loadDepartments = useCallback(async (searchTerm: string) => {
     setIsLoading(true);
@@ -57,209 +53,190 @@ export const DepartmentDirectorySection: React.FC<DepartmentDirectorySectionProp
     return () => window.clearTimeout(timer);
   }, [query, loadDepartments]);
 
+  const handleAnalyzeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitError(null);
+    if (departments.length > 0) {
+      onSelectDepartment(departments[0].departmentId);
+      return;
+    }
+    if (!isLoading) {
+      setSubmitError(
+        query.trim()
+          ? 'No matching department found.'
+          : 'No departments registered yet. Create one below to get started.'
+      );
+    }
+  };
+
+  const activeError = error || submitError;
+
   return (
     <section
-      aria-label="University Departments"
+      aria-label="Department Analytics"
       data-testid="department-directory-section"
-      className="space-y-4"
+      className="w-full pt-[18vh] sm:pt-[22vh] pb-12 px-4"
     >
-      {/* Search & Create Controls */}
-      <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#0B1120] text-white flex items-center justify-center shrink-0">
-            <Building2 className="w-4.5 h-4.5" />
-          </div>
-          <div>
-            <h1 className="font-editorial text-xl sm:text-2xl font-semibold text-[#0B1120] tracking-tight">
-              University Departments
-            </h1>
-            <div className="text-xs text-slate-500 font-medium tabular-nums">
-              {departments.length}{' '}
-              {departments.length === 1 ? 'Department' : 'Departments'}
+      <div className="w-full max-w-[580px] mx-auto">
+        <div className="text-center mb-7">
+          <h1 className="font-display text-2xl sm:text-[2rem] font-semibold text-[#0B1120] tracking-[-0.03em] leading-[1.2]">
+            Department Analytics
+          </h1>
+          <p className="text-sm leading-5 text-slate-500 mt-2">
+            Search institutional departments or build a faculty portfolio.
+          </p>
+        </div>
+
+        <form onSubmit={handleAnalyzeSubmit} noValidate className="space-y-2.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-white border border-[#D4DCE8] hover:border-[#B0BDCE] focus-within:border-[#0B1120] focus-within:ring-4 focus-within:ring-[#0B1120]/[0.06] rounded-2xl p-1.5 shadow-[0_2px_10px_-4px_rgba(11,17,32,0.06),0_12px_32px_-18px_rgba(11,17,32,0.1)] transition-all">
+            <div className="relative flex-1">
+              <label
+                htmlFor="department-directory-search-input"
+                className="sr-only"
+              >
+                Search by department, institution, location, or faculty
+              </label>
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="department-directory-search-input"
+                type="text"
+                autoFocus
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (submitError) setSubmitError(null);
+                }}
+                data-testid="department-directory-search-input"
+                aria-label="Search by department, institution, location, or faculty"
+                placeholder="Search by department, institution, or faculty..."
+                className="w-full h-10 pl-10 pr-3.5 text-sm leading-5 bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none"
+              />
             </div>
-          </div>
-        </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            data-testid="department-directory-search-input"
-            aria-label="Search departments by name, university, city, country, or faculty member"
-            placeholder="Search by department, university, city, country, or faculty member..."
-            className="w-full pl-10 pr-4 py-2.5 text-xs sm:text-sm bg-[#FAFBFD] border border-[#DCE3EE] rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A] transition-colors"
-          />
-        </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-3 py-2"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Department Grid */}
-      {isLoading && departments.length === 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="surface-card rounded-2xl p-5 sm:p-6 space-y-4 animate-pulse"
-            >
-              <div className="h-4 bg-slate-200 rounded w-3/4" />
-              <div className="h-3 bg-slate-100 rounded w-1/2" />
-              <div className="h-8 bg-slate-100 rounded w-full" />
-            </div>
-          ))}
-        </div>
-      ) : departments.length === 0 ? (
-        <div className="surface-card rounded-2xl p-10 text-center space-y-3">
-          <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
-          <div className="text-sm font-semibold text-[#0B1120]">
-            {query.trim()
-              ? 'No matching departments found'
-              : 'No departments have been created yet'}
-          </div>
-          <div>
             <button
-              type="button"
-              onClick={onCreateDepartment}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-xl transition-colors cursor-pointer"
+              type="submit"
+              className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Create Department</span>
+              <span>Analyze</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {departments.map((dept) => {
-            const facultyList = dept.faculty || [];
-            const previewFaculty = facultyList.slice(0, 5);
-            const locationParts = [dept.city, dept.country].filter(Boolean);
-            return (
-              <article
-                key={dept.departmentId}
-                data-testid={`department-card-${dept.departmentId}`}
-                className="surface-card-interactive rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-2.5 min-w-0">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-[#F5F7FA] border border-[#E2E7F0] flex items-center justify-center overflow-hidden shrink-0">
-                      {dept.logoUrl ? (
-                        <img
-                          src={dept.logoUrl}
-                          alt={`${dept.departmentName} logo`}
-                          className="w-full h-full object-contain p-1"
-                        />
-                      ) : (
-                        <Building2 className="w-5 h-5 text-[#1E3A8A]" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => onSelectDepartment(dept.departmentId)}
-                        className="font-editorial text-left text-base sm:text-[17px] font-semibold text-[#0B1120] hover:text-[#1E3A8A] transition-colors leading-snug cursor-pointer"
-                      >
-                        {dept.departmentName}
-                      </button>
-                      <div className="text-xs font-semibold text-slate-600 mt-0.5">
-                        {dept.universityName}
-                      </div>
-                    </div>
-                  </div>
 
-                  {locationParts.length > 0 && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{locationParts.join(', ')}</span>
-                    </div>
-                  )}
+          {activeError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-3.5 py-2.5"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#BE123C]" />
+              <span>{activeError}</span>
+            </div>
+          )}
+        </form>
 
-                  {/* Faculty Avatars & Count */}
-                  <div className="pt-1 flex items-center justify-between gap-2">
-                    <div className="flex items-center -space-x-2">
-                      {previewFaculty.map((fac) => (
-                        <div
-                          key={fac.scholarUserId}
-                          title={fac.name}
-                          className="ring-2 ring-white rounded-full"
-                        >
-                          <ScholarProfileAvatar
-                            scholarUserId={fac.scholarUserId}
-                            name={fac.name}
-                            avatarUrl={fac.avatarUrl}
-                            compact
-                            className="w-7 h-7"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold text-slate-700 tabular-nums">
-                      <Users className="w-3.5 h-3.5 text-slate-400" />
-                      <span>
-                        {dept.facultyCount || facultyList.length}{' '}
-                        {(dept.facultyCount || facultyList.length) === 1
-                          ? 'Faculty Member'
-                          : 'Faculty Members'}
-                      </span>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="pt-3.5 border-t border-[#EAEFF6] flex items-center justify-between gap-2">
-                  {dept.website ? (
-                    <a
-                      href={dept.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-[#1E3A8A] truncate transition-colors"
-                    >
-                      <span>Official Website</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  ) : (
-                    <span className="text-[11px] text-slate-400 font-mono truncate">
-                      Updated {new Date(dept.updatedAt).toLocaleDateString()}
-                    </span>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectDepartment(dept.departmentId)}
-                    data-testid={`open-department-btn-${dept.departmentId}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-lg transition-colors shrink-0 cursor-pointer"
-                  >
-                    <span>View Dashboard</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-
-      {departments.length > 0 && (
-        <div className="flex justify-center pt-1">
+        {/* Quiet Utility Row (matches Researcher bottom link row) */}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-xs text-slate-400">
           <button
             type="button"
             onClick={onCreateDepartment}
             data-testid="open-create-department-btn"
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-xl transition-colors shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Create Department</span>
+            <Plus className="w-3 h-3" />
+            <span>New department</span>
           </button>
+
+          {isLoading && departments.length === 0 ? (
+            <>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span>Loading departments...</span>
+            </>
+          ) : departments.length === 0 ? (
+            <>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span>
+                {query.trim()
+                  ? 'No departments match your search'
+                  : 'No departments registered yet'}
+              </span>
+            </>
+          ) : (
+            <>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span className="tabular-nums">
+                {departments.length}{' '}
+                {departments.length === 1 ? 'department' : 'departments'}
+              </span>
+            </>
+          )}
         </div>
-      )}
+
+        {/* Hairline List of Registered Departments */}
+        {departments.length > 0 && (
+          <div className="mt-7 border-t border-[#E2E7F0] divide-y divide-[#E2E7F0]">
+            {departments.map((dept) => {
+              const facultyTotal =
+                dept.facultyCount || (dept.faculty ? dept.faculty.length : 0);
+              const metaLine = [
+                dept.universityName,
+                [dept.city, dept.country].filter(Boolean).join(', '),
+              ]
+                .filter(Boolean)
+                .join(' · ');
+
+              return (
+                <article
+                  key={dept.departmentId}
+                  data-testid={`department-card-${dept.departmentId}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectDepartment(dept.departmentId)}
+                    data-testid={`open-department-btn-${dept.departmentId}`}
+                    className="group w-full text-left py-3.5 px-2.5 -mx-2.5 rounded-xl hover:bg-white/75 transition-colors flex items-center justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-7 h-7 rounded-lg flex items-center justify-center overflow-hidden shrink-0">
+                        {dept.logoUrl ? (
+                          <img
+                            src={dept.logoUrl}
+                            alt={`${dept.departmentName} logo`}
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <Building2 className="w-4 h-4 text-slate-400 group-hover:text-[#0B1120] transition-colors" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display text-sm font-semibold text-[#0B1120] group-hover:text-[#1E3A8A] tracking-[-0.01em] truncate transition-colors">
+                          {dept.departmentName}
+                        </div>
+                        {metaLine && (
+                          <div className="text-xs text-slate-500 truncate mt-0.5">
+                            {metaLine}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-xs font-mono text-slate-400 tabular-nums whitespace-nowrap">
+                        {facultyTotal} faculty
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0B1120] group-hover:translate-x-0.5 transition-all" />
+                    </div>
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </section>
   );
 };

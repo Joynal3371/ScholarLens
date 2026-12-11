@@ -67,6 +67,7 @@ import { ScholarProfileLoadingVisualizer } from './components/ScholarProfileLoad
 import { DepartmentDirectorySection } from './components/DepartmentDirectorySection';
 import { CreateDepartmentModal } from './components/CreateDepartmentModal';
 import { DepartmentFacultyPanel } from './components/DepartmentFacultyPanel';
+import { ResearcherLandingSection } from './components/ResearcherLandingSection';
 
 export type AppPage =
   | 'overview'
@@ -125,37 +126,6 @@ const PAGE_METADATA: {
     icon: Users,
   },
 ];
-
-function SearchLoadingDots({
-  size = 'xs',
-  color = 'bg-slate-400',
-}: {
-  size?: 'xs' | 'sm' | 'md';
-  color?: string;
-}) {
-  const dotSize =
-    size === 'xs' ? 'w-1 h-1' : size === 'sm' ? 'w-1.5 h-1.5' : 'w-2 h-2';
-  return (
-    <div
-      role="status"
-      aria-label="Loading profile"
-      className="flex items-center gap-0.5 shrink-0 select-none pointer-events-none"
-    >
-      <span
-        className={`${dotSize} rounded-full ${color} animate-bounce`}
-        style={{ animationDelay: '-0.32s', animationDuration: '0.8s' }}
-      />
-      <span
-        className={`${dotSize} rounded-full ${color} animate-bounce`}
-        style={{ animationDelay: '-0.16s', animationDuration: '0.8s' }}
-      />
-      <span
-        className={`${dotSize} rounded-full ${color} animate-bounce`}
-        style={{ animationDuration: '0.8s' }}
-      />
-    </div>
-  );
-}
 
 export default function App() {
   const [activePage, setActivePage] = useState<AppPage>(() => {
@@ -1356,14 +1326,18 @@ export default function App() {
         }`}
       >
         <main
-          className={`w-full ${
+          className={`relative w-full ${
             activePage === 'directories' || activePage === 'map'
               ? 'lg:flex-1 lg:min-h-0 lg:flex lg:flex-col gap-3.5'
-              : 'space-y-6'
+              : activePage === 'departments' || isOnHomeSearch
+                ? ''
+                : 'space-y-6'
           }`}
         >
-          {/* Contextual Back Bar (shown outside Home Search when Navigator isn't already hosting Back) */}
-          {canGoBack && !(!isAnalyzing && activeProfile && isProfileAnalyticsView) && (
+          {/* Contextual Back Bar (shown outside Home Search & Departments when Navigator isn't already hosting Back) */}
+          {canGoBack &&
+            activePage !== 'departments' &&
+            !(!isAnalyzing && activeProfile && isProfileAnalyticsView) && (
             <div className="shrink-0 flex items-center justify-start">
               <button
                 type="button"
@@ -1457,280 +1431,154 @@ export default function App() {
             </div>
           )}
 
-          {/* Author / Department Header & Initial Landing Search */}
-          {!isAnalyzing &&
-            ((activeProfile && activePage === 'overview') ||
-              (!activeProfile && isProfileAnalyticsView)) && (
+          {/* Author / Department Header (when a profile or department is loaded on overview) */}
+          {!isAnalyzing && activeProfile && activePage === 'overview' && (
             <section
               aria-label={
                 activeDepartment
                   ? 'University Department Profile Header'
                   : 'Google Scholar Profile Header'
               }
-              className={
-                activeProfile
-                  ? 'surface-card rounded-2xl p-6 sm:p-7 md:p-8 bg-gradient-to-br from-white via-white to-[#F4F7FC]'
-                  : 'surface-card rounded-3xl overflow-hidden relative'
-              }
+              className="surface-card rounded-2xl p-6 sm:p-7 md:p-8 bg-gradient-to-br from-white via-white to-[#F4F7FC]"
             >
-              {activeProfile ? (
-                activeDepartment ? (
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                    <div className="flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-5 sm:gap-7 min-w-0">
-                      <div
-                        className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl flex items-center justify-center shadow-sm shrink-0 overflow-hidden ${
-                          activeDepartment.department.logoUrl
-                            ? 'bg-white border border-[#DCE3EE]'
-                            : 'bg-gradient-to-br from-[#0B1120] to-[#1E3A8A] text-white'
-                        }`}
+              {activeDepartment ? (
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                  <div className="flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-5 sm:gap-7 min-w-0">
+                    <div
+                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl flex items-center justify-center shadow-sm shrink-0 overflow-hidden ${
+                        activeDepartment.department.logoUrl
+                          ? 'bg-white border border-[#DCE3EE]'
+                          : 'bg-gradient-to-br from-[#0B1120] to-[#1E3A8A] text-white'
+                      }`}
+                    >
+                      {activeDepartment.department.logoUrl ? (
+                        <img
+                          src={activeDepartment.department.logoUrl}
+                          alt={`${activeDepartment.department.departmentName} logo`}
+                          data-testid="active-department-logo"
+                          className="w-full h-full object-contain p-2.5"
+                        />
+                      ) : (
+                        <Building2 className="w-11 h-11" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-[#1E3A8A] mb-1">
+                        University Department Dossier
+                      </div>
+                      <h1
+                        data-testid="active-department-name"
+                        className="font-display text-2xl sm:text-3xl md:text-[2.15rem] font-bold text-[#0B1120] tracking-[-0.025em] leading-[1.15] break-words"
                       >
-                        {activeDepartment.department.logoUrl ? (
-                          <img
-                            src={activeDepartment.department.logoUrl}
-                            alt={`${activeDepartment.department.departmentName} logo`}
-                            data-testid="active-department-logo"
-                            className="w-full h-full object-contain p-2.5"
-                          />
-                        ) : (
-                          <Building2 className="w-11 h-11" />
+                        {activeDepartment.department.departmentName}
+                      </h1>
+                      <div className="text-sm sm:text-base text-slate-600 font-medium break-words mt-1.5 leading-snug">
+                        {activeDepartment.department.universityName}
+                        {[
+                          activeDepartment.department.city,
+                          activeDepartment.department.country,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')
+                          ? ` · ${[
+                              activeDepartment.department.city,
+                              activeDepartment.department.country,
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}`
+                          : ''}
+                      </div>
+
+                      <div className="mt-3.5 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs text-slate-600">
+                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#0B1120] tabular-nums">
+                          <Users className="w-3.5 h-3.5 text-[#1E3A8A]" />
+                          <span>
+                            {activeDepartment.metrics.facultyCount}{' '}
+                            {activeDepartment.metrics.facultyCount === 1
+                              ? 'Faculty Member'
+                              : 'Faculty Members'}
+                          </span>
+                        </span>
+                        {activeDepartment.department.website && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-300">·</span>
+                            <a
+                              href={activeDepartment.department.website}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] hover:text-[#0B1120] hover:underline transition-colors"
+                            >
+                              <span>Official Website</span>
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          </>
                         )}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium text-[#1E3A8A] mb-1">
-                          University Department Dossier
-                        </div>
-                        <h1
-                          data-testid="active-department-name"
-                          className="font-editorial text-2xl sm:text-3xl md:text-[2.15rem] font-semibold text-[#0B1120] tracking-[-0.02em] leading-[1.15] break-words"
-                        >
-                          {activeDepartment.department.departmentName}
-                        </h1>
-                        <div className="text-sm sm:text-base text-slate-600 font-medium break-words mt-1.5 leading-snug">
-                          {activeDepartment.department.universityName}
-                          {[
-                            activeDepartment.department.city,
-                            activeDepartment.department.country,
-                          ]
-                            .filter(Boolean)
-                            .join(', ')
-                            ? ` · ${[
-                                activeDepartment.department.city,
-                                activeDepartment.department.country,
-                              ]
-                                .filter(Boolean)
-                                .join(', ')}`
-                            : ''}
-                        </div>
-
-                        <div className="mt-3.5 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs text-slate-600">
-                          <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#0B1120] tabular-nums">
-                            <Users className="w-3.5 h-3.5 text-[#1E3A8A]" />
-                            <span>
-                              {activeDepartment.metrics.facultyCount}{' '}
-                              {activeDepartment.metrics.facultyCount === 1
-                                ? 'Faculty Member'
-                                : 'Faculty Members'}
-                            </span>
-                          </span>
-                          {activeDepartment.department.website && (
-                            <>
-                              <span aria-hidden="true" className="text-slate-300">·</span>
-                              <a
-                                href={activeDepartment.department.website}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] hover:text-[#0B1120] hover:underline transition-colors"
-                              >
-                                <span>Official Website</span>
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
-                            </>
-                          )}
-                        </div>
-                      </div>
                     </div>
                   </div>
-                ) : (
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                    <div className="flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-5 sm:gap-7 min-w-0">
-                      <ScholarProfileAvatar
-                        scholarUserId={activeProfile.scholarUserId}
-                        name={activeProfile.name}
-                        avatarUrl={
-                          authUser?.scholarUserId &&
-                          authUser.scholarUserId === activeProfile.scholarUserId &&
-                          authUser.photoURL?.trim()
-                            ? authUser.photoURL.trim()
-                            : activeProfile.avatarUrl
-                        }
-                        className="w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium text-[#1E3A8A] mb-1">
-                          Researcher Bibliometric Profile
-                        </div>
-                        <h1
-                          data-testid="active-researcher-name"
-                          className="font-editorial text-2xl sm:text-3xl md:text-[2.25rem] font-semibold text-[#0B1120] tracking-[-0.02em] leading-[1.15] break-words"
-                        >
-                          {activeProfile.name}
-                        </h1>
-                        <div className="text-sm sm:text-base text-slate-600 font-medium break-words mt-1.5 leading-snug max-w-3xl">
-                          {activeProfile.affiliation}
-                        </div>
-
-                        <div className="mt-4 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs">
-                          <a
-                            href={activeProfile.scholarUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 font-semibold text-[#1E3A8A] hover:text-[#0B1120] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] px-3.5 py-1.5 rounded-lg transition-colors"
-                          >
-                            <span>Google Scholar Profile</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                          {activeProfile.homeCountry && (
-                            <span className="text-slate-500 font-medium">
-                              {activeProfile.homeCountry}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )
-              ) : null}
-
-              {/* Initial View Search Hero (when neither researcher nor department dashboard is loaded yet) */}
-              {!activeProfile && (
-                <div className="hero-architectural-grid relative px-6 py-10 sm:px-10 sm:py-14 md:px-14 md:py-16">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/75 via-white/90 to-white"
-                  />
-                  <div className="relative max-w-3xl mx-auto">
-                    <div className="text-center space-y-4 mb-8 sm:mb-10">
-                      <h1 className="font-editorial text-3xl sm:text-4xl md:text-[2.85rem] font-semibold text-[#0B1120] tracking-[-0.025em] leading-[1.1]">
-                        Bibliometric Intelligence, Rendered with Clarity
+                </div>
+              ) : (
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                  <div className="flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-5 sm:gap-7 min-w-0">
+                    <ScholarProfileAvatar
+                      scholarUserId={activeProfile.scholarUserId}
+                      name={activeProfile.name}
+                      avatarUrl={
+                        authUser?.scholarUserId &&
+                        authUser.scholarUserId === activeProfile.scholarUserId &&
+                        authUser.photoURL?.trim()
+                          ? authUser.photoURL.trim()
+                          : activeProfile.avatarUrl
+                      }
+                      className="w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32"
+                    />
+                    <div className="min-w-0 flex-1 flex flex-col justify-center">
+                      <h1
+                        data-testid="active-researcher-name"
+                        className="font-display text-2xl sm:text-3xl md:text-[2.2rem] font-bold text-[#0B1120] tracking-[-0.028em] leading-[1.12] break-words"
+                      >
+                        {activeProfile.name}
                       </h1>
-                      <p className="text-sm sm:text-base text-slate-600 max-w-xl mx-auto leading-relaxed">
-                        Analyze Google Scholar profiles with SCImago Q1–Q4 journal breakdowns,
-                        impact-factor filtering, and interactive global collaboration mapping.
-                      </p>
-                    </div>
+                      <div className="text-sm sm:text-base text-slate-600 font-medium break-words mt-1.5 leading-snug max-w-3xl">
+                        {activeProfile.affiliation}
+                      </div>
 
-                    <form
-                      onSubmit={handleAnalyzeSubmit}
-                      noValidate
-                      className="space-y-3"
-                    >
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-white border border-[#CFD8E6] focus-within:border-[#1E3A8A] focus-within:ring-4 focus-within:ring-[#1E3A8A]/10 rounded-2xl p-1.5 shadow-sm transition-all">
-                        <div className="relative flex-1">
-                          <label htmlFor="scholar-url-input-initial" className="sr-only">
-                            Google Scholar Profile Link or User ID
-                          </label>
-                          {isAnalyzing ? (
-                            <div className="absolute left-10 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none select-none z-10">
-                              <span className="text-xs sm:text-sm font-semibold text-[#1E3A8A] font-sans tracking-tight">
-                                Loading
-                              </span>
-                              <SearchLoadingDots size="xs" color="bg-[#1E3A8A]" />
-                            </div>
-                          ) : null}
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <input
-                            id="scholar-url-input-initial"
-                            type="text"
-                            autoFocus
-                            disabled={isAnalyzing}
-                            value={isAnalyzing ? '' : scholarUrlInput}
-                            onChange={(e) => {
-                              setScholarUrlInput(e.target.value);
-                              if (urlError) setUrlError(null);
-                            }}
-                            placeholder={
-                              isAnalyzing
-                                ? ''
-                                : 'Paste a Google Scholar profile URL or User ID...'
-                            }
-                            aria-label="Google Scholar Profile Link or User ID"
-                            className={`w-full pl-10 pr-4 py-2.5 text-sm font-sans bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
-                              isAnalyzing ? 'text-transparent' : ''
-                            }`}
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={isAnalyzing}
-                          className="px-6 py-2.5 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-xl transition-colors duration-200 whitespace-nowrap shrink-0 disabled:opacity-75 cursor-pointer shadow-xs flex items-center justify-center gap-2"
+                      <div className="mt-4 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs">
+                        <a
+                          href={activeProfile.scholarUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-semibold text-[#1E3A8A] hover:text-[#0B1120] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] px-3.5 py-1.5 rounded-lg transition-colors"
                         >
-                          {isAnalyzing ? (
-                            <>
-                              <SearchLoadingDots size="xs" color="bg-white" />
-                              <span>Loading...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Search className="w-4 h-4" />
-                              <span>Analyze Profile</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      {urlError && (
-                        <div
-                          role="alert"
-                          className="flex items-center gap-2 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5"
-                        >
-                          <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                          <span>{urlError}</span>
-                        </div>
-                      )}
-                    </form>
-
-                    {/* Editorial 3-Pillar Capability Index */}
-                    <div className="mt-12 pt-8 border-t border-[#E2E7F0] grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 text-left">
-                      <div className="space-y-1.5">
-                        <div className="text-xs font-mono font-semibold text-[#1E3A8A] tabular-nums">
-                          01. Bibliometrics
-                        </div>
-                        <div className="text-sm font-semibold text-[#0B1120]">
-                          Quartile &amp; Impact Precision
-                        </div>
-                        <p className="text-xs text-slate-500 leading-relaxed">
-                          Inspect Q1–Q4 journal composition, Clarivate impact factors, and multi-year citation trajectories.
-                        </p>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="text-xs font-mono font-semibold text-[#0F766E] tabular-nums">
-                          02. Cartography
-                        </div>
-                        <div className="text-sm font-semibold text-[#0B1120]">
-                          Global Collaboration Atlas
-                        </div>
-                        <p className="text-xs text-slate-500 leading-relaxed">
-                          Explore co-authorship arcs across partner universities and nations on an interactive 3D orthographic globe.
-                        </p>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="text-xs font-mono font-semibold text-[#4338CA] tabular-nums">
-                          03. Institutions
-                        </div>
-                        <div className="text-sm font-semibold text-[#0B1120]">
-                          Department Portfolios
-                        </div>
-                        <p className="text-xs text-slate-500 leading-relaxed">
-                          Aggregate deduplicated faculty output into unified department dashboards with print-ready PDF dossiers.
-                        </p>
+                          <span>Google Scholar Profile</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                        {activeProfile.homeCountry && (
+                          <span className="text-slate-500 font-medium">
+                            {activeProfile.homeCountry}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
                 </div>
               )}
             </section>
+          )}
+
+          {/* Researcher Landing Page (when no profile or department is loaded yet) */}
+          {!isAnalyzing && !activeProfile && isProfileAnalyticsView && (
+            <ResearcherLandingSection
+              scholarUrlInput={scholarUrlInput}
+              onScholarUrlInputChange={setScholarUrlInput}
+              isAnalyzing={isAnalyzing}
+              urlError={urlError}
+              onClearUrlError={() => setUrlError(null)}
+              onAnalyzeSubmit={handleAnalyzeSubmit}
+              onOpenResearcher={handleOpenResearcherProfile}
+              ownScholarUserId={signedInScholarId || undefined}
+              ownScholarName={authUser?.name || undefined}
+            />
           )}
 
           {/* Interactive Loading Visualization (shown on initial load and when switching profiles) */}
