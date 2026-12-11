@@ -3,8 +3,6 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
   signInWithCredential,
   signOut as firebaseSignOut,
   onAuthStateChanged,
@@ -227,22 +225,6 @@ export async function signInWithGoogleIdToken(idToken: string): Promise<{
   const cred = await signInWithCredential(auth, credential);
   const profile = await syncOrFetchGoogleUserProfile(cred.user);
   return { user: cred.user, profile };
-}
-
-export async function startGoogleAuthBridgeRedirect(): Promise<void> {
-  await signInWithRedirect(auth, googleProvider);
-}
-
-export async function completeGoogleAuthBridgeRedirect(): Promise<{
-  user: User;
-  profile: StoredUserProfileData;
-  idToken: string | null;
-} | null> {
-  const cred = await getRedirectResult(auth);
-  if (!cred) return null;
-  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-  const profile = await syncOrFetchGoogleUserProfile(cred.user);
-  return { user: cred.user, profile, idToken: oauthCred?.idToken || null };
 }
 
 export async function updateCustomUserProfile(

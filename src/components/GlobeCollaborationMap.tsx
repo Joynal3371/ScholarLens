@@ -192,9 +192,9 @@ export const FlatWorldCollaborationMap: React.FC<
   return (
     <section
       aria-label="Global Collaboration Map"
-      className="space-y-4"
+      className="surface-card rounded-2xl p-5 sm:p-6 space-y-4"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-[#EAEFF6]">
         <h2 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
           Global Collaboration Map
         </h2>
