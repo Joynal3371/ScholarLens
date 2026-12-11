@@ -39,6 +39,7 @@ import {
   DepartmentSummary,
 } from './utils/departmentAnalytics';
 import { getAuthorizedHeaders } from './utils/authHeaders';
+import { clientDailyCache } from './utils/clientDailyCache';
 import {
   exportChartSvgAsPng,
   generateResearcherPdfReport,
@@ -431,6 +432,55 @@ export default function App() {
     }
   };
 
+  const applyResolvedProfile = (
+    resolved: ResearcherProfile,
+    options?: { fromPopState?: boolean }
+  ) => {
+    setActiveDepartment(null);
+    setActiveProfile(resolved);
+    if (authUser && resolved.avatarUrl && !authUser.photoURL) {
+      const isUserMatch =
+        (authUser.scholarUserId &&
+          resolved.scholarUserId === authUser.scholarUserId) ||
+        resolved.name.trim().toLowerCase() === authUser.name.trim().toLowerCase();
+      if (isUserMatch) {
+        saveSessionUser({ ...authUser, photoURL: resolved.avatarUrl });
+      }
+    }
+    setScholarUrlInput('');
+    setFilter(DEFAULT_FILTER_STATE);
+
+    try {
+      if (resolved.scholarUserId) {
+        const url = new URL(window.location.href);
+        const prevUser = url.searchParams.get('user');
+        const prevDept = url.searchParams.get('dept');
+        const shouldPush =
+          !options?.fromPopState &&
+          (prevUser !== resolved.scholarUserId || Boolean(prevDept));
+        syncUrlParams(
+          'overview',
+          resolved,
+          null,
+          shouldPush ? 'push' : 'replace'
+        );
+      }
+    } catch {
+      // Ignore history errors in restricted frames
+    }
+
+    const nextUnis = aggregateUniversityCollaborations(
+      resolved.publications,
+      resolved
+    );
+    const firstPartner =
+      nextUnis.find((u) => u.universityId !== resolved.homeUniversityId) ||
+      nextUnis[0];
+    if (firstPartner) {
+      setSelectedGlobeUniId(firstPartner.universityId);
+    }
+  };
+
   const fetchProfileFromServer = async (
     userId: string,
     queryName?: string,
@@ -439,12 +489,25 @@ export default function App() {
   ) => {
     if (analyzeAbortRef.current) {
       analyzeAbortRef.current.abort();
+      analyzeAbortRef.current = null;
     }
-    const controller = new AbortController();
-    analyzeAbortRef.current = controller;
 
     setScholarUrlInput('');
     setUrlError(null);
+
+    if (!forceRefresh) {
+      const cachedProfile = clientDailyCache.getProfile(userId, queryName);
+      if (cachedProfile) {
+        setIsAnalyzing(false);
+        setAnalyzingTarget(null);
+        applyResolvedProfile(cachedProfile, options);
+        return;
+      }
+    }
+
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+
     let loaderTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       if (analyzeAbortRef.current === controller) {
         setActiveDepartment(null);
@@ -454,7 +517,7 @@ export default function App() {
           label: queryName?.trim() || undefined,
         });
       }
-    }, 120);
+    }, 350);
 
     try {
       const params = new URLSearchParams({
@@ -465,6 +528,7 @@ export default function App() {
       const res = await fetch(`/api/scholar/analyze?${params.toString()}`, {
         signal: controller.signal,
       });
+      const expiresAtHeader = Number(res.headers.get('X-Cache-Expires-At') || '');
       const data = await res.json();
       if (!res.ok || !data.profile) {
         setUrlError(
@@ -485,48 +549,14 @@ export default function App() {
           rawProfile.publications || []
         ),
       };
-      setActiveDepartment(null);
-      setActiveProfile(resolved);
-      if (authUser && resolved.avatarUrl && !authUser.photoURL) {
-        const isUserMatch =
-          (authUser.scholarUserId && resolved.scholarUserId === authUser.scholarUserId) ||
-          resolved.name.trim().toLowerCase() === authUser.name.trim().toLowerCase();
-        if (isUserMatch) {
-          saveSessionUser({ ...authUser, photoURL: resolved.avatarUrl });
-        }
-      }
-      setScholarUrlInput('');
-      setFilter(DEFAULT_FILTER_STATE);
-
-      try {
-        if (resolved.scholarUserId) {
-          const url = new URL(window.location.href);
-          const prevUser = url.searchParams.get('user');
-          const prevDept = url.searchParams.get('dept');
-          const shouldPush =
-            !options?.fromPopState &&
-            (prevUser !== resolved.scholarUserId || Boolean(prevDept));
-          syncUrlParams(
-            'overview',
-            resolved,
-            null,
-            shouldPush ? 'push' : 'replace'
-          );
-        }
-      } catch {
-        // Ignore history errors in restricted frames
-      }
-
-      const nextUnis = aggregateUniversityCollaborations(
-        resolved.publications,
-        resolved
+      clientDailyCache.setProfile(
+        resolved,
+        { requestedUserId: userId, queryName },
+        Number.isFinite(expiresAtHeader) && expiresAtHeader > Date.now()
+          ? expiresAtHeader
+          : undefined
       );
-      const firstPartner =
-        nextUnis.find((u) => u.universityId !== resolved.homeUniversityId) ||
-        nextUnis[0];
-      if (firstPartner) {
-        setSelectedGlobeUniId(firstPartner.universityId);
-      }
+      applyResolvedProfile(resolved, options);
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
       setUrlError('Network error while analyzing Google Scholar profile.');
@@ -546,7 +576,11 @@ export default function App() {
   const applyDepartmentPayload = useCallback(
     (
       payload: DepartmentDashboardPayload,
-      options?: { fromPopState?: boolean }
+      options?: {
+        fromPopState?: boolean;
+        expiresAt?: number;
+        skipClientCacheWrite?: boolean;
+      }
     ) => {
       const normalizedProfile: ResearcherProfile = {
         ...payload.aggregatedProfile,
@@ -558,6 +592,9 @@ export default function App() {
         ...payload,
         aggregatedProfile: normalizedProfile,
       };
+      if (!options?.skipClientCacheWrite) {
+        clientDailyCache.setDepartment(normalizedPayload, options?.expiresAt);
+      }
       setActiveDepartment(normalizedPayload);
       setActiveProfile(normalizedProfile);
       setFilter(DEFAULT_FILTER_STATE);
@@ -602,6 +639,31 @@ export default function App() {
     const cleanId = departmentId.trim();
     if (!cleanId) return;
 
+    setUrlError(null);
+
+    if (!forceRefresh && !options?.silent) {
+      const cachedDepartment = clientDailyCache.getDepartment(
+        cleanId,
+        authUser?.uid || null
+      );
+      if (cachedDepartment) {
+        if (analyzeAbortRef.current) {
+          analyzeAbortRef.current.abort();
+          analyzeAbortRef.current = null;
+        }
+        setIsAnalyzing(false);
+        setAnalyzingTarget(null);
+        applyDepartmentPayload(cachedDepartment, {
+          fromPopState: options?.fromPopState,
+          skipClientCacheWrite: true,
+        });
+        if (!options?.fromPopState) {
+          setActivePage('overview');
+        }
+        return;
+      }
+    }
+
     if (!options?.silent && analyzeAbortRef.current) {
       analyzeAbortRef.current.abort();
     }
@@ -618,10 +680,8 @@ export default function App() {
             isDepartment: true,
           });
         }
-      }, 120);
+      }, 350);
     }
-
-    setUrlError(null);
 
     try {
       const headers = authUser ? await getAuthorizedHeaders(false) : {};
@@ -633,6 +693,7 @@ export default function App() {
         headers,
         signal: controller.signal,
       });
+      const expiresAtHeader = Number(res.headers.get('X-Cache-Expires-At') || '');
       const data = await res.json();
       if (!res.ok || !data.department) {
         setUrlError(
@@ -642,6 +703,10 @@ export default function App() {
       }
       applyDepartmentPayload(data as DepartmentDashboardPayload, {
         fromPopState: options?.fromPopState,
+        expiresAt:
+          Number.isFinite(expiresAtHeader) && expiresAtHeader > Date.now()
+            ? expiresAtHeader
+            : undefined,
       });
       if (!options?.fromPopState) {
         setActivePage('overview');
@@ -1618,7 +1683,11 @@ export default function App() {
             <div className="space-y-6">
               <OverviewMetricsSection
                 stats={stats}
-                universitiesCount={universities.length}
+                universitiesCount={
+                  activeDepartment
+                    ? collaboratingUnis.length
+                    : universities.length
+                }
                 countriesCount={countries.length}
                 isDepartment={Boolean(activeDepartment)}
                 onFilterQuartile={handleQuickFilterQuartile}
@@ -1636,8 +1705,15 @@ export default function App() {
               {activeDepartment && (
                 <DepartmentFacultyPanel
                   dashboard={activeDepartment}
-                  onDepartmentUpdated={applyDepartmentPayload}
+                  onDepartmentUpdated={(payload) => {
+                    clientDailyCache.invalidateDepartmentList();
+                    applyDepartmentPayload(payload);
+                  }}
                   onDepartmentDeleted={() => {
+                    clientDailyCache.invalidateDepartment(
+                      activeDepartment.department.departmentId
+                    );
+                    clientDailyCache.invalidateDepartmentList();
                     setActiveDepartment(null);
                     setActiveProfile(null);
                     navigateToPage('departments');
@@ -1723,63 +1799,85 @@ export default function App() {
 
               {/* Two-Column Summary Cards: Leading Partner Institutions & Most Cited Publications */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="surface-card rounded-2xl p-5 sm:p-6">
-                  <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEFF6]">
-                    <h3 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
-                      Leading Collaborating Institutions{' '}
-                      <span className="font-mono text-xs font-normal text-slate-400 tabular-nums">
-                        ({universities.length})
-                      </span>
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => navigateToPage('map')}
-                      className="text-xs font-semibold text-[#1E3A8A] hover:text-[#0B1120] cursor-pointer transition-colors"
-                    >
-                      Network Map →
-                    </button>
-                  </div>
-                  <div className="divide-y divide-[#EAEFF6]">
-                    {universities.slice(0, 5).map((uni, idx) => (
-                      <div
-                        key={`${uni.universityId}-${idx}`}
-                        className="py-3.5 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0 flex-1 pr-2">
-                          <div className="text-xs font-semibold text-[#0B1120] truncate flex items-center gap-2">
-                            <span className="truncate">{uni.universityName}</span>
-                            {!activeDepartment && uni.isHomeInstitution && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#B45309] text-[10px] font-semibold shrink-0">
-                                Home
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {uni.city}, {uni.country} · {uni.coAuthors.length}{' '}
-                            {uni.coAuthors.length === 1
-                              ? 'co-author'
-                              : 'co-authors'}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 shrink-0">
-                          <span className="text-xs font-mono font-semibold text-[#0B1120] tabular-nums whitespace-nowrap">
-                            {uni.paperCount}{' '}
-                            {uni.paperCount === 1 ? 'paper' : 'papers'}
+                {(() => {
+                  const overviewInstitutions = activeDepartment
+                    ? collaboratingUnis
+                    : universities;
+                  return (
+                    <div className="surface-card rounded-2xl p-5 sm:p-6">
+                      <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEFF6]">
+                        <h3 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
+                          Leading Collaborating Institutions{' '}
+                          <span className="font-mono text-xs font-normal text-slate-400 tabular-nums">
+                            ({overviewInstitutions.length})
                           </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleInspectUniversityOnGlobe(uni.universityId)
-                            }
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                          >
-                            Locate
-                          </button>
-                        </div>
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => navigateToPage('map')}
+                          className="text-xs font-semibold text-[#1E3A8A] hover:text-[#0B1120] cursor-pointer transition-colors"
+                        >
+                          Network Map →
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                </div>
+                      <div className="divide-y divide-[#EAEFF6]">
+                        {overviewInstitutions.length === 0 ? (
+                          <div className="py-6 text-xs text-slate-500">
+                            No external collaborating institutions indexed yet.
+                          </div>
+                        ) : (
+                          overviewInstitutions.slice(0, 5).map((uni, idx) => (
+                            <div
+                              key={`${uni.universityId}-${idx}`}
+                              className="py-3.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex-1 pr-2">
+                                <div className="text-xs font-semibold text-[#0B1120] truncate flex items-center gap-2">
+                                  <span className="truncate">
+                                    {uni.universityName}
+                                  </span>
+                                  {!activeDepartment && uni.isHomeInstitution && (
+                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#B45309] text-[10px] font-semibold shrink-0">
+                                      Home
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                  {uni.city}, {uni.country} ·{' '}
+                                  {uni.coAuthors.length}{' '}
+                                  {activeDepartment
+                                    ? uni.coAuthors.length === 1
+                                      ? 'collaborator'
+                                      : 'collaborators'
+                                    : uni.coAuthors.length === 1
+                                    ? 'co-author'
+                                    : 'co-authors'}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span className="text-xs font-mono font-semibold text-[#0B1120] tabular-nums whitespace-nowrap">
+                                  {uni.paperCount}{' '}
+                                  {uni.paperCount === 1 ? 'paper' : 'papers'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleInspectUniversityOnGlobe(
+                                      uni.universityId
+                                    )
+                                  }
+                                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                                >
+                                  Locate
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="surface-card rounded-2xl p-5 sm:p-6">
                   <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEFF6]">
@@ -1853,6 +1951,8 @@ export default function App() {
                 countries={countries}
                 journals={journals}
                 coAuthors={coAuthors}
+                isDepartment={Boolean(activeDepartment)}
+                departmentUniversityName={activeDepartment?.department.universityName}
                 onQuickFilterQuartile={handleQuickFilterQuartile}
                 onQuickFilterType={handleQuickFilterType}
                 onExportChartPng={handleRequestChartPng}
@@ -1874,6 +1974,7 @@ export default function App() {
                 profile={activeProfile}
                 universities={universities}
                 selectedUniversityId={currentGlobeUniId}
+                isDepartment={Boolean(activeDepartment)}
                 onSelectUniversity={setSelectedGlobeUniId}
                 onFilterByUniversity={handleFilterByUniversity}
                 onFilterByCoAuthor={handleFilterByCoAuthor}
@@ -1893,6 +1994,7 @@ export default function App() {
               universities={universities}
               coAuthors={coAuthors}
               countries={countries}
+              isDepartment={Boolean(activeDepartment)}
               onInspectUniversityOnGlobe={handleInspectUniversityOnGlobe}
               onSelectResearcher={handleOpenResearcherProfile}
             />
@@ -1907,6 +2009,7 @@ export default function App() {
                 universities={universities}
                 countries={countries}
                 journals={journals}
+                isDepartment={Boolean(activeDepartment)}
                 onFilterByCoAuthor={handleFilterByCoAuthor}
                 onFilterByUniversity={handleFilterByUniversity}
                 onFilterByCountry={handleFilterByCountry}
@@ -2061,6 +2164,7 @@ export default function App() {
           setEditingDepartment(null);
         }}
         onDepartmentSaved={(payload) => {
+          clientDailyCache.invalidateDepartmentList();
           applyDepartmentPayload(payload);
           setActivePage('overview');
         }}

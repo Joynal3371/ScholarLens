@@ -387,3 +387,151 @@ test('DepartmentStore blocks duplicate department registration until existing re
   }
 });
 
+test('aggregateDepartmentResearcherProfiles includes department faculty as highlighted home-university Leading Authors', async () => {
+  const { aggregateCoAuthors } = await import('./scholarAnalytics');
+
+  const ulabDept: DepartmentSummary = {
+    ...baseDept,
+    departmentId: 'dept_ulab_eee_authors',
+    departmentName: 'Department of Electrical and Electronic Engineering',
+    universityName: 'University of Liberal Arts Bangladesh',
+    country: 'Bangladesh',
+    city: 'Dhaka',
+  };
+
+  const facLead = makeFacultyProfile('leadId', 'Prof. ASM Shihavuddin', 300, 12, [
+    {
+      id: 'l1',
+      title: 'Deep Learning for Grid Stability',
+      year: 2025,
+      citations: 50,
+      venue: 'IEEE Transactions on Smart Grid',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      openAccess: true,
+      coAuthors: [
+        {
+          name: 'Dr. External Collaborator',
+          universityId: 'green-univ',
+          universityName: 'Green University of Bangladesh',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.79,
+          lng: 90.41,
+          isHomeInstitution: false,
+        },
+      ],
+    },
+    {
+      id: 'l2',
+      title: 'Solar Microgrid Diagnostics',
+      year: 2024,
+      citations: 40,
+      venue: 'Energy Reports',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'Corresponding Author',
+      openAccess: true,
+      coAuthors: [],
+    },
+    {
+      id: 'l3',
+      title: 'Wind Turbine Anomaly Detection',
+      year: 2023,
+      citations: 30,
+      venue: 'Renewable Energy',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      openAccess: false,
+      coAuthors: [
+        {
+          name: 'Dr. External Collaborator',
+          universityId: 'green-univ',
+          universityName: 'Green University of Bangladesh',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.79,
+          lng: 90.41,
+          isHomeInstitution: false,
+        },
+      ],
+    },
+  ]);
+
+  const facSecond = makeFacultyProfile('secId', 'Dr. Second Faculty', 100, 6, [
+    {
+      id: 's1',
+      title: 'Deep Learning for Grid Stability',
+      year: 2025,
+      citations: 50,
+      venue: 'IEEE Transactions on Smart Grid',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'Co-Author',
+      openAccess: true,
+      coAuthors: [
+        {
+          name: 'Prof. ASM Shihavuddin',
+          universityId: 'older-university',
+          universityName: 'Previous University',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.79,
+          lng: 90.41,
+          isHomeInstitution: false,
+        },
+      ],
+    },
+  ]);
+
+  const dashboard = aggregateDepartmentResearcherProfiles(
+    ulabDept,
+    [
+      {
+        record: { scholarUserId: 'leadId', departmentId: ulabDept.departmentId, name: 'Prof. ASM Shihavuddin' },
+        profile: facLead,
+        syncedAt: '2026-12-11T00:00:00.000Z',
+      },
+      {
+        record: { scholarUserId: 'secId', departmentId: ulabDept.departmentId, name: 'Dr. Second Faculty' },
+        profile: facSecond,
+        syncedAt: '2026-12-11T00:00:00.000Z',
+      },
+    ],
+    null
+  );
+
+  const authors = aggregateCoAuthors(
+    dashboard.aggregatedProfile.publications,
+    dashboard.aggregatedProfile.name
+  );
+
+  const leadAuthor = authors.find((a) => a.name === 'ASM Shihavuddin');
+  const secondAuthor = authors.find((a) => a.name === 'Second Faculty');
+  const extAuthor = authors.find((a) => a.name === 'External Collaborator');
+
+  assert.ok(leadAuthor, 'Department lead faculty must appear in Leading Authors');
+  assert.equal(authors[0].name, 'ASM Shihavuddin', 'Top department author should rank #1');
+  assert.equal(leadAuthor.paperCount, 3, 'Department author should count all 3 authored papers');
+  assert.equal(leadAuthor.totalCitations, 120);
+  assert.equal(leadAuthor.isHomeInstitution, true, 'Department faculty must be marked isHomeInstitution=true');
+  assert.match(leadAuthor.universityName, /University of Liberal Arts Bangladesh/i);
+
+  assert.ok(secondAuthor, 'Second department faculty must appear in Leading Authors');
+  assert.equal(secondAuthor.isHomeInstitution, true);
+  assert.equal(secondAuthor.paperCount, 1);
+
+  assert.ok(extAuthor, 'External collaborator should still appear');
+  assert.equal(Boolean(extAuthor.isHomeInstitution), false, 'External collaborator must not be highlighted as home university');
+  assert.equal(extAuthor.paperCount, 2);
+});
+
+

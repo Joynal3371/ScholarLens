@@ -4,7 +4,7 @@ import type { ResearcherProfile } from '../utils/scholarAnalytics';
 import type { DepartmentDashboardPayload } from '../utils/departmentAnalytics';
 
 export const DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const CACHE_SCHEMA_VERSION = 2;
+const CACHE_SCHEMA_VERSION = 3;
 const DEFAULT_MAX_PROFILES = 250;
 const DEFAULT_MAX_DEPARTMENTS = 60;
 

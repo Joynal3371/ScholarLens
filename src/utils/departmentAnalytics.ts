@@ -255,14 +255,26 @@ function mergeCoAuthors(
       merged.push(cand);
     } else {
       const cur = merged[dupIdx];
+      const preferCandUni =
+        (cand.isHomeInstitution && !cur.isHomeInstitution) ||
+        (!cur.isHomeInstitution &&
+          (!cur.universityName || /unlisted/i.test(cur.universityName)) &&
+          Boolean(cand.universityName && !/unlisted/i.test(cand.universityName)));
       merged[dupIdx] = {
         ...cur,
-        universityName:
-          cur.universityName && !/unlisted/i.test(cur.universityName)
-            ? cur.universityName
-            : cand.universityName,
-        country:
-          cur.country && cur.country !== 'Global' ? cur.country : cand.country,
+        ...(preferCandUni
+          ? {
+              universityId: cand.universityId,
+              universityName: cand.universityName,
+              city: cand.city,
+              country: cand.country,
+              countryCode: cand.countryCode,
+              continent: cand.continent,
+              lat: cand.lat,
+              lng: cand.lng,
+            }
+          : {}),
+        isHomeInstitution: Boolean(cur.isHomeInstitution || cand.isHomeInstitution),
         scholarUserId: cur.scholarUserId || cand.scholarUserId,
         orcid: cur.orcid || cand.orcid,
         avatarUrl: cur.avatarUrl || cand.avatarUrl,
@@ -326,7 +338,18 @@ export function aggregateDepartmentResearcherProfiles(
   let facultyCombinedCitations = 0;
 
   const fieldFrequency = new Map<string, number>();
-  const locationCandidates: Array<{
+
+  const rawYearlyCitations = new Map<number, number>();
+  const rawYearlyPapers = new Map<number, number>();
+
+  const normalizeUniName = (val: string) =>
+    String(val || '')
+      .replace(/\s*\([A-Z]{2,8}\)\s*/g, ' ')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  const preLocationCandidates: Array<{
     homeUniversityId: string;
     homeUniversity: string;
     homeCity: string;
@@ -335,9 +358,95 @@ export function aggregateDepartmentResearcherProfiles(
     homeLng: number;
     verifiedDomain: string;
   }> = [];
+  for (const entry of facultyEntries) {
+    const prof = entry.profile;
+    if (prof && (prof.homeUniversity || prof.homeCountry)) {
+      preLocationCandidates.push({
+        homeUniversityId: prof.homeUniversityId,
+        homeUniversity: prof.homeUniversity,
+        homeCity: prof.homeCity,
+        homeCountry: prof.homeCountry,
+        homeLat: prof.homeLat,
+        homeLng: prof.homeLng,
+        verifiedDomain: prof.verifiedDomain,
+      });
+    }
+  }
 
-  const rawYearlyCitations = new Map<number, number>();
-  const rawYearlyPapers = new Map<number, number>();
+  const normDeptUni = normalizeUniName(department.universityName);
+  const preMatchedLocation = preLocationCandidates.find((loc) => {
+    const locNorm = normalizeUniName(loc.homeUniversity);
+    return (
+      Boolean(locNorm && normDeptUni) &&
+      (locNorm.includes(normDeptUni) || normDeptUni.includes(locNorm))
+    );
+  });
+  const preFallbackGeo =
+    preLocationCandidates.find(
+      (loc) =>
+        department.country &&
+        loc.homeCountry.toLowerCase().trim() === department.country.toLowerCase().trim()
+    ) || preLocationCandidates[0];
+
+  const resolvedHomeLocation = preMatchedLocation || {
+    homeUniversityId: department.departmentId,
+    homeUniversity: department.universityName,
+    homeCity: department.city || preFallbackGeo?.homeCity || 'Global',
+    homeCountry: department.country || preFallbackGeo?.homeCountry || 'Global',
+    homeLat: preFallbackGeo?.homeLat || 20,
+    homeLng: preFallbackGeo?.homeLng || 0,
+    verifiedDomain: department.website || '',
+  };
+
+  const deptHomeUniversityId =
+    resolvedHomeLocation.homeUniversityId || department.departmentId;
+  const deptHomeUniversity =
+    department.universityName || resolvedHomeLocation.homeUniversity;
+  const deptHomeCity = department.city || resolvedHomeLocation.homeCity || 'Global';
+  const deptHomeCountry =
+    department.country || resolvedHomeLocation.homeCountry || 'Global';
+  const deptHomeLat = resolvedHomeLocation.homeLat || 20;
+  const deptHomeLng = resolvedHomeLocation.homeLng || 0;
+
+  // Derive countryCode & continent from any matching publication affiliation when available
+  let deptHomeCountryCode = deptHomeCountry
+    ? deptHomeCountry.slice(0, 2).toUpperCase()
+    : 'UN';
+  let deptHomeContinent: CoAuthorAffiliation['continent'] = 'Asia';
+  for (const entry of facultyEntries) {
+    const pubs = entry.profile?.publications || [];
+    for (const p of pubs) {
+      const sample =
+        (p.authorAffiliation &&
+          p.authorAffiliation.country.toLowerCase().trim() ===
+            deptHomeCountry.toLowerCase().trim() &&
+          p.authorAffiliation) ||
+        (p.coAuthors || []).find(
+          (ca) =>
+            ca.country.toLowerCase().trim() ===
+              deptHomeCountry.toLowerCase().trim() &&
+            ca.countryCode &&
+            ca.countryCode !== 'UN'
+        );
+      if (sample && sample.countryCode && sample.countryCode !== 'UN') {
+        deptHomeCountryCode = sample.countryCode;
+        deptHomeContinent = sample.continent || deptHomeContinent;
+        break;
+      }
+    }
+    if (deptHomeCountryCode !== 'UN' && deptHomeCountryCode.length === 2) break;
+  }
+
+  const isDepartmentHomeUniversity = (uniName?: string): boolean => {
+    const norm = normalizeUniName(uniName || '');
+    return Boolean(
+      norm &&
+        normDeptUni &&
+        (norm === normDeptUni ||
+          norm.includes(normDeptUni) ||
+          normDeptUni.includes(norm))
+    );
+  };
 
   for (const entry of facultyEntries) {
     const rec = entry.record;
@@ -375,6 +484,24 @@ export function aggregateDepartmentResearcherProfiles(
       prof.officialMetrics?.i10Index ??
       pubs.filter((p) => (p.citations || 0) >= 10).length;
 
+    const facultyAuthorEntry: CoAuthorAffiliation = {
+      name: prof.name || rec.name,
+      universityId: deptHomeUniversityId,
+      universityName: deptHomeUniversity,
+      city: deptHomeCity,
+      country: deptHomeCountry,
+      countryCode: deptHomeCountryCode,
+      continent: deptHomeContinent,
+      lat: deptHomeLat,
+      lng: deptHomeLng,
+      isHomeInstitution: true,
+      scholarUserId: rec.scholarUserId,
+      ...(prof.orcid ? { orcid: prof.orcid } : {}),
+      ...(prof.avatarUrl || rec.avatarUrl
+        ? { avatarUrl: prof.avatarUrl || rec.avatarUrl }
+        : {}),
+    };
+
     let q1Count = 0;
     let q2Count = 0;
     let conferenceCount = 0;
@@ -385,7 +512,38 @@ export function aggregateDepartmentResearcherProfiles(
       else if (cat === 'Q2') q2Count++;
       else if (cat === 'Conference') conferenceCount++;
 
-      // Ensure faculty member appears on co-authors list cleanly if useful for university co-author linking
+      // Normalize co-authors so ONLY the department's university is marked as home institution,
+      // and ensure the department faculty member themselves is included in the paper's author list
+      const normalizedExternalCoAuthors: CoAuthorAffiliation[] = (pub.coAuthors || []).map(
+        (ca) => {
+          const matchesHomeUni = isDepartmentHomeUniversity(ca.universityName);
+          return matchesHomeUni
+            ? {
+                ...ca,
+                universityId: deptHomeUniversityId,
+                universityName: deptHomeUniversity,
+                isHomeInstitution: true,
+              }
+            : {
+                ...ca,
+                isHomeInstitution: false,
+              };
+        }
+      );
+
+      const pubWithFacultyAuthor: Publication = {
+        ...pub,
+        ...(pub.authorAffiliation
+          ? {
+              authorAffiliation: {
+                ...pub.authorAffiliation,
+                isHomeInstitution: false,
+              },
+            }
+          : {}),
+        coAuthors: mergeCoAuthors([facultyAuthorEntry], normalizedExternalCoAuthors),
+      };
+
       const doiKey = normalizeDoiKey(pub.doi);
       const tKey = normalizeTitleKey(pub.title);
 
@@ -404,7 +562,7 @@ export function aggregateDepartmentResearcherProfiles(
       if (matchIdx !== undefined) {
         const { merged, duplicateCitationsRemoved } = mergePublicationRecords(
           dedupedPublications[matchIdx],
-          pub
+          pubWithFacultyAuthor
         );
         dedupedPublications[matchIdx] = merged;
         sharedDuplicateCitationsRemoved += duplicateCitationsRemoved;
@@ -414,20 +572,8 @@ export function aggregateDepartmentResearcherProfiles(
       } else {
         const nextIdx = dedupedPublications.length;
         const normalizedCopy: Publication = {
-          ...pub,
+          ...pubWithFacultyAuthor,
           id: `${prof.scholarUserId || rec.scholarUserId}__${pub.id}`,
-          ...(pub.authorAffiliation
-            ? {
-                authorAffiliation: {
-                  ...pub.authorAffiliation,
-                  isHomeInstitution: false,
-                },
-              }
-            : {}),
-          coAuthors: (pub.coAuthors || []).map((ca) => ({
-            ...ca,
-            isHomeInstitution: false,
-          })),
         };
         dedupedPublications.push(normalizedCopy);
         if (doiKey) doiIndex.set(doiKey, nextIdx);
@@ -444,18 +590,6 @@ export function aggregateDepartmentResearcherProfiles(
       if (cleanField) {
         fieldFrequency.set(cleanField, (fieldFrequency.get(cleanField) || 0) + 1);
       }
-    }
-
-    if (prof.homeUniversity || prof.homeCountry) {
-      locationCandidates.push({
-        homeUniversityId: prof.homeUniversityId,
-        homeUniversity: prof.homeUniversity,
-        homeCity: prof.homeCity,
-        homeCountry: prof.homeCountry,
-        homeLat: prof.homeLat,
-        homeLng: prof.homeLng,
-        verifiedDomain: prof.verifiedDomain,
-      });
     }
 
     if (prof.officialMetrics?.citationsByYear) {
@@ -540,48 +674,19 @@ export function aggregateDepartmentResearcherProfiles(
     papersByYear[yr] = count;
   }
 
-  // Strip per-faculty isHomeInstitution flags across all merged publications so ONLY the
-  // department's own university renders as the home institution (single orange map marker)
+  // Ensure ONLY the department's own university renders as the home institution (single orange map marker)
   for (const pub of dedupedPublications) {
     if (pub.authorAffiliation) {
       pub.authorAffiliation = { ...pub.authorAffiliation, isHomeInstitution: false };
     }
     pub.coAuthors = (pub.coAuthors || []).map((ca) => ({
       ...ca,
-      isHomeInstitution: false,
+      isHomeInstitution:
+        Boolean(ca.isHomeInstitution) && isDepartmentHomeUniversity(ca.universityName),
     }));
   }
 
-  // Pick home university location (prefer matching department universityName without borrowing external IDs)
-  const normalizeUniName = (val: string) =>
-    String(val || '')
-      .replace(/\s*\([A-Z]{2,8}\)\s*/g, ' ')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim();
-  const normDeptUni = normalizeUniName(department.universityName);
-  const matchedLocation = locationCandidates.find((loc) => {
-    const locNorm = normalizeUniName(loc.homeUniversity);
-    return (
-      Boolean(locNorm && normDeptUni) &&
-      (locNorm.includes(normDeptUni) || normDeptUni.includes(locNorm))
-    );
-  });
-  const fallbackGeo =
-    locationCandidates.find(
-      (loc) =>
-        department.country &&
-        loc.homeCountry.toLowerCase().trim() === department.country.toLowerCase().trim()
-    ) || locationCandidates[0];
-  const bestLocation = matchedLocation || {
-    homeUniversityId: department.departmentId,
-    homeUniversity: department.universityName,
-    homeCity: department.city || fallbackGeo?.homeCity || 'Global',
-    homeCountry: department.country || fallbackGeo?.homeCountry || 'Global',
-    homeLat: fallbackGeo?.homeLat || 20,
-    homeLng: fallbackGeo?.homeLng || 0,
-    verifiedDomain: department.website || '',
-  };
+  const bestLocation = resolvedHomeLocation;
 
   const topFields = Array.from(fieldFrequency.entries())
     .sort((a, b) => b[1] - a[1])

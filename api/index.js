@@ -2,6 +2,7 @@
 import express from "express";
 import path5 from "path";
 import fs5 from "fs";
+import crypto3 from "crypto";
 import dotenv from "dotenv";
 
 // firebase-applet-config.json
@@ -2383,10 +2384,20 @@ function mergeCoAuthors(existing, incoming) {
       merged.push(cand);
     } else {
       const cur = merged[dupIdx];
+      const preferCandUni = cand.isHomeInstitution && !cur.isHomeInstitution || !cur.isHomeInstitution && (!cur.universityName || /unlisted/i.test(cur.universityName)) && Boolean(cand.universityName && !/unlisted/i.test(cand.universityName));
       merged[dupIdx] = {
         ...cur,
-        universityName: cur.universityName && !/unlisted/i.test(cur.universityName) ? cur.universityName : cand.universityName,
-        country: cur.country && cur.country !== "Global" ? cur.country : cand.country,
+        ...preferCandUni ? {
+          universityId: cand.universityId,
+          universityName: cand.universityName,
+          city: cand.city,
+          country: cand.country,
+          countryCode: cand.countryCode,
+          continent: cand.continent,
+          lat: cand.lat,
+          lng: cand.lng
+        } : {},
+        isHomeInstitution: Boolean(cur.isHomeInstitution || cand.isHomeInstitution),
         scholarUserId: cur.scholarUserId || cand.scholarUserId,
         orcid: cur.orcid || cand.orcid,
         avatarUrl: cur.avatarUrl || cand.avatarUrl
@@ -2427,9 +2438,69 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
   let sharedDuplicateCitationsRemoved = 0;
   let facultyCombinedCitations = 0;
   const fieldFrequency = /* @__PURE__ */ new Map();
-  const locationCandidates = [];
   const rawYearlyCitations = /* @__PURE__ */ new Map();
   const rawYearlyPapers = /* @__PURE__ */ new Map();
+  const normalizeUniName = (val) => String(val || "").replace(/\s*\([A-Z]{2,8}\)\s*/g, " ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const preLocationCandidates = [];
+  for (const entry of facultyEntries) {
+    const prof = entry.profile;
+    if (prof && (prof.homeUniversity || prof.homeCountry)) {
+      preLocationCandidates.push({
+        homeUniversityId: prof.homeUniversityId,
+        homeUniversity: prof.homeUniversity,
+        homeCity: prof.homeCity,
+        homeCountry: prof.homeCountry,
+        homeLat: prof.homeLat,
+        homeLng: prof.homeLng,
+        verifiedDomain: prof.verifiedDomain
+      });
+    }
+  }
+  const normDeptUni = normalizeUniName(department.universityName);
+  const preMatchedLocation = preLocationCandidates.find((loc) => {
+    const locNorm = normalizeUniName(loc.homeUniversity);
+    return Boolean(locNorm && normDeptUni) && (locNorm.includes(normDeptUni) || normDeptUni.includes(locNorm));
+  });
+  const preFallbackGeo = preLocationCandidates.find(
+    (loc) => department.country && loc.homeCountry.toLowerCase().trim() === department.country.toLowerCase().trim()
+  ) || preLocationCandidates[0];
+  const resolvedHomeLocation = preMatchedLocation || {
+    homeUniversityId: department.departmentId,
+    homeUniversity: department.universityName,
+    homeCity: department.city || preFallbackGeo?.homeCity || "Global",
+    homeCountry: department.country || preFallbackGeo?.homeCountry || "Global",
+    homeLat: preFallbackGeo?.homeLat || 20,
+    homeLng: preFallbackGeo?.homeLng || 0,
+    verifiedDomain: department.website || ""
+  };
+  const deptHomeUniversityId = resolvedHomeLocation.homeUniversityId || department.departmentId;
+  const deptHomeUniversity = department.universityName || resolvedHomeLocation.homeUniversity;
+  const deptHomeCity = department.city || resolvedHomeLocation.homeCity || "Global";
+  const deptHomeCountry = department.country || resolvedHomeLocation.homeCountry || "Global";
+  const deptHomeLat = resolvedHomeLocation.homeLat || 20;
+  const deptHomeLng = resolvedHomeLocation.homeLng || 0;
+  let deptHomeCountryCode = deptHomeCountry ? deptHomeCountry.slice(0, 2).toUpperCase() : "UN";
+  let deptHomeContinent = "Asia";
+  for (const entry of facultyEntries) {
+    const pubs = entry.profile?.publications || [];
+    for (const p of pubs) {
+      const sample = p.authorAffiliation && p.authorAffiliation.country.toLowerCase().trim() === deptHomeCountry.toLowerCase().trim() && p.authorAffiliation || (p.coAuthors || []).find(
+        (ca) => ca.country.toLowerCase().trim() === deptHomeCountry.toLowerCase().trim() && ca.countryCode && ca.countryCode !== "UN"
+      );
+      if (sample && sample.countryCode && sample.countryCode !== "UN") {
+        deptHomeCountryCode = sample.countryCode;
+        deptHomeContinent = sample.continent || deptHomeContinent;
+        break;
+      }
+    }
+    if (deptHomeCountryCode !== "UN" && deptHomeCountryCode.length === 2) break;
+  }
+  const isDepartmentHomeUniversity = (uniName) => {
+    const norm = normalizeUniName(uniName || "");
+    return Boolean(
+      norm && normDeptUni && (norm === normDeptUni || norm.includes(normDeptUni) || normDeptUni.includes(norm))
+    );
+  };
   for (const entry of facultyEntries) {
     const rec = entry.record;
     const prof = entry.profile;
@@ -2457,6 +2528,21 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
     facultyCombinedCitations += facultyTotalCitations;
     const facultyHIndex = prof.officialMetrics?.hIndex ?? calculateHIndex(pubs.map((p) => p.citations || 0));
     const facultyI10Index = prof.officialMetrics?.i10Index ?? pubs.filter((p) => (p.citations || 0) >= 10).length;
+    const facultyAuthorEntry = {
+      name: prof.name || rec.name,
+      universityId: deptHomeUniversityId,
+      universityName: deptHomeUniversity,
+      city: deptHomeCity,
+      country: deptHomeCountry,
+      countryCode: deptHomeCountryCode,
+      continent: deptHomeContinent,
+      lat: deptHomeLat,
+      lng: deptHomeLng,
+      isHomeInstitution: true,
+      scholarUserId: rec.scholarUserId,
+      ...prof.orcid ? { orcid: prof.orcid } : {},
+      ...prof.avatarUrl || rec.avatarUrl ? { avatarUrl: prof.avatarUrl || rec.avatarUrl } : {}
+    };
     let q1Count = 0;
     let q2Count = 0;
     let conferenceCount = 0;
@@ -2465,6 +2551,30 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       if (cat === "Q1") q1Count++;
       else if (cat === "Q2") q2Count++;
       else if (cat === "Conference") conferenceCount++;
+      const normalizedExternalCoAuthors = (pub.coAuthors || []).map(
+        (ca) => {
+          const matchesHomeUni = isDepartmentHomeUniversity(ca.universityName);
+          return matchesHomeUni ? {
+            ...ca,
+            universityId: deptHomeUniversityId,
+            universityName: deptHomeUniversity,
+            isHomeInstitution: true
+          } : {
+            ...ca,
+            isHomeInstitution: false
+          };
+        }
+      );
+      const pubWithFacultyAuthor = {
+        ...pub,
+        ...pub.authorAffiliation ? {
+          authorAffiliation: {
+            ...pub.authorAffiliation,
+            isHomeInstitution: false
+          }
+        } : {},
+        coAuthors: mergeCoAuthors([facultyAuthorEntry], normalizedExternalCoAuthors)
+      };
       const doiKey = normalizeDoiKey(pub.doi);
       const tKey = normalizeTitleKey(pub.title);
       let matchIdx;
@@ -2481,7 +2591,7 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       if (matchIdx !== void 0) {
         const { merged, duplicateCitationsRemoved } = mergePublicationRecords(
           dedupedPublications[matchIdx],
-          pub
+          pubWithFacultyAuthor
         );
         dedupedPublications[matchIdx] = merged;
         sharedDuplicateCitationsRemoved += duplicateCitationsRemoved;
@@ -2491,18 +2601,8 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       } else {
         const nextIdx = dedupedPublications.length;
         const normalizedCopy = {
-          ...pub,
-          id: `${prof.scholarUserId || rec.scholarUserId}__${pub.id}`,
-          ...pub.authorAffiliation ? {
-            authorAffiliation: {
-              ...pub.authorAffiliation,
-              isHomeInstitution: false
-            }
-          } : {},
-          coAuthors: (pub.coAuthors || []).map((ca) => ({
-            ...ca,
-            isHomeInstitution: false
-          }))
+          ...pubWithFacultyAuthor,
+          id: `${prof.scholarUserId || rec.scholarUserId}__${pub.id}`
         };
         dedupedPublications.push(normalizedCopy);
         if (doiKey) doiIndex.set(doiKey, nextIdx);
@@ -2518,17 +2618,6 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       if (cleanField) {
         fieldFrequency.set(cleanField, (fieldFrequency.get(cleanField) || 0) + 1);
       }
-    }
-    if (prof.homeUniversity || prof.homeCountry) {
-      locationCandidates.push({
-        homeUniversityId: prof.homeUniversityId,
-        homeUniversity: prof.homeUniversity,
-        homeCity: prof.homeCity,
-        homeCountry: prof.homeCountry,
-        homeLat: prof.homeLat,
-        homeLng: prof.homeLng,
-        verifiedDomain: prof.verifiedDomain
-      });
     }
     if (prof.officialMetrics?.citationsByYear) {
       for (const [yrStr, val] of Object.entries(prof.officialMetrics.citationsByYear)) {
@@ -2596,27 +2685,10 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
     }
     pub.coAuthors = (pub.coAuthors || []).map((ca) => ({
       ...ca,
-      isHomeInstitution: false
+      isHomeInstitution: Boolean(ca.isHomeInstitution) && isDepartmentHomeUniversity(ca.universityName)
     }));
   }
-  const normalizeUniName = (val) => String(val || "").replace(/\s*\([A-Z]{2,8}\)\s*/g, " ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const normDeptUni = normalizeUniName(department.universityName);
-  const matchedLocation = locationCandidates.find((loc) => {
-    const locNorm = normalizeUniName(loc.homeUniversity);
-    return Boolean(locNorm && normDeptUni) && (locNorm.includes(normDeptUni) || normDeptUni.includes(locNorm));
-  });
-  const fallbackGeo = locationCandidates.find(
-    (loc) => department.country && loc.homeCountry.toLowerCase().trim() === department.country.toLowerCase().trim()
-  ) || locationCandidates[0];
-  const bestLocation = matchedLocation || {
-    homeUniversityId: department.departmentId,
-    homeUniversity: department.universityName,
-    homeCity: department.city || fallbackGeo?.homeCity || "Global",
-    homeCountry: department.country || fallbackGeo?.homeCountry || "Global",
-    homeLat: fallbackGeo?.homeLat || 20,
-    homeLng: fallbackGeo?.homeLng || 0,
-    verifiedDomain: department.website || ""
-  };
+  const bestLocation = resolvedHomeLocation;
   const topFields = Array.from(fieldFrequency.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([field]) => field);
   const officialMetrics = {
     totalCitations: deduplicatedCitations,
@@ -2694,6 +2766,8 @@ var DepartmentConflictError = class extends Error {
 var DepartmentStore = class {
   constructor(options) {
     this.mirror = { departments: {}, faculty: {} };
+    this.listCache = null;
+    this.listCacheTtlMs = 60 * 1e3;
     this.firestoreDocBase = options.firestoreDocBase.replace(/\/$/, "");
     this.getBridgeToken = options.getBridgeToken;
     this.mirrorFilePath = options.mirrorFilePath || path2.join(process.cwd(), "src/data/departmentsStore.json");
@@ -2724,6 +2798,9 @@ var DepartmentStore = class {
       fs2.writeFileSync(this.mirrorFilePath, JSON.stringify(this.mirror, null, 2), "utf8");
     } catch {
     }
+  }
+  invalidateListCache() {
+    this.listCache = null;
   }
   async upsertFirestoreDoc(docPath, data) {
     try {
@@ -2841,29 +2918,38 @@ var DepartmentStore = class {
   }
   async listDepartments(query) {
     const q = String(query || "").trim().toLowerCase();
-    const remote = await this.listFirestoreCollection("departments");
-    let departments;
-    if (remote !== "UNAVAILABLE") {
-      departments = remote.map((row) => this.mapRawDepartment(row.data, row.id)).filter((d) => d.departmentId && d.departmentName && d.universityName);
-      const nextMirror = {};
-      for (const d of departments) {
-        nextMirror[d.departmentId] = d;
-      }
-      this.mirror.departments = nextMirror;
-      this.persistMirrorToDisk();
+    let withFaculty;
+    if (this.listCache && Date.now() - this.listCache.timestamp < this.listCacheTtlMs) {
+      withFaculty = this.listCache.items;
     } else {
-      departments = Object.values(this.mirror.departments);
+      const remote = await this.listFirestoreCollection("departments");
+      let departments;
+      if (remote !== "UNAVAILABLE") {
+        departments = remote.map((row) => this.mapRawDepartment(row.data, row.id)).filter((d) => d.departmentId && d.departmentName && d.universityName);
+        const nextMirror = {};
+        for (const d of departments) {
+          nextMirror[d.departmentId] = d;
+        }
+        this.mirror.departments = nextMirror;
+        this.persistMirrorToDisk();
+      } else {
+        departments = Object.values(this.mirror.departments);
+      }
+      withFaculty = await Promise.all(
+        departments.map(async (dept) => {
+          const fac = await this.listDepartmentFaculty(dept.departmentId);
+          return {
+            ...dept,
+            facultyCount: fac.length || dept.facultyCount,
+            faculty: fac
+          };
+        })
+      );
+      this.listCache = {
+        timestamp: Date.now(),
+        items: withFaculty
+      };
     }
-    const withFaculty = await Promise.all(
-      departments.map(async (dept) => {
-        const fac = await this.listDepartmentFaculty(dept.departmentId);
-        return {
-          ...dept,
-          facultyCount: fac.length || dept.facultyCount,
-          faculty: fac
-        };
-      })
-    );
     const filtered = q ? withFaculty.filter((d) => {
       const hay = [
         d.departmentName,
@@ -2874,7 +2960,7 @@ var DepartmentStore = class {
       ].filter(Boolean).join(" ").toLowerCase();
       return hay.includes(q);
     }) : withFaculty;
-    return filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return [...filtered].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
   async getDepartment(departmentId) {
     const cleanId = departmentId.trim();
@@ -3010,6 +3096,7 @@ var DepartmentStore = class {
       createdFaculty.push(facDoc);
     }
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...deptDoc, faculty: createdFaculty };
   }
   async updateDepartment(departmentId, actorUid, updates) {
@@ -3052,6 +3139,7 @@ var DepartmentStore = class {
     );
     this.mirror.departments[existing.departmentId] = nextDeptBase;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...nextDeptBase, faculty: existing.faculty };
   }
   async addFacultyMember(departmentId, actorUid, member) {
@@ -3106,6 +3194,7 @@ var DepartmentStore = class {
     );
     this.mirror.departments[existing.departmentId] = updatedDept;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...updatedDept, faculty: updatedFaculty };
   }
   async addFacultyMembersBatch(departmentId, actorUid, members) {
@@ -3164,6 +3253,7 @@ var DepartmentStore = class {
     );
     this.mirror.departments[existing.departmentId] = updatedDept;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...updatedDept, faculty: updatedFaculty };
   }
   async removeFacultyMember(departmentId, actorUid, scholarUserId) {
@@ -3195,6 +3285,7 @@ var DepartmentStore = class {
     );
     this.mirror.departments[existing.departmentId] = updatedDept;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...updatedDept, faculty: remaining };
   }
   async deleteDepartment(departmentId, actorUid) {
@@ -3216,6 +3307,7 @@ var DepartmentStore = class {
     delete this.mirror.departments[existing.departmentId];
     delete this.mirror.faculty[existing.departmentId];
     this.persistMirrorToDisk();
+    this.invalidateListCache();
   }
   async syncFacultySnapshots(departmentId, snapshots) {
     const dept = await this.getDepartment(departmentId);
@@ -3252,6 +3344,7 @@ var DepartmentStore = class {
     }
     if (changed) {
       this.persistMirrorToDisk();
+      this.invalidateListCache();
     }
   }
   async transferDepartmentOwnership(departmentId, newOwnerUid, newOwnerName) {
@@ -3310,6 +3403,7 @@ var DepartmentStore = class {
       updatedFaculty.push(nextFac);
     }
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...nextDept, faculty: updatedFaculty };
   }
 };
@@ -3330,7 +3424,7 @@ var PRE_REGISTERED_DEPARTMENTS = [];
 import fs3 from "fs";
 import path3 from "path";
 var DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
-var CACHE_SCHEMA_VERSION = 2;
+var CACHE_SCHEMA_VERSION = 3;
 var DEFAULT_MAX_PROFILES = 250;
 var DEFAULT_MAX_DEPARTMENTS = 60;
 function normalizeLookupKey(raw) {
@@ -10363,7 +10457,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
 }
 var dailyAnalysisCache = new DailyAnalysisCache({
   ttlMs: DAILY_CACHE_TTL_MS,
-  persistDebounceMs: 250
+  persistDebounceMs: 0
 });
 var dailyCacheCleanupTimer = setInterval(() => {
   dailyAnalysisCache.pruneExpired();
@@ -11872,14 +11966,50 @@ function clearAuthCookie(res, name, baseUrl) {
     })
   );
 }
+var VERIFIED_BEARER_TOKEN_TTL_MS = 5 * 60 * 1e3;
+var verifiedBearerTokenCache = /* @__PURE__ */ new Map();
+var VERIFIED_SESSION_UID_TTL_MS = 2 * 60 * 1e3;
+var verifiedSessionUidCache = /* @__PURE__ */ new Map();
+function cacheVerifiedRecord(map, key, user, ttlMs) {
+  if (map.size >= 500) {
+    const now = Date.now();
+    for (const [k, entry] of map.entries()) {
+      if (entry.expiresAt <= now) map.delete(k);
+    }
+    if (map.size >= 500) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey) map.delete(oldestKey);
+    }
+  }
+  map.set(key, { expiresAt: Date.now() + ttlMs, user });
+}
+function invalidateVerifiedUserCache(uid) {
+  if (!uid) return;
+  verifiedSessionUidCache.delete(uid);
+  for (const [tokenHash, entry] of verifiedBearerTokenCache.entries()) {
+    if (entry.user.uid === uid) {
+      verifiedBearerTokenCache.delete(tokenHash);
+    }
+  }
+}
 async function verifySessionUserFromRequest(req) {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[ORCID_SESSION_COOKIE_NAME];
   if (rawToken) {
     const session = verifySignedSessionToken(rawToken, getAuthSecret());
     if (session?.uid) {
+      const cachedCookieUser = verifiedSessionUidCache.get(session.uid);
+      if (cachedCookieUser && cachedCookieUser.expiresAt > Date.now()) {
+        return cachedCookieUser.user;
+      }
       const lookup = await getOrcidStore().getUserLookupResult(session.uid);
       if (lookup.status === "FOUND") {
+        cacheVerifiedRecord(
+          verifiedSessionUidCache,
+          session.uid,
+          lookup.user,
+          VERIFIED_SESSION_UID_TTL_MS
+        );
         return lookup.user;
       }
       if (lookup.status === "UNAVAILABLE") {
@@ -11899,6 +12029,11 @@ async function verifySessionUserFromRequest(req) {
   if (authHeader.toLowerCase().startsWith("bearer ")) {
     const idToken = authHeader.slice(7).trim();
     if (idToken) {
+      const tokenHash = crypto3.createHash("sha256").update(idToken).digest("hex");
+      const cachedBearer = verifiedBearerTokenCache.get(tokenHash);
+      if (cachedBearer && cachedBearer.expiresAt > Date.now()) {
+        return cachedBearer.user;
+      }
       try {
         const resp = await fetch(
           `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebase_applet_config_default.apiKey}`,
@@ -11915,8 +12050,7 @@ async function verifySessionUserFromRequest(req) {
           if (fbUser?.localId && fbUser.emailVerified !== false) {
             const safeUid = fbUser.localId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
             const lookup = await getOrcidStore().getUserLookupResult(safeUid);
-            if (lookup.status === "FOUND") return lookup.user;
-            return {
+            const resolvedUser = lookup.status === "FOUND" ? lookup.user : {
               uid: safeUid,
               name: fbUser.displayName || fbUser.email || "Researcher",
               emailOrId: fbUser.email || safeUid,
@@ -11924,6 +12058,13 @@ async function verifySessionUserFromRequest(req) {
               verified: true,
               provider: "google"
             };
+            cacheVerifiedRecord(
+              verifiedBearerTokenCache,
+              tokenHash,
+              resolvedUser,
+              VERIFIED_BEARER_TOKEN_TTL_MS
+            );
+            return resolvedUser;
           }
         }
       } catch {
@@ -12893,6 +13034,12 @@ app.get("/api/auth/session", async (req, res) => {
   res.json({ authenticated: true, user });
 });
 app.post("/api/auth/logout", (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const rawToken = cookies[ORCID_SESSION_COOKIE_NAME];
+  if (rawToken) {
+    const session = verifySignedSessionToken(rawToken, getAuthSecret());
+    if (session?.uid) invalidateVerifiedUserCache(session.uid);
+  }
   const baseUrl = getPublicBaseUrl(req);
   clearAuthCookie(res, ORCID_SESSION_COOKIE_NAME, baseUrl);
   res.json({ success: true });
@@ -12955,6 +13102,7 @@ app.post("/api/auth/profile", async (req, res) => {
     res.status(404).json({ error: "Account not found." });
     return;
   }
+  invalidateVerifiedUserCache(sessionUser.uid);
   setOrcidSessionCookie(res, getPublicBaseUrl(req), updated);
   res.json({ success: true, user: updated });
 });
@@ -12965,6 +13113,7 @@ app.delete("/api/auth/account", async (req, res) => {
     return;
   }
   await getOrcidStore().deleteUserAccount(sessionUser.uid);
+  invalidateVerifiedUserCache(sessionUser.uid);
   for (const [scholarId, claim] of Object.entries(scholarClaimsData.claims)) {
     if (claim.claimedByUid === sessionUser.uid || sessionUser.orcidId && claim.orcidId === sessionUser.orcidId) {
       delete scholarClaimsData.claims[scholarId];
@@ -13451,6 +13600,8 @@ app.get("/api/departments/:departmentId", async (req, res) => {
             sessionUser2?.uid || null
           );
           if (viewerDashboard) {
+            res.setHeader("X-ScholarLens-Cache", "HIT");
+            res.setHeader("X-Cache-Expires-At", String(viewerDashboard.expiresAt));
             res.json(viewerDashboard.data);
             return;
           }
@@ -13471,6 +13622,12 @@ app.get("/api/departments/:departmentId", async (req, res) => {
       forceRefresh,
       viewerUid: sessionUser?.uid || null
     });
+    const storedMeta = dailyAnalysisCache.getDepartment(departmentId, null);
+    res.setHeader("X-ScholarLens-Cache", "MISS");
+    res.setHeader(
+      "X-Cache-Expires-At",
+      String(storedMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
+    );
     res.json(dashboard);
   } catch (err) {
     sendDepartmentError(res, err);
@@ -13922,11 +14079,18 @@ app.get("/api/scholar/analyze", async (req, res) => {
   if (!forceRefresh) {
     const dailyCached = dailyAnalysisCache.getProfile(userId, queryName);
     if (dailyCached) {
+      res.setHeader("X-ScholarLens-Cache", "HIT");
+      res.setHeader("X-Cache-Expires-At", String(dailyCached.expiresAt));
       res.json(dailyCached.data);
       return;
     }
     const memCached = profileCache.get(cacheKey);
     if (memCached && Date.now() - memCached.timestamp < PROFILE_FRESH_TTL_MS) {
+      res.setHeader("X-ScholarLens-Cache", "HIT");
+      res.setHeader(
+        "X-Cache-Expires-At",
+        String(memCached.timestamp + PROFILE_FRESH_TTL_MS)
+      );
       res.json(memCached.data);
       return;
     }
@@ -13941,6 +14105,8 @@ app.get("/api/scholar/analyze", async (req, res) => {
           requestedUserId: userId || resolvedId,
           queryName
         });
+        res.setHeader("X-ScholarLens-Cache", "HIT");
+        res.setHeader("X-Cache-Expires-At", String(resolvedCached.expiresAt));
         res.json(resolvedCached.data);
         return;
       }
@@ -13991,6 +14157,15 @@ app.get("/api/scholar/analyze", async (req, res) => {
       });
       return;
     }
+    const storedProfileMeta = dailyAnalysisCache.getProfile(
+      finalResult.profile.scholarUserId || resolvedId || userId,
+      queryName
+    );
+    res.setHeader("X-ScholarLens-Cache", "MISS");
+    res.setHeader(
+      "X-Cache-Expires-At",
+      String(storedProfileMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
+    );
     res.json(finalResult);
   } catch {
     res.status(500).json({ error: "Failed to analyze Google Scholar profile." });

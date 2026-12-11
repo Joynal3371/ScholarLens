@@ -36,6 +36,7 @@ interface PublicationsExplorerProps {
   countries: CountryCollaboration[];
   onInspectUniversityOnGlobe: (universityId: string) => void;
   onSelectResearcher?: (authorName: string, scholarUserId?: string) => void;
+  isDepartment?: boolean;
 }
 
 const QUARTILE_OPTIONS: Quartile[] = ['Q1', 'Q2', 'Q3', 'Q4', 'Unranked'];
@@ -253,6 +254,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
   countries,
   onInspectUniversityOnGlobe,
   onSelectResearcher,
+  isDepartment = false,
 }) => {
   const [isFiltersOpen, setIsFiltersOpen] = useState<boolean>(false);
 
@@ -332,8 +334,16 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                   searchQuery: e.target.value,
                 }))
               }
-              placeholder="Search publication title, venue, or co-author..."
-              aria-label="Search publication title, venue, or co-author"
+              placeholder={
+                isDepartment
+                  ? 'Search publication title, venue, or author...'
+                  : 'Search publication title, venue, or co-author...'
+              }
+              aria-label={
+                isDepartment
+                  ? 'Search publication title, venue, or author'
+                  : 'Search publication title, venue, or co-author'
+              }
               className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15 transition-colors"
             />
           </div>
@@ -424,9 +434,9 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
               />
 
               <SearchableSelect
-                label="Co-Author"
+                label={isDepartment ? 'Author' : 'Co-Author'}
                 icon={Users}
-                allOptionLabel="All Co-Authors"
+                allOptionLabel={isDepartment ? 'All Authors' : 'All Co-Authors'}
                 allCount={coAuthors.length}
                 selectedValue={filter.coAuthorName}
                 onSelect={(val) =>
@@ -442,7 +452,9 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                       : `${ca.totalCitations.toLocaleString()} citations`,
                   count: ca.paperCount,
                 }))}
-                searchPlaceholder="Search co-author..."
+                searchPlaceholder={
+                  isDepartment ? 'Search author...' : 'Search co-author...'
+                }
               />
 
               <SearchableSelect
@@ -656,32 +668,38 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                 </div>
               </div>
 
-              <div className="md:col-span-4">
-                <label
-                  htmlFor="filter-role-select"
-                  className="block text-xs font-semibold text-slate-700 mb-1"
-                >
-                  Authorship Role
-                </label>
-                <select
-                  id="filter-role-select"
-                  value={filter.authorshipRole}
-                  onChange={(e) =>
-                    onChangeFilter((prev) => ({
-                      ...prev,
-                      authorshipRole: e.target.value as 'All' | AuthorshipRole,
-                    }))
-                  }
-                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] focus:outline-none focus:border-[#1E3A8A] cursor-pointer"
-                >
-                  <option value="All">All Roles</option>
-                  <option value="First Author">First Author</option>
-                  <option value="Corresponding Author">Corresponding Author</option>
-                  <option value="Co-Author">Co-Author</option>
-                </select>
-              </div>
+              {!isDepartment && (
+                <div className="md:col-span-4">
+                  <label
+                    htmlFor="filter-role-select"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Authorship Role
+                  </label>
+                  <select
+                    id="filter-role-select"
+                    value={filter.authorshipRole}
+                    onChange={(e) =>
+                      onChangeFilter((prev) => ({
+                        ...prev,
+                        authorshipRole: e.target.value as 'All' | AuthorshipRole,
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] focus:outline-none focus:border-[#1E3A8A] cursor-pointer"
+                  >
+                    <option value="All">All Roles</option>
+                    <option value="First Author">First Author</option>
+                    <option value="Corresponding Author">Corresponding Author</option>
+                    <option value="Co-Author">Co-Author</option>
+                  </select>
+                </div>
+              )}
 
-              <div className="md:col-span-2 flex items-center h-[34px]">
+              <div
+                className={`${
+                  isDepartment ? 'md:col-span-6' : 'md:col-span-2'
+                } flex items-center h-[34px]`}
+              >
                 <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -708,7 +726,9 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-[#FAFBFD] border-b border-[#E2E7F0]">
               <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
-                <th className="py-3 pl-6 pr-3 bg-[#FAFBFD]">Publication &amp; Co-Authors</th>
+                <th className="py-3 pl-6 pr-3 bg-[#FAFBFD]">
+                  {isDepartment ? 'Publication & Authors' : 'Publication & Co-Authors'}
+                </th>
                 <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD]">Venue</th>
                 <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD]">Type</th>
                 <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD]">Quartile</th>
@@ -750,7 +770,11 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                                   : onInspectUniversityOnGlobe(ca.universityId)
                               }
                               title={`View ${ca.name} in ScholarLens`}
-                              className="hover:text-[#1E3A8A] hover:underline transition-colors cursor-pointer"
+                              className={`hover:text-[#1E3A8A] hover:underline transition-colors cursor-pointer ${
+                                isDepartment && ca.isHomeInstitution
+                                  ? 'font-medium text-[#9A3412]'
+                                  : ''
+                              }`}
                             >
                               {ca.name} ({ca.universityName})
                             </button>

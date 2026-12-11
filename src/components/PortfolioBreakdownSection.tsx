@@ -15,6 +15,8 @@ interface PortfolioBreakdownSectionProps {
   countries: CountryCollaboration[];
   journals?: JournalSummary[];
   coAuthors?: CoAuthorSummary[];
+  isDepartment?: boolean;
+  departmentUniversityName?: string;
   onQuickFilterQuartile: (quartile: Quartile) => void;
   onQuickFilterType: (type: PublicationType) => void;
   onExportChartPng: (chartId: string, title: string, filename: string) => void;
@@ -48,6 +50,8 @@ export const PortfolioBreakdownSection: React.FC<
   countries,
   journals = [],
   coAuthors = [],
+  isDepartment = false,
+  departmentUniversityName,
   onQuickFilterQuartile,
   onQuickFilterType,
   onExportChartPng,
@@ -57,6 +61,33 @@ export const PortfolioBreakdownSection: React.FC<
     if (!coAuthors) return [];
     return coAuthors.slice(0, 5);
   }, [coAuthors]);
+
+  const normalizedDeptUni = useMemo(
+    () =>
+      String(departmentUniversityName || '')
+        .replace(/\s*\([A-Z]{2,8}\)\s*/g, ' ')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim(),
+    [departmentUniversityName]
+  );
+
+  const isUniversityAuthor = (ca: CoAuthorSummary): boolean => {
+    if (!isDepartment) return false;
+    if (ca.isHomeInstitution) return true;
+    if (!normalizedDeptUni) return false;
+    const caUni = String(ca.universityName || '')
+      .replace(/\s*\([A-Z]{2,8}\)\s*/g, ' ')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    return Boolean(
+      caUni &&
+        (caUni === normalizedDeptUni ||
+          caUni.includes(normalizedDeptUni) ||
+          normalizedDeptUni.includes(caUni))
+    );
+  };
 
   const topImpactJournals = useMemo(() => {
     if (!journals) return [];
@@ -1028,27 +1059,62 @@ export const PortfolioBreakdownSection: React.FC<
           </div>
         )}
 
-        {/* Chart 8: Leading Co-Authors */}
+        {/* Chart 8: Leading Authors (Department) / Leading Co-Authors (Personal Profile) */}
         {topCoAuthors.length > 0 && (
           <div
             id="chart-leading-coauthors"
             className="lg:col-span-6 surface-card rounded-2xl p-5 flex flex-col justify-between"
           >
-            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[#EAEFF6]">
-              <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em] flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#0F766E] shrink-0" />
-                <span>Leading Co-Authors</span>
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-[#EAEFF6]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
+                <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em] flex items-center gap-2">
+                  <Users
+                    className={`w-4 h-4 shrink-0 ${
+                      isDepartment ? 'text-[#EA580C]' : 'text-[#0F766E]'
+                    }`}
+                  />
+                  <span>
+                    {isDepartment ? 'Leading Authors' : 'Leading Co-Authors'}
+                  </span>
+                </h2>
+                {isDepartment && (
+                  <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-[3px] rounded-full bg-[#EA580C]"
+                      />
+                      <span className="font-medium text-[#9A3412]">
+                        University Author
+                      </span>
+                    </span>
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-[3px] rounded-full bg-[#475569]"
+                      />
+                      <span>External Collaborator</span>
+                    </span>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() =>
                   onExportChartPng(
                     'chart-leading-coauthors',
-                    'Leading Co-Authors',
-                    'leading_coauthors.png'
+                    isDepartment ? 'Leading Authors' : 'Leading Co-Authors',
+                    isDepartment ? 'leading_authors.png' : 'leading_coauthors.png'
                   )
                 }
-                aria-label="Export Leading Co-Authors chart as PNG"
+                aria-label={
+                  isDepartment
+                    ? 'Export Leading Authors chart as PNG'
+                    : 'Export Leading Co-Authors chart as PNG'
+                }
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#FAFBFD] hover:bg-[#F1F5F9] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ImageDown className="w-3.5 h-3.5" />
@@ -1059,16 +1125,21 @@ export const PortfolioBreakdownSection: React.FC<
             <div className="my-1 overflow-x-auto">
               <svg
                 data-chart-svg="true"
-                viewBox="0 0 420 250"
-                className="w-full h-auto min-w-[320px] max-h-[250px] scholar-chart-svg"
+                viewBox="0 0 420 256"
+                className="w-full h-auto min-w-[320px] max-h-[256px] scholar-chart-svg"
                 role="img"
-                aria-label="Leading Co-Authors horizontal bar chart"
+                aria-label={
+                  isDepartment
+                    ? 'Leading Authors horizontal bar chart'
+                    : 'Leading Co-Authors horizontal bar chart'
+                }
               >
                 {topCoAuthors.map((ca, idx) => {
                   const maxPapers = Math.max(1, topCoAuthors[0]?.paperCount || 1);
-                  const barMaxW = 384;
+                  const barMaxW = 376;
                   const barW = Math.max(14, (ca.paperCount / maxPapers) * barMaxW);
-                  const y = 6 + idx * 48;
+                  const y = 6 + idx * 50;
+                  const isUniAuthor = isUniversityAuthor(ca);
                   const coColors = [
                     '#0F766E',
                     '#1E40AF',
@@ -1076,7 +1147,17 @@ export const PortfolioBreakdownSection: React.FC<
                     '#4338CA',
                     '#C27803',
                   ];
-                  const barColor = coColors[idx % coColors.length];
+                  const barColor = isDepartment
+                    ? isUniAuthor
+                      ? '#EA580C'
+                      : '#475569'
+                    : coColors[idx % coColors.length];
+                  const uniLabelRaw =
+                    ca.universityName || ca.country || 'Collaborator';
+                  const uniLabel =
+                    uniLabelRaw.length > 18
+                      ? uniLabelRaw.slice(0, 17) + '…'
+                      : uniLabelRaw;
 
                   return (
                     <g
@@ -1088,19 +1169,33 @@ export const PortfolioBreakdownSection: React.FC<
                       tabIndex={onSelectResearcher ? 0 : undefined}
                       aria-label={`View ${ca.name}'s profile in ScholarLens`}
                     >
+                      {/* Highlighted Surface for University Authors in Department View */}
+                      {isUniAuthor && (
+                        <rect
+                          x="1"
+                          y="-2"
+                          width="418"
+                          height="44"
+                          rx="8"
+                          fill="#FFF7ED"
+                          stroke="#FDBA74"
+                          strokeWidth="0.9"
+                        />
+                      )}
+
                       {/* 1. Rank Badge */}
                       <rect
-                        x="4"
-                        y="2"
+                        x="6"
+                        y="3"
                         width="22"
                         height="18"
                         rx="4"
-                        fill="#f1f5f9"
+                        fill={isUniAuthor ? '#FFEDD5' : '#f1f5f9'}
                       />
                       <text
-                        x="15"
-                        y="15"
-                        fill="#334155"
+                        x="17"
+                        y="15.5"
+                        fill={isUniAuthor ? '#C2410C' : '#334155'}
                         fontSize="10.5"
                         fontWeight="700"
                         textAnchor="middle"
@@ -1108,11 +1203,11 @@ export const PortfolioBreakdownSection: React.FC<
                         #{idx + 1}
                       </text>
 
-                      {/* 2. Co-Author Name */}
+                      {/* 2. Author Name */}
                       <text
-                        x="32"
-                        y="15.5"
-                        fill="#0f172a"
+                        x="34"
+                        y="16"
+                        fill={isUniAuthor ? '#7C2D12' : '#0f172a'}
                         fontSize="12"
                         fontWeight="700"
                         className="group-hover:fill-blue-600 transition-colors"
@@ -1123,41 +1218,40 @@ export const PortfolioBreakdownSection: React.FC<
                       {/* 3. Institution / Country */}
                       <text
                         x="236"
-                        y="15"
-                        fill="#475569"
+                        y="15.5"
+                        fill={isUniAuthor ? '#C2410C' : '#475569'}
                         fontSize="9.5"
-                        fontWeight="600"
+                        fontWeight={isUniAuthor ? '700' : '600'}
                         textAnchor="middle"
                       >
-                        {(ca.universityName || ca.country || 'Collaborator').length > 18
-                          ? (ca.universityName || ca.country || 'Collaborator').slice(0, 17) + '…'
-                          : ca.universityName || ca.country || 'Collaborator'}
+                        {uniLabel}
                       </text>
 
-                      {/* 4. Collaboration Metrics */}
+                      {/* 4. Output & Citation Metrics */}
                       <text
-                        x="416"
-                        y="15"
-                        fill="#64748b"
+                        x="412"
+                        y="15.5"
+                        fill={isUniAuthor ? '#9A3412' : '#64748b'}
                         fontSize="10"
-                        fontWeight="500"
+                        fontWeight={isUniAuthor ? '600' : '500'}
                         textAnchor="end"
                       >
-                        {ca.paperCount} {ca.paperCount === 1 ? 'pub' : 'pubs'} · {ca.totalCitations.toLocaleString()} cites
+                        {ca.paperCount} {ca.paperCount === 1 ? 'pub' : 'pubs'} ·{' '}
+                        {ca.totalCitations.toLocaleString()} cites
                       </text>
 
-                      {/* Row 2: Full-Width Prominent Collaboration Bar Track & Fill */}
+                      {/* Row 2: Full-Width Prominent Output Bar Track & Fill */}
                       <rect
-                        x="32"
-                        y="25"
+                        x="34"
+                        y="26"
                         width={barMaxW}
                         height="9"
                         rx="4.5"
-                        fill="#f1f5f9"
+                        fill={isUniAuthor ? '#FFEDD5' : '#f1f5f9'}
                       />
                       <rect
-                        x="32"
-                        y="25"
+                        x="34"
+                        y="26"
                         width={barW}
                         height="9"
                         rx="4.5"

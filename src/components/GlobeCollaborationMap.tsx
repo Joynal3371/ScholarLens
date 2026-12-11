@@ -42,6 +42,7 @@ interface GlobeCollaborationMapProps {
     darkTheme?: boolean
   ) => void;
   onSelectResearcher?: (name: string, scholarUserId?: string) => void;
+  isDepartment?: boolean;
 }
 
 const worldTopology = worldAtlasData as any;
@@ -386,6 +387,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
   onFilterByCoAuthor,
   onExportChartPng,
   onSelectResearcher,
+  isDepartment = false,
 }) => {
   const [viewState, setViewState] = useState<{
     lat: number;
@@ -1876,7 +1878,12 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
               <div className="flex flex-col min-h-0 lg:flex-1">
                 <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
                   <h4 className="text-xs sm:text-sm font-bold text-slate-800">
-                    Co-Authors ({filteredSelectedCoAuthors.length})
+                    {isDepartment
+                      ? selectedUni.isHomeInstitution
+                        ? 'Department Authors'
+                        : 'Collaborating Authors'
+                      : 'Co-Authors'}{' '}
+                    ({filteredSelectedCoAuthors.length})
                   </h4>
                   <div className="relative w-40 sm:w-48">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1884,8 +1891,14 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                       type="text"
                       value={coAuthorQuery}
                       onChange={(e) => setCoAuthorQuery(e.target.value)}
-                      placeholder="Find co-author..."
-                      aria-label="Find co-author in selected university"
+                      placeholder={
+                        isDepartment ? 'Find author...' : 'Find co-author...'
+                      }
+                      aria-label={
+                        isDepartment
+                          ? 'Find author in selected university'
+                          : 'Find co-author in selected university'
+                      }
                       className="w-full pl-7 pr-2 py-1 text-xs border border-slate-200 rounded-md focus:outline-none focus:border-blue-600"
                     />
                   </div>

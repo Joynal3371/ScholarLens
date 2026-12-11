@@ -7,6 +7,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { DepartmentSummary } from '../utils/departmentAnalytics';
+import { clientDailyCache } from '../utils/clientDailyCache';
 
 interface DepartmentDirectorySectionProps {
   onSelectDepartment: (departmentId: string) => void;
@@ -17,8 +18,12 @@ export const DepartmentDirectorySection: React.FC<
   DepartmentDirectorySectionProps
 > = ({ onSelectDepartment, onCreateDepartment }) => {
   const [query, setQuery] = useState('');
-  const [departments, setDepartments] = useState<DepartmentSummary[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [departments, setDepartments] = useState<DepartmentSummary[]>(
+    () => clientDailyCache.getCachedDepartmentList() || []
+  );
+  const [isLoading, setIsLoading] = useState(
+    () => !clientDailyCache.getCachedDepartmentList()
+  );
   const [error, setError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -70,7 +75,11 @@ export const DepartmentDirectorySection: React.FC<
           throw new Error(data.error || 'Could not load departments.');
         }
 
-        setDepartments(Array.isArray(data.departments) ? data.departments : []);
+        const nextList = Array.isArray(data.departments) ? data.departments : [];
+        if (!searchTerm.trim()) {
+          clientDailyCache.setCachedDepartmentList(nextList);
+        }
+        setDepartments(nextList);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -91,9 +100,41 @@ export const DepartmentDirectorySection: React.FC<
 
   useEffect(() => {
     const controller = new AbortController();
+    const trimmed = query.trim();
+    const cachedFullList = clientDailyCache.getCachedDepartmentList();
+    if (cachedFullList) {
+      if (!trimmed) {
+        setDepartments(cachedFullList);
+        setIsLoading(false);
+        return () => controller.abort();
+      }
+      const qLower = trimmed.toLowerCase();
+      const instantFiltered = cachedFullList.filter((d) => {
+        const hay = [
+          d.departmentName,
+          d.universityName,
+          d.country,
+          d.city,
+          ...(d.faculty || []).flatMap((f) => [
+            f.name,
+            f.scholarUserId,
+            f.designation,
+          ]),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(qLower);
+      });
+      setDepartments(instantFiltered);
+      setIsLoading(false);
+      return () => controller.abort();
+    }
+
+    const delayMs = trimmed ? 120 : 0;
     const timer = window.setTimeout(() => {
       void loadDepartments(query, controller.signal);
-    }, 180);
+    }, delayMs);
     return () => {
       window.clearTimeout(timer);
       controller.abort();

@@ -14,6 +14,7 @@ interface ResearchDirectoriesSectionProps {
   universities: UniversityCollaboration[];
   countries: CountryCollaboration[];
   journals: JournalSummary[];
+  isDepartment?: boolean;
   onFilterByCoAuthor: (name: string) => void;
   onFilterByUniversity: (universityId: string) => void;
   onFilterByCountry: (country: string) => void;
@@ -31,6 +32,7 @@ export const ResearchDirectoriesSection: React.FC<
   universities,
   countries,
   journals,
+  isDepartment = false,
   onFilterByCoAuthor,
   onFilterByUniversity,
   onFilterByCountry,
@@ -43,6 +45,10 @@ export const ResearchDirectoriesSection: React.FC<
 
   const q = directorySearch.trim().toLowerCase();
 
+  const partnerUniversities = isDepartment
+    ? universities.filter((u) => !u.isHomeInstitution)
+    : universities;
+
   const filteredCoAuthors = coAuthors.filter(
     (ca) =>
       !q ||
@@ -51,7 +57,7 @@ export const ResearchDirectoriesSection: React.FC<
       ca.country.toLowerCase().includes(q)
   );
 
-  const filteredUniversities = universities.filter(
+  const filteredUniversities = partnerUniversities.filter(
     (u) =>
       !q ||
       u.universityName.toLowerCase().includes(q) ||
@@ -83,7 +89,9 @@ export const ResearchDirectoriesSection: React.FC<
       <div className="px-5 sm:px-6 py-4 border-b border-[#E2E7F0] flex flex-wrap items-center justify-between gap-4 shrink-0 bg-[#FAFBFD] z-10">
         <div className="flex flex-wrap items-center gap-1.5">
           <h2 id="directories-heading" className="sr-only">
-            Institutional &amp; Co-Author Registry
+            {isDepartment
+              ? 'Institutional & Author Registry'
+              : 'Institutional & Co-Author Registry'}
           </h2>
           <button
             type="button"
@@ -95,7 +103,9 @@ export const ResearchDirectoriesSection: React.FC<
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Co-Authors ({coAuthors.length})</span>
+            <span>
+              {isDepartment ? 'Authors' : 'Co-Authors'} ({coAuthors.length})
+            </span>
           </button>
 
           <button
@@ -108,7 +118,7 @@ export const ResearchDirectoriesSection: React.FC<
             }`}
           >
             <Building2 className="w-3.5 h-3.5" />
-            <span>Partner Institutions ({universities.length})</span>
+            <span>Partner Institutions ({partnerUniversities.length})</span>
           </button>
 
           <button
@@ -159,7 +169,9 @@ export const ResearchDirectoriesSection: React.FC<
           <table className="w-full min-w-[680px] lg:min-w-0 lg:table-fixed text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-[#FAFBFD] border-b border-[#E2E7F0]">
               <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
-                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[26%]">Co-Author</th>
+                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[26%]">
+                  {isDepartment ? 'Author' : 'Co-Author'}
+                </th>
                 <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[32%]">University</th>
                 <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[14%]">Country</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[8%]">Papers</th>
@@ -168,10 +180,16 @@ export const ResearchDirectoriesSection: React.FC<
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0F3F8] text-xs">
-              {filteredCoAuthors.map((ca) => (
+              {filteredCoAuthors.map((ca) => {
+                const highlightUniAuthor = isDepartment && Boolean(ca.isHomeInstitution);
+                return (
                 <tr
                   key={ca.name}
-                  className="hover:bg-[#F5F8FD] transition-colors"
+                  className={
+                    highlightUniAuthor
+                      ? 'bg-[#FFFBF5] hover:bg-[#FFF5E8] transition-colors'
+                      : 'hover:bg-[#F5F8FD] transition-colors'
+                  }
                 >
                   <td className="py-3 pl-5 pr-3 font-semibold text-[#0B1120]">
                     <button
@@ -209,14 +227,29 @@ export const ResearchDirectoriesSection: React.FC<
                             target.src = fallbackUrl;
                           }
                         }}
-                        className="w-7 h-7 rounded-full object-cover border border-[#DCE3EE] bg-[#F5F7FA] shrink-0 group-hover:ring-2 group-hover:ring-[#1E3A8A]/35 transition-all"
+                        className={`w-7 h-7 rounded-full object-cover bg-[#F5F7FA] shrink-0 group-hover:ring-2 group-hover:ring-[#1E3A8A]/35 transition-all ${
+                          highlightUniAuthor
+                            ? 'border border-[#FB923C]'
+                            : 'border border-[#DCE3EE]'
+                        }`}
                       />
-                      <span className="truncate text-[#0B1120] group-hover:text-[#1E3A8A] group-hover:underline transition-colors">
+                      <span
+                        className={`truncate group-hover:text-[#1E3A8A] group-hover:underline transition-colors ${
+                          highlightUniAuthor ? 'text-[#7C2D12]' : 'text-[#0B1120]'
+                        }`}
+                      >
                         {ca.name}
                       </span>
                     </button>
                   </td>
-                  <td className="py-3 px-3 text-slate-700 truncate" title={ca.universityName}>
+                  <td
+                    className={`py-3 px-3 truncate ${
+                      highlightUniAuthor
+                        ? 'text-[#C2410C] font-medium'
+                        : 'text-slate-700'
+                    }`}
+                    title={ca.universityName}
+                  >
                     {ca.universityName}
                   </td>
                   <td className="py-3 px-3 text-slate-600 truncate" title={ca.country}>{ca.country}</td>
@@ -236,7 +269,8 @@ export const ResearchDirectoriesSection: React.FC<
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -250,7 +284,9 @@ export const ResearchDirectoriesSection: React.FC<
               <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
                 <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[28%]">University</th>
                 <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[14%]">Country</th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[27%]">Co-Authors</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[27%]">
+                  {isDepartment ? 'Authors' : 'Co-Authors'}
+                </th>
                 <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[7%]">Papers</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[6%]">Q1</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[9%]">Citations</th>
@@ -306,7 +342,9 @@ export const ResearchDirectoriesSection: React.FC<
               <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
                 <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[17%]">Country</th>
                 <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[39%]">Universities</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Co-Authors</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">
+                  {isDepartment ? 'Authors' : 'Co-Authors'}
+                </th>
                 <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[8%]">Papers</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[7%]">Share</th>
                 <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Citations</th>

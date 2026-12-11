@@ -666,6 +666,7 @@ export interface CoAuthorSummary {
   scholarUserId?: string;
   orcid?: string;
   avatarUrl?: string;
+  isHomeInstitution?: boolean;
 }
 
 export interface CountryCollaboration {
@@ -2199,18 +2200,25 @@ export function aggregateCoAuthors(
           cleanedCaName
         );
         if (
-          existing.meta.universityId === 'unlisted' &&
-          ca.universityId !== 'unlisted'
+          (ca.isHomeInstitution && !existing.meta.isHomeInstitution) ||
+          (existing.meta.universityId === 'unlisted' &&
+            ca.universityId !== 'unlisted')
         ) {
           existing.meta = {
             ...ca,
             name: preferredName,
+            isHomeInstitution: Boolean(
+              ca.isHomeInstitution || existing.meta.isHomeInstitution
+            ),
             scholarUserId: ca.scholarUserId || existing.meta.scholarUserId,
             orcid: ca.orcid || existing.meta.orcid,
             avatarUrl: ca.avatarUrl || existing.meta.avatarUrl,
           };
         } else {
           existing.meta.name = preferredName;
+          if (ca.isHomeInstitution) {
+            existing.meta.isHomeInstitution = true;
+          }
           if (!existing.meta.scholarUserId && ca.scholarUserId) {
             existing.meta.scholarUserId = ca.scholarUserId;
           }
@@ -2258,6 +2266,7 @@ export function aggregateCoAuthors(
           : {}),
         ...(data.meta.orcid ? { orcid: data.meta.orcid } : {}),
         ...(data.meta.avatarUrl ? { avatarUrl: data.meta.avatarUrl } : {}),
+        ...(data.meta.isHomeInstitution ? { isHomeInstitution: true } : {}),
       };
     })
     .sort(

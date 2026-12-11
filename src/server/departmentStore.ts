@@ -62,6 +62,8 @@ export class DepartmentStore {
   private readonly getBridgeToken: () => Promise<string | null>;
   private readonly mirrorFilePath: string;
   private readonly mirror: MirrorData = { departments: {}, faculty: {} };
+  private listCache: { timestamp: number; items: DepartmentSummary[] } | null = null;
+  private readonly listCacheTtlMs = 60 * 1000;
 
   constructor(options: {
     firestoreDocBase: string;
@@ -104,6 +106,10 @@ export class DepartmentStore {
     } catch {
       // Serverless environments like Vercel may have read-only fs
     }
+  }
+
+  private invalidateListCache(): void {
+    this.listCache = null;
   }
 
   private async upsertFirestoreDoc(docPath: string, data: Record<string, unknown>): Promise<boolean> {
@@ -236,34 +242,48 @@ export class DepartmentStore {
 
   async listDepartments(query?: string): Promise<DepartmentSummary[]> {
     const q = String(query || '').trim().toLowerCase();
-    const remote = await this.listFirestoreCollection('departments');
-    let departments: DepartmentSummary[];
+    let withFaculty: DepartmentSummary[];
 
-    if (remote !== 'UNAVAILABLE') {
-      departments = remote
-        .map((row) => this.mapRawDepartment(row.data, row.id))
-        .filter((d) => d.departmentId && d.departmentName && d.universityName);
-      const nextMirror: Record<string, DepartmentSummary> = {};
-      for (const d of departments) {
-        nextMirror[d.departmentId] = d;
-      }
-      this.mirror.departments = nextMirror;
-      this.persistMirrorToDisk();
+    if (
+      this.listCache &&
+      Date.now() - this.listCache.timestamp < this.listCacheTtlMs
+    ) {
+      withFaculty = this.listCache.items;
     } else {
-      departments = Object.values(this.mirror.departments);
-    }
+      const remote = await this.listFirestoreCollection('departments');
+      let departments: DepartmentSummary[];
 
-    // Attach cached/available faculty previews so search matches faculty names/IDs too
-    const withFaculty = await Promise.all(
-      departments.map(async (dept) => {
-        const fac = await this.listDepartmentFaculty(dept.departmentId);
-        return {
-          ...dept,
-          facultyCount: fac.length || dept.facultyCount,
-          faculty: fac,
-        };
-      })
-    );
+      if (remote !== 'UNAVAILABLE') {
+        departments = remote
+          .map((row) => this.mapRawDepartment(row.data, row.id))
+          .filter((d) => d.departmentId && d.departmentName && d.universityName);
+        const nextMirror: Record<string, DepartmentSummary> = {};
+        for (const d of departments) {
+          nextMirror[d.departmentId] = d;
+        }
+        this.mirror.departments = nextMirror;
+        this.persistMirrorToDisk();
+      } else {
+        departments = Object.values(this.mirror.departments);
+      }
+
+      // Attach cached/available faculty previews so search matches faculty names/IDs too
+      withFaculty = await Promise.all(
+        departments.map(async (dept) => {
+          const fac = await this.listDepartmentFaculty(dept.departmentId);
+          return {
+            ...dept,
+            facultyCount: fac.length || dept.facultyCount,
+            faculty: fac,
+          };
+        })
+      );
+
+      this.listCache = {
+        timestamp: Date.now(),
+        items: withFaculty,
+      };
+    }
 
     const filtered = q
       ? withFaculty.filter((d) => {
@@ -281,7 +301,7 @@ export class DepartmentStore {
         })
       : withFaculty;
 
-    return filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return [...filtered].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   async getDepartment(departmentId: string): Promise<DepartmentSummary | null> {
@@ -446,6 +466,7 @@ export class DepartmentStore {
     }
 
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...deptDoc, faculty: createdFaculty };
   }
 
@@ -524,6 +545,7 @@ export class DepartmentStore {
     );
     this.mirror.departments[existing.departmentId] = nextDeptBase;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...nextDeptBase, faculty: existing.faculty };
   }
 
@@ -598,6 +620,7 @@ export class DepartmentStore {
     );
     this.mirror.departments[existing.departmentId] = updatedDept;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
 
     return { ...updatedDept, faculty: updatedFaculty };
   }
@@ -675,6 +698,7 @@ export class DepartmentStore {
     );
     this.mirror.departments[existing.departmentId] = updatedDept;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
 
     return { ...updatedDept, faculty: updatedFaculty };
   }
@@ -714,6 +738,7 @@ export class DepartmentStore {
     );
     this.mirror.departments[existing.departmentId] = updatedDept;
     this.persistMirrorToDisk();
+    this.invalidateListCache();
 
     return { ...updatedDept, faculty: remaining };
   }
@@ -738,6 +763,7 @@ export class DepartmentStore {
     delete this.mirror.departments[existing.departmentId];
     delete this.mirror.faculty[existing.departmentId];
     this.persistMirrorToDisk();
+    this.invalidateListCache();
   }
 
   async syncFacultySnapshots(
@@ -790,6 +816,7 @@ export class DepartmentStore {
     }
     if (changed) {
       this.persistMirrorToDisk();
+      this.invalidateListCache();
     }
   }
 
@@ -864,6 +891,7 @@ export class DepartmentStore {
     }
 
     this.persistMirrorToDisk();
+    this.invalidateListCache();
     return { ...nextDept, faculty: updatedFaculty };
   }
 }

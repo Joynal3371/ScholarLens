@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import firebaseAppletConfig from './firebase-applet-config.json';
 import {
@@ -6742,7 +6743,7 @@ export async function buildLiveResearcherProfile(
 // Persistent 24-hour daily analysis cache (profiles & department dashboards)
 const dailyAnalysisCache = new DailyAnalysisCache({
   ttlMs: DAILY_CACHE_TTL_MS,
-  persistDebounceMs: 250,
+  persistDebounceMs: 0,
 });
 const dailyCacheCleanupTimer = setInterval(() => {
   dailyAnalysisCache.pruneExpired();
@@ -8510,6 +8511,47 @@ function clearAuthCookie(res: express.Response, name: string, baseUrl: string): 
   );
 }
 
+const VERIFIED_BEARER_TOKEN_TTL_MS = 5 * 60 * 1000;
+const verifiedBearerTokenCache = new Map<
+  string,
+  { expiresAt: number; user: AuthenticatedResearcherRecord }
+>();
+
+const VERIFIED_SESSION_UID_TTL_MS = 2 * 60 * 1000;
+const verifiedSessionUidCache = new Map<
+  string,
+  { expiresAt: number; user: AuthenticatedResearcherRecord }
+>();
+
+function cacheVerifiedRecord<T>(
+  map: Map<string, { expiresAt: number; user: T }>,
+  key: string,
+  user: T,
+  ttlMs: number
+): void {
+  if (map.size >= 500) {
+    const now = Date.now();
+    for (const [k, entry] of map.entries()) {
+      if (entry.expiresAt <= now) map.delete(k);
+    }
+    if (map.size >= 500) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey) map.delete(oldestKey);
+    }
+  }
+  map.set(key, { expiresAt: Date.now() + ttlMs, user });
+}
+
+function invalidateVerifiedUserCache(uid?: string): void {
+  if (!uid) return;
+  verifiedSessionUidCache.delete(uid);
+  for (const [tokenHash, entry] of verifiedBearerTokenCache.entries()) {
+    if (entry.user.uid === uid) {
+      verifiedBearerTokenCache.delete(tokenHash);
+    }
+  }
+}
+
 async function verifySessionUserFromRequest(
   req: express.Request
 ): Promise<AuthenticatedResearcherRecord | null> {
@@ -8518,8 +8560,18 @@ async function verifySessionUserFromRequest(
   if (rawToken) {
     const session = verifySignedSessionToken(rawToken, getAuthSecret());
     if (session?.uid) {
+      const cachedCookieUser = verifiedSessionUidCache.get(session.uid);
+      if (cachedCookieUser && cachedCookieUser.expiresAt > Date.now()) {
+        return cachedCookieUser.user;
+      }
       const lookup = await getOrcidStore().getUserLookupResult(session.uid);
       if (lookup.status === 'FOUND') {
+        cacheVerifiedRecord(
+          verifiedSessionUidCache,
+          session.uid,
+          lookup.user,
+          VERIFIED_SESSION_UID_TTL_MS
+        );
         return lookup.user;
       }
       if (lookup.status === 'UNAVAILABLE') {
@@ -8540,6 +8592,15 @@ async function verifySessionUserFromRequest(
   if (authHeader.toLowerCase().startsWith('bearer ')) {
     const idToken = authHeader.slice(7).trim();
     if (idToken) {
+      const tokenHash = crypto
+        .createHash('sha256')
+        .update(idToken)
+        .digest('hex');
+      const cachedBearer = verifiedBearerTokenCache.get(tokenHash);
+      if (cachedBearer && cachedBearer.expiresAt > Date.now()) {
+        return cachedBearer.user;
+      }
+
       try {
         const resp = await fetch(
           `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${firebaseAppletConfig.apiKey}`,
@@ -8564,15 +8625,24 @@ async function verifySessionUserFromRequest(
           if (fbUser?.localId && fbUser.emailVerified !== false) {
             const safeUid = fbUser.localId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
             const lookup = await getOrcidStore().getUserLookupResult(safeUid);
-            if (lookup.status === 'FOUND') return lookup.user;
-            return {
-              uid: safeUid,
-              name: fbUser.displayName || fbUser.email || 'Researcher',
-              emailOrId: fbUser.email || safeUid,
-              photoURL: fbUser.photoUrl || '',
-              verified: true,
-              provider: 'google',
-            };
+            const resolvedUser: AuthenticatedResearcherRecord =
+              lookup.status === 'FOUND'
+                ? lookup.user
+                : {
+                    uid: safeUid,
+                    name: fbUser.displayName || fbUser.email || 'Researcher',
+                    emailOrId: fbUser.email || safeUid,
+                    photoURL: fbUser.photoUrl || '',
+                    verified: true,
+                    provider: 'google',
+                  };
+            cacheVerifiedRecord(
+              verifiedBearerTokenCache,
+              tokenHash,
+              resolvedUser,
+              VERIFIED_BEARER_TOKEN_TTL_MS
+            );
+            return resolvedUser;
           }
         }
       } catch {
@@ -9816,6 +9886,12 @@ app.get('/api/auth/session', async (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const rawToken = cookies[ORCID_SESSION_COOKIE_NAME];
+  if (rawToken) {
+    const session = verifySignedSessionToken(rawToken, getAuthSecret());
+    if (session?.uid) invalidateVerifiedUserCache(session.uid);
+  }
   const baseUrl = getPublicBaseUrl(req);
   clearAuthCookie(res, ORCID_SESSION_COOKIE_NAME, baseUrl);
   res.json({ success: true });
@@ -9890,6 +9966,7 @@ app.post('/api/auth/profile', async (req, res) => {
     return;
   }
 
+  invalidateVerifiedUserCache(sessionUser.uid);
   setOrcidSessionCookie(res, getPublicBaseUrl(req), updated);
   res.json({ success: true, user: updated });
 });
@@ -9902,6 +9979,7 @@ app.delete('/api/auth/account', async (req, res) => {
   }
 
   await getOrcidStore().deleteUserAccount(sessionUser.uid);
+  invalidateVerifiedUserCache(sessionUser.uid);
 
   for (const [scholarId, claim] of Object.entries(scholarClaimsData.claims)) {
     if (claim.claimedByUid === sessionUser.uid || (sessionUser.orcidId && claim.orcidId === sessionUser.orcidId)) {
@@ -10541,6 +10619,8 @@ app.get('/api/departments/:departmentId', async (req, res) => {
             sessionUser?.uid || null
           );
           if (viewerDashboard) {
+            res.setHeader('X-ScholarLens-Cache', 'HIT');
+            res.setHeader('X-Cache-Expires-At', String(viewerDashboard.expiresAt));
             res.json(viewerDashboard.data);
             return;
           }
@@ -10562,6 +10642,12 @@ app.get('/api/departments/:departmentId', async (req, res) => {
       forceRefresh,
       viewerUid: sessionUser?.uid || null,
     });
+    const storedMeta = dailyAnalysisCache.getDepartment(departmentId, null);
+    res.setHeader('X-ScholarLens-Cache', 'MISS');
+    res.setHeader(
+      'X-Cache-Expires-At',
+      String(storedMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
+    );
     res.json(dashboard);
   } catch (err) {
     sendDepartmentError(res, err);
@@ -11293,11 +11379,18 @@ app.get('/api/scholar/analyze', async (req, res) => {
   if (!forceRefresh) {
     const dailyCached = dailyAnalysisCache.getProfile(userId, queryName);
     if (dailyCached) {
+      res.setHeader('X-ScholarLens-Cache', 'HIT');
+      res.setHeader('X-Cache-Expires-At', String(dailyCached.expiresAt));
       res.json(dailyCached.data);
       return;
     }
     const memCached = profileCache.get(cacheKey);
     if (memCached && Date.now() - memCached.timestamp < PROFILE_FRESH_TTL_MS) {
+      res.setHeader('X-ScholarLens-Cache', 'HIT');
+      res.setHeader(
+        'X-Cache-Expires-At',
+        String(memCached.timestamp + PROFILE_FRESH_TTL_MS)
+      );
       res.json(memCached.data);
       return;
     }
@@ -11319,6 +11412,8 @@ app.get('/api/scholar/analyze', async (req, res) => {
           requestedUserId: userId || resolvedId,
           queryName,
         });
+        res.setHeader('X-ScholarLens-Cache', 'HIT');
+        res.setHeader('X-Cache-Expires-At', String(resolvedCached.expiresAt));
         res.json(resolvedCached.data);
         return;
       }
@@ -11374,6 +11469,15 @@ app.get('/api/scholar/analyze', async (req, res) => {
       return;
     }
 
+    const storedProfileMeta = dailyAnalysisCache.getProfile(
+      finalResult.profile.scholarUserId || resolvedId || userId,
+      queryName
+    );
+    res.setHeader('X-ScholarLens-Cache', 'MISS');
+    res.setHeader(
+      'X-Cache-Expires-At',
+      String(storedProfileMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
+    );
     res.json(finalResult);
   } catch {
     res

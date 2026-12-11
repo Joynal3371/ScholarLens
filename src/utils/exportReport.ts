@@ -803,7 +803,8 @@ export async function generateResearcherPdfReport(params: {
     );
   });
 
-  // Card 3: Top 4 Research Co-Authors
+  // Card 3: Top 4 Research Authors / Co-Authors
+  const isDepartmentReport = String(profile.id || '').startsWith('dept-');
   const c3X = margin + (p1ColW + 2.5) * 2;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(226, 232, 240);
@@ -811,7 +812,11 @@ export async function generateResearcherPdfReport(params: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('Key Research Co-Authors', c3X + 3.0, p1CardY + 5.0);
+  doc.text(
+    isDepartmentReport ? 'Leading Research Authors' : 'Key Research Co-Authors',
+    c3X + 3.0,
+    p1CardY + 5.0
+  );
 
   const p1Authors = coAuthors.slice(0, 4);
   const p1MaxAuthorPapers = Math.max(1, ...p1Authors.map((a) => a.paperCount));
@@ -869,7 +874,7 @@ export async function generateResearcherPdfReport(params: {
     },
     {
       id: 'chart-leading-coauthors',
-      title: 'Leading Co-Authors',
+      title: isDepartmentReport ? 'Leading Authors' : 'Leading Co-Authors',
     },
     {
       id: 'chart-quartile-donut',
@@ -965,7 +970,9 @@ export async function generateResearcherPdfReport(params: {
   y = drawSectionHeader(
     doc,
     '04',
-    'Top 10 Collaborating Countries & Top 10 Co-Authors',
+    isDepartmentReport
+      ? 'Top 10 Collaborating Countries & Top 10 Leading Authors'
+      : 'Top 10 Collaborating Countries & Top 10 Co-Authors',
     margin,
     y,
     contentW
@@ -1046,7 +1053,11 @@ export async function generateResearcherPdfReport(params: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.2);
   doc.setTextColor(15, 23, 42);
-  doc.text('Top 10 Research Co-Authors', rightCardX + 3, y + 5.2);
+  doc.text(
+    isDepartmentReport ? 'Top 10 Leading Authors' : 'Top 10 Research Co-Authors',
+    rightCardX + 3,
+    y + 5.2
+  );
 
   top10CoAuthors.forEach((ca, idx) => {
     const ry = y + 7.5 + idx * rowItemH1;
