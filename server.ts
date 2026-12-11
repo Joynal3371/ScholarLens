@@ -46,10 +46,18 @@ import {
 } from './src/server/departmentStore';
 import {
   aggregateDepartmentResearcherProfiles,
+  DepartmentDashboardPayload,
   DepartmentSummary,
   FacultyProfileWithMeta,
 } from './src/utils/departmentAnalytics';
-import { PRE_REGISTERED_DEPARTMENTS } from './src/server/registeredDepartments';
+import {
+  DESIGNATED_DEPARTMENT_OWNERS,
+  PRE_REGISTERED_DEPARTMENTS,
+} from './src/server/registeredDepartments';
+import {
+  DAILY_CACHE_TTL_MS,
+  DailyAnalysisCache,
+} from './src/server/dailyAnalysisCache';
 import {
   areOrcidsConflicting,
   buildYahooScholarSearchQueries,
@@ -6729,7 +6737,18 @@ export async function buildLiveResearcherProfile(
   };
 }
 
-// In-memory profile cache (15 minutes TTL)
+// Persistent 24-hour daily analysis cache (profiles & department dashboards)
+const dailyAnalysisCache = new DailyAnalysisCache({
+  ttlMs: DAILY_CACHE_TTL_MS,
+});
+const dailyCacheCleanupTimer = setInterval(() => {
+  dailyAnalysisCache.pruneExpired();
+}, 60 * 60 * 1000);
+if (typeof dailyCacheCleanupTimer.unref === 'function') {
+  dailyCacheCleanupTimer.unref();
+}
+
+// Runtime profile mirror synced with dailyAnalysisCache (24-hour TTL)
 const profileCache = new Map<
   string,
   { timestamp: number; data: { profile: ResearcherProfile; source: string } }
@@ -8336,21 +8355,35 @@ async function ensurePreRegisteredDepartments(): Promise<void> {
     const store = getDepartmentStore();
     try {
       const existingDepts = await store.listDepartments();
-      const existingKeys = new Set(
-        existingDepts.map(
-          (d) =>
-            `${d.universityName.trim().toLowerCase()}::${d.departmentName
-              .trim()
-              .toLowerCase()}`
-        )
+      const existingByKey = new Map(
+        existingDepts.map((d) => [
+          `${d.universityName.trim().toLowerCase()}::${d.departmentName
+            .trim()
+            .toLowerCase()}`,
+          d,
+        ])
       );
       for (const seed of PRE_REGISTERED_DEPARTMENTS) {
         const key = `${seed.universityName.trim().toLowerCase()}::${seed.departmentName
           .trim()
           .toLowerCase()}`;
-        if (!existingKeys.has(key)) {
-          await store.createDepartment(seed);
-          existingKeys.add(key);
+        if (!existingByKey.has(key)) {
+          const created = await store.createDepartment(seed);
+          existingByKey.set(key, created);
+        }
+      }
+      for (const designated of DESIGNATED_DEPARTMENT_OWNERS) {
+        const key = `${designated.universityName
+          .trim()
+          .toLowerCase()}::${designated.departmentName.trim().toLowerCase()}`;
+        const match = existingByKey.get(key);
+        if (match && match.ownerUid !== designated.ownerUid) {
+          await store.transferDepartmentOwnership(
+            match.departmentId,
+            designated.ownerUid,
+            designated.ownerName
+          );
+          dailyAnalysisCache.invalidateDepartment(match.departmentId);
         }
       }
     } catch (err) {
@@ -8358,6 +8391,34 @@ async function ensurePreRegisteredDepartments(): Promise<void> {
     }
   })();
   return _preRegisteredDeptsPromise;
+}
+
+async function syncDesignatedDepartmentOwnership(
+  dept: DepartmentSummary | null,
+  sessionUser: AuthenticatedResearcherRecord | null
+): Promise<DepartmentSummary | null> {
+  if (!dept || !sessionUser) return dept;
+  const userEmail = String(sessionUser.emailOrId || '').trim().toLowerCase();
+  if (!userEmail) return dept;
+
+  const designated = DESIGNATED_DEPARTMENT_OWNERS.find(
+    (entry) =>
+      entry.ownerEmail.toLowerCase() === userEmail &&
+      entry.universityName.trim().toLowerCase() ===
+        dept.universityName.trim().toLowerCase() &&
+      entry.departmentName.trim().toLowerCase() ===
+        dept.departmentName.trim().toLowerCase()
+  );
+  if (!designated || dept.ownerUid === sessionUser.uid) {
+    return dept;
+  }
+  const transferred = await getDepartmentStore().transferDepartmentOwnership(
+    dept.departmentId,
+    sessionUser.uid,
+    sessionUser.name || designated.ownerName
+  );
+  dailyAnalysisCache.invalidateDepartment(dept.departmentId);
+  return transferred;
 }
 
 function buildWorksDigestFromProfile(profile: ResearcherProfile) {
@@ -9970,10 +10031,14 @@ app.get('/api/scholar/claim-status', async (req, res) => {
 // GLOBAL SCHOLARS & UNIVERSITY DEPARTMENTS DISCOVERY + LIVE AGGREGATION
 // ============================================================================
 
-const PROFILE_FRESH_TTL_MS = 15 * 60 * 1000;
+const PROFILE_FRESH_TTL_MS = DAILY_CACHE_TTL_MS;
 const inFlightProfileResolves = new Map<
   string,
   Promise<{ profile: ResearcherProfile; source: string } | null>
+>();
+const inFlightDepartmentDashboards = new Map<
+  string,
+  Promise<DepartmentDashboardPayload>
 >();
 
 async function resolveCachedOrLiveScholarProfile(
@@ -9983,9 +10048,16 @@ async function resolveCachedOrLiveScholarProfile(
   const cleanId = scholarUserId.trim();
   if (!isValidScholarId(cleanId)) return null;
   const cacheKey = `${cleanId.toLowerCase()}::`;
-  const cached = profileCache.get(cacheKey);
-  if (!forceRefresh && cached && Date.now() - cached.timestamp < PROFILE_FRESH_TTL_MS) {
-    return cached.data;
+
+  if (!forceRefresh) {
+    const dailyCached = dailyAnalysisCache.getProfile(cleanId);
+    if (dailyCached) {
+      return dailyCached.data;
+    }
+    const memCached = profileCache.get(cacheKey);
+    if (memCached && Date.now() - memCached.timestamp < PROFILE_FRESH_TTL_MS) {
+      return memCached.data;
+    }
   }
 
   const inflightKey = `${cacheKey}:${forceRefresh ? 'refresh' : 'normal'}`;
@@ -10001,6 +10073,10 @@ async function resolveCachedOrLiveScholarProfile(
       built.profile.publications = enrichAndPrewarmProfileCoAuthors(
         built.profile.publications || []
       );
+      dailyAnalysisCache.setProfile(built, {
+        requestedUserId: cleanId,
+        queryName: built.profile.name,
+      });
       profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
       const digest = buildWorksDigestFromProfile(built.profile);
       if (digest) {
@@ -10019,72 +10095,107 @@ async function resolveCachedOrLiveScholarProfile(
 async function buildLiveDepartmentDashboardPayload(
   department: DepartmentSummary,
   options?: { forceRefresh?: boolean; viewerUid?: string | null }
-) {
-  const facultyList = department.faculty || [];
-  const concurrency = 4;
-  const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
-  const snapshotsToSync: Array<{
-    scholarUserId: string;
-    name: string;
-    affiliation?: string;
-    avatarUrl?: string;
-    scholarUrl?: string;
-  }> = [];
+): Promise<DepartmentDashboardPayload> {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const viewerUid = options?.viewerUid || null;
 
-  for (let i = 0; i < facultyList.length; i += concurrency) {
-    const chunk = facultyList.slice(i, i + concurrency);
-    await Promise.all(
-      chunk.map(async (fac, offset) => {
-        const idx = i + offset;
-        const syncedAt = new Date().toISOString();
-        try {
-          const live = await resolveCachedOrLiveScholarProfile(
-            fac.scholarUserId,
-            Boolean(options?.forceRefresh)
-          );
-          if (live?.profile) {
-            const p = live.profile;
-            const resolved: ResearcherProfile = {
-              ...p,
-              avatarUrl:
-                p.avatarUrl ||
-                `/api/scholar/avatar?userId=${encodeURIComponent(p.scholarUserId)}&name=${encodeURIComponent(
-                  p.name
-                )}`,
-            };
-            results[idx] = { record: fac, profile: resolved, syncedAt };
-            snapshotsToSync.push({
-              scholarUserId: fac.scholarUserId,
-              name: p.name || fac.name,
-              affiliation: p.affiliation || fac.affiliation || '',
-              avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(fac.scholarUserId)}&name=${encodeURIComponent(
-                p.name || fac.name
-              )}`,
-              scholarUrl:
-                p.scholarUrl ||
-                `https://scholar.google.com/citations?user=${encodeURIComponent(fac.scholarUserId)}&hl=en`,
-            });
-            return;
-          }
-        } catch {
-          // Graceful fallback if one faculty profile is temporarily unreachable
-        }
-        results[idx] = { record: fac, profile: null, syncedAt };
-      })
+  if (!forceRefresh) {
+    const cachedDept = dailyAnalysisCache.getDepartment(
+      department.departmentId,
+      viewerUid,
+      department.ownerUid
     );
+    if (cachedDept) {
+      return cachedDept.data;
+    }
   }
 
-  if (snapshotsToSync.length > 0) {
-    void getDepartmentStore()
-      .syncFacultySnapshots(department.departmentId, snapshotsToSync)
-      .catch(() => {});
+  const inflightKey = `${department.departmentId}:${forceRefresh ? 'refresh' : 'normal'}`;
+  let buildPromise = inFlightDepartmentDashboards.get(inflightKey);
+  if (!buildPromise) {
+    buildPromise = (async () => {
+      try {
+        const facultyList = department.faculty || [];
+        const concurrency = 4;
+        const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
+        const snapshotsToSync: Array<{
+          scholarUserId: string;
+          name: string;
+          affiliation?: string;
+          avatarUrl?: string;
+          scholarUrl?: string;
+        }> = [];
+
+        for (let i = 0; i < facultyList.length; i += concurrency) {
+          const chunk = facultyList.slice(i, i + concurrency);
+          await Promise.all(
+            chunk.map(async (fac, offset) => {
+              const idx = i + offset;
+              const syncedAt = new Date().toISOString();
+              try {
+                const live = await resolveCachedOrLiveScholarProfile(
+                  fac.scholarUserId,
+                  forceRefresh
+                );
+                if (live?.profile) {
+                  const p = live.profile;
+                  const resolved: ResearcherProfile = {
+                    ...p,
+                    avatarUrl:
+                      p.avatarUrl ||
+                      `/api/scholar/avatar?userId=${encodeURIComponent(
+                        p.scholarUserId
+                      )}&name=${encodeURIComponent(p.name)}`,
+                  };
+                  results[idx] = { record: fac, profile: resolved, syncedAt };
+                  snapshotsToSync.push({
+                    scholarUserId: fac.scholarUserId,
+                    name: p.name || fac.name,
+                    affiliation: p.affiliation || fac.affiliation || '',
+                    avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+                      fac.scholarUserId
+                    )}&name=${encodeURIComponent(p.name || fac.name)}`,
+                    scholarUrl:
+                      p.scholarUrl ||
+                      `https://scholar.google.com/citations?user=${encodeURIComponent(
+                        fac.scholarUserId
+                      )}&hl=en`,
+                  });
+                  return;
+                }
+              } catch {
+                // Graceful fallback if one faculty profile is temporarily unreachable
+              }
+              results[idx] = { record: fac, profile: null, syncedAt };
+            })
+          );
+        }
+
+        if (snapshotsToSync.length > 0) {
+          void getDepartmentStore()
+            .syncFacultySnapshots(department.departmentId, snapshotsToSync)
+            .catch(() => {});
+        }
+
+        const aggregated = aggregateDepartmentResearcherProfiles(
+          department,
+          results,
+          null
+        );
+        dailyAnalysisCache.setDepartment(department.departmentId, aggregated);
+        return aggregated;
+      } finally {
+        inFlightDepartmentDashboards.delete(inflightKey);
+      }
+    })();
+    inFlightDepartmentDashboards.set(inflightKey, buildPromise);
   }
 
-  return aggregateDepartmentResearcherProfiles(
-    department,
-    results,
-    options?.viewerUid || null
-  );
+  const baseDashboard = await buildPromise;
+  return {
+    ...baseDashboard,
+    isOwner: Boolean(viewerUid && department.ownerUid === viewerUid),
+  };
 }
 
 function sendDepartmentError(res: express.Response, err: any) {
@@ -10397,10 +10508,11 @@ app.get('/api/departments/:departmentId', async (req, res) => {
     await ensurePreRegisteredDepartments();
     const departmentId = String(req.params.departmentId || '').trim();
     const forceRefresh = req.query.refresh === '1';
-    const [sessionUser, dept] = await Promise.all([
+    const [sessionUser, fetchedDept] = await Promise.all([
       verifySessionUserFromRequest(req),
       getDepartmentStore().getDepartment(departmentId),
     ]);
+    const dept = await syncDesignatedDepartmentOwnership(fetchedDept, sessionUser);
     if (!dept) {
       res.status(404).json({ error: 'Department not found.' });
       return;
@@ -10425,6 +10537,8 @@ app.patch('/api/departments/:departmentId', async (req, res) => {
 
   try {
     const departmentId = String(req.params.departmentId || '').trim();
+    const existingDept = await getDepartmentStore().getDepartment(departmentId);
+    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
     const updated = await getDepartmentStore().updateDepartment(departmentId, sessionUser.uid, {
       departmentName: req.body?.departmentName,
       universityName: req.body?.universityName,
@@ -10433,6 +10547,7 @@ app.patch('/api/departments/:departmentId', async (req, res) => {
       city: req.body?.city,
       website: req.body?.website,
     });
+    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updated, {
       forceRefresh: false,
       viewerUid: sessionUser.uid,
@@ -10453,7 +10568,10 @@ app.delete('/api/departments/:departmentId', async (req, res) => {
 
   try {
     const departmentId = String(req.params.departmentId || '').trim();
+    const existingDept = await getDepartmentStore().getDepartment(departmentId);
+    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
     await getDepartmentStore().deleteDepartment(departmentId, sessionUser.uid);
+    dailyAnalysisCache.invalidateDepartment(departmentId);
     res.json({ success: true });
   } catch (err) {
     sendDepartmentError(res, err);
@@ -10491,6 +10609,8 @@ app.post('/api/departments/:departmentId/faculty', async (req, res) => {
     }
 
     const p = live.profile;
+    const existingDept = await getDepartmentStore().getDepartment(departmentId);
+    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
     const updatedDept = await getDepartmentStore().addFacultyMember(
       departmentId,
       sessionUser.uid,
@@ -10508,6 +10628,7 @@ app.post('/api/departments/:departmentId/faculty', async (req, res) => {
       }
     );
 
+    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
       forceRefresh: false,
       viewerUid: sessionUser.uid,
@@ -10598,11 +10719,14 @@ app.post('/api/departments/:departmentId/faculty/batch', async (req, res) => {
       );
     }
 
+    const existingDept = await getDepartmentStore().getDepartment(departmentId);
+    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
     const updatedDept = await getDepartmentStore().addFacultyMembersBatch(
       departmentId,
       sessionUser.uid,
       resolvedMembers
     );
+    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
       forceRefresh: false,
       viewerUid: sessionUser.uid,
@@ -10624,11 +10748,14 @@ app.delete('/api/departments/:departmentId/faculty/:scholarUserId', async (req, 
   try {
     const departmentId = String(req.params.departmentId || '').trim();
     const scholarUserId = String(req.params.scholarUserId || '').trim();
+    const existingDept = await getDepartmentStore().getDepartment(departmentId);
+    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
     const updatedDept = await getDepartmentStore().removeFacultyMember(
       departmentId,
       sessionUser.uid,
       scholarUserId
     );
+    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
       forceRefresh: false,
       viewerUid: sessionUser.uid,
@@ -10718,10 +10845,11 @@ app.get('/api/scholar/avatar', async (req, res) => {
     }
   }
 
-  // 2. Check if live runtime profileCache has a base64 avatarDataUrl for userId
+  // 2. Check if live dailyAnalysisCache / profileCache has a base64 avatarDataUrl for userId
   if (userId) {
     const lowerId = userId.toLowerCase();
     const cachedProf: ResearcherProfile | undefined =
+      dailyAnalysisCache.getProfile(userId)?.data?.profile ||
       profileCache.get(`${lowerId}::`)?.data?.profile;
     if (
       cachedProf?.avatarUrl &&
@@ -11107,7 +11235,7 @@ app.get('/api/scholar/openalex-proxy', async (req, res) => {
   }
 });
 
-// Live Google Scholar + Official Sources Analyzer Endpoint
+// Live Google Scholar + Official Sources Analyzer Endpoint (24-hour daily cache)
 app.get('/api/scholar/analyze', async (req, res) => {
   const userId = String(req.query.userId || '').trim();
   const queryName = String(req.query.queryName || '').trim();
@@ -11121,10 +11249,17 @@ app.get('/api/scholar/analyze', async (req, res) => {
   }
 
   const cacheKey = `${userId.toLowerCase()}::${queryName.toLowerCase()}`;
-  const cached = profileCache.get(cacheKey);
-  if (!forceRefresh && cached && Date.now() - cached.timestamp < 15 * 60 * 1000) {
-    res.json(cached.data);
-    return;
+  if (!forceRefresh) {
+    const dailyCached = dailyAnalysisCache.getProfile(userId, queryName);
+    if (dailyCached) {
+      res.json(dailyCached.data);
+      return;
+    }
+    const memCached = profileCache.get(cacheKey);
+    if (memCached && Date.now() - memCached.timestamp < PROFILE_FRESH_TTL_MS) {
+      res.json(memCached.data);
+      return;
+    }
   }
 
   try {
@@ -11136,35 +11271,66 @@ app.get('/api/scholar/analyze', async (req, res) => {
       ? (await resolveGoogleScholarIdByName(queryName)) || ''
       : userId;
 
-    const finalResult = await buildLiveResearcherProfile(
-      resolvedId,
-      queryName
-    );
+    if (!forceRefresh && resolvedId) {
+      const resolvedCached = dailyAnalysisCache.getProfile(resolvedId, queryName);
+      if (resolvedCached) {
+        dailyAnalysisCache.setProfile(resolvedCached.data, {
+          requestedUserId: userId || resolvedId,
+          queryName,
+        });
+        res.json(resolvedCached.data);
+        return;
+      }
+    }
+
+    const inflightKey = `${(resolvedId || userId).toLowerCase()}::${queryName.toLowerCase()}:${
+      forceRefresh ? 'refresh' : 'normal'
+    }`;
+    let analysisPromise = inFlightProfileResolves.get(inflightKey);
+    if (!analysisPromise) {
+      analysisPromise = (async () => {
+        try {
+          const built = await buildLiveResearcherProfile(resolvedId, queryName);
+          if (!built) return null;
+          built.profile.publications = enrichAndPrewarmProfileCoAuthors(
+            built.profile.publications || []
+          );
+          dailyAnalysisCache.setProfile(built, {
+            requestedUserId: userId || resolvedId,
+            queryName,
+          });
+          profileCache.set(cacheKey, {
+            timestamp: Date.now(),
+            data: built,
+          });
+          if (built.profile.scholarUserId) {
+            profileCache.set(
+              `${built.profile.scholarUserId.toLowerCase()}::`,
+              {
+                timestamp: Date.now(),
+                data: built,
+              }
+            );
+          }
+          const digest = buildWorksDigestFromProfile(built.profile);
+          if (digest) {
+            void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {});
+          }
+          return built;
+        } finally {
+          inFlightProfileResolves.delete(inflightKey);
+        }
+      })();
+      inFlightProfileResolves.set(inflightKey, analysisPromise);
+    }
+
+    const finalResult = await analysisPromise;
     if (!finalResult) {
       res.status(404).json({
         error:
           'Could not find public publications for that Google Scholar profile.',
       });
       return;
-    }
-
-    finalResult.profile.publications = enrichAndPrewarmProfileCoAuthors(
-      finalResult.profile.publications || []
-    );
-
-    profileCache.set(cacheKey, {
-      timestamp: Date.now(),
-      data: finalResult,
-    });
-    if (finalResult.profile.scholarUserId) {
-      profileCache.set(`${finalResult.profile.scholarUserId.toLowerCase()}::`, {
-        timestamp: Date.now(),
-        data: finalResult,
-      });
-    }
-    const digest = buildWorksDigestFromProfile(finalResult.profile);
-    if (digest) {
-      void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {});
     }
 
     res.json(finalResult);

@@ -1480,7 +1480,8 @@ export function filterAndSortPublications(
  * universities with slightly different IDs or slugs merge into a single entity.
  */
 function getCanonicalUniKey(id?: string, name?: string): string {
-  const cleanName = (name || '')
+  const withoutAcronym = (name || '').replace(/\s*\([A-Z]{2,8}\)\s*/g, ' ');
+  const cleanName = withoutAcronym
     .toLowerCase()
     .replace(/\b(the|of|in|at|and)\b/g, '')
     .replace(/[^a-z0-9]/g, '');
@@ -1839,7 +1840,9 @@ export function aggregateUniversityCollaborations(
       continent: data.meta.continent,
       lat: data.meta.lat,
       lng: data.meta.lng,
-      isHomeInstitution: key === homeKey || Boolean(data.meta.isHomeInstitution),
+      isHomeInstitution: homeKey
+        ? key === homeKey
+        : Boolean(data.meta.isHomeInstitution),
       paperCount: papers.length,
       totalCitations,
       q1PaperCount,

@@ -144,3 +144,118 @@ test('aggregateDepartmentResearcherProfiles deduplicates shared faculty publicat
   assert.equal(dashboard.isOwner, true);
   assert.equal(dashboard.aggregatedProfile.homeCountry, 'Bangladesh');
 });
+
+test('aggregateDepartmentResearcherProfiles marks ONLY the department university as home institution (single orange dot)', async () => {
+  const { aggregateUniversityCollaborations } = await import('./scholarAnalytics');
+  const ulabDept: DepartmentSummary = {
+    ...baseDept,
+    departmentId: 'dept_ulab_eee',
+    departmentName: 'Department of Electrical and Electronic Engineering (EEE)',
+    universityName: 'University of Liberal Arts Bangladesh (ULAB)',
+    country: 'Bangladesh',
+    city: 'Dhaka',
+  };
+
+  const facOnLeave = makeFacultyProfile('facUS', 'Lecturer On Leave', 30, 1, [
+    {
+      id: 'us1',
+      title: 'Photonic Interconnects',
+      year: 2025,
+      citations: 30,
+      venue: 'IEEE Photonics',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      openAccess: true,
+      authorAffiliation: {
+        name: 'Lecturer On Leave',
+        universityId: 'mit-us',
+        universityName: 'Massachusetts Institute of Technology',
+        city: 'Cambridge',
+        country: 'United States',
+        countryCode: 'US',
+        continent: 'North America',
+        lat: 42.36,
+        lng: -71.09,
+        isHomeInstitution: true,
+      },
+      coAuthors: [
+        {
+          name: 'Prof. UK Collaborator',
+          universityId: 'imperial-uk',
+          universityName: 'Imperial College London',
+          city: 'London',
+          country: 'United Kingdom',
+          countryCode: 'GB',
+          continent: 'Europe',
+          lat: 51.49,
+          lng: -0.17,
+          isHomeInstitution: true,
+        },
+        {
+          name: 'Dr. ULAB Colleague',
+          universityId: 'ulab',
+          universityName: 'University of Liberal Arts Bangladesh',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.75,
+          lng: 90.37,
+          isHomeInstitution: true,
+        },
+      ],
+    },
+  ]);
+  facOnLeave.homeUniversityId = 'mit-us';
+  facOnLeave.homeUniversity = 'Massachusetts Institute of Technology';
+  facOnLeave.homeCity = 'Cambridge';
+  facOnLeave.homeCountry = 'United States';
+  facOnLeave.homeLat = 42.36;
+  facOnLeave.homeLng = -71.09;
+
+  const facUlab = makeFacultyProfile('facULAB', 'Prof. ULAB', 50, 2, []);
+  facUlab.homeUniversityId = 'ulab';
+  facUlab.homeUniversity = 'University of Liberal Arts Bangladesh';
+  facUlab.homeCity = 'Dhaka';
+  facUlab.homeCountry = 'Bangladesh';
+  facUlab.homeLat = 23.75;
+  facUlab.homeLng = 90.37;
+
+  const dashboard = aggregateDepartmentResearcherProfiles(
+    ulabDept,
+    [
+      {
+        record: { scholarUserId: 'facUS', departmentId: ulabDept.departmentId, name: 'Lecturer On Leave' },
+        profile: facOnLeave,
+        syncedAt: '2026-12-11T00:00:00.000Z',
+      },
+      {
+        record: { scholarUserId: 'facULAB', departmentId: ulabDept.departmentId, name: 'Prof. ULAB' },
+        profile: facUlab,
+        syncedAt: '2026-12-11T00:00:00.000Z',
+      },
+    ],
+    null
+  );
+
+  const universities = aggregateUniversityCollaborations(
+    dashboard.aggregatedProfile.publications,
+    dashboard.aggregatedProfile
+  );
+  const homeUnis = universities.filter(
+    (u) => u.isHomeInstitution || u.universityId === dashboard.aggregatedProfile.homeUniversityId
+  );
+
+  assert.equal(homeUnis.length, 1);
+  assert.match(homeUnis[0].universityName, /University of Liberal Arts Bangladesh/i);
+  assert.equal(
+    universities.some((u) => /Massachusetts Institute/i.test(u.universityName) && u.isHomeInstitution),
+    false
+  );
+  assert.equal(
+    universities.some((u) => /Imperial College/i.test(u.universityName) && u.isHomeInstitution),
+    false
+  );
+});
+

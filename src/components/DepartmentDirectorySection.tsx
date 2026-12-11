@@ -165,7 +165,7 @@ export const DepartmentDirectorySection: React.FC<
                 type="submit"
                 className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
               >
-                <span>Analyze</span>
+                <span>Search</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -200,26 +200,15 @@ export const DepartmentDirectorySection: React.FC<
               </button>
             </>
           ) : (
-            <>
-              <span className="tabular-nums">
-                {departments.length}{' '}
-                {departments.length === 1
-                  ? 'department registered'
-                  : 'departments registered'}
-              </span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={onCreateDepartment}
-                data-testid="open-create-department-btn"
-                className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
-              >
-                <span>Register your department now</span>
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={onCreateDepartment}
+              data-testid="open-create-department-btn"
+              className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
+            >
+              <span>Register your department now</span>
+              <Plus className="w-3.5 h-3.5" />
+            </button>
           )}
         </div>
 

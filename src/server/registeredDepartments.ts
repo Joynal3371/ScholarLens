@@ -1,5 +1,23 @@
 import type { CreateDepartmentInput } from './departmentStore';
 
+export interface DesignatedDepartmentOwner {
+  universityName: string;
+  departmentName: string;
+  ownerEmail: string;
+  ownerUid: string;
+  ownerName: string;
+}
+
+export const DESIGNATED_DEPARTMENT_OWNERS: DesignatedDepartmentOwner[] = [
+  {
+    universityName: 'University of Liberal Arts Bangladesh (ULAB)',
+    departmentName: 'Department of Electrical and Electronic Engineering (EEE)',
+    ownerEmail: 'mdsaimon3371@gmail.com',
+    ownerUid: 'qyswngTMSoY97qWQNlLLQjVWq7E2',
+    ownerName: 'Joynal Abadin',
+  },
+];
+
 /**
  * Officially pre-registered academic departments sourced directly from verified
  * university faculty directories and live-verified Google Scholar profiles.
@@ -12,8 +30,8 @@ export const PRE_REGISTERED_DEPARTMENTS: CreateDepartmentInput[] = [
     country: 'Bangladesh',
     city: 'Dhaka',
     website: 'https://eee.ulab.edu.bd/people/eee-faculty',
-    ownerUid: 'nxDZBXhKM0WlSyKGD75mQpgWBmm2',
-    ownerName: 'Department of EEE, ULAB',
+    ownerUid: 'qyswngTMSoY97qWQNlLLQjVWq7E2',
+    ownerName: 'Joynal Abadin',
     faculty: [
       {
         scholarUserId: 'be8uiCkAAAAJ',

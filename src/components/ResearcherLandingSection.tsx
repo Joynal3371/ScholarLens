@@ -114,7 +114,7 @@ export const ResearcherLandingSection: React.FC<
                   </>
                 ) : (
                   <>
-                    <span>Analyze</span>
+                    <span>Search</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </>
                 )}

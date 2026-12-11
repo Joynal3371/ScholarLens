@@ -2048,7 +2048,7 @@ export default function App() {
                         <div className="min-w-0 flex-1 pr-2">
                           <div className="text-xs font-semibold text-[#0B1120] truncate flex items-center gap-2">
                             <span className="truncate">{uni.universityName}</span>
-                            {uni.isHomeInstitution && (
+                            {!activeDepartment && uni.isHomeInstitution && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#B45309] text-[10px] font-semibold shrink-0">
                                 Home
                               </span>

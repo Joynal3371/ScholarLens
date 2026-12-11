@@ -314,7 +314,18 @@ export function aggregateDepartmentResearcherProfiles(
         const normalizedCopy: Publication = {
           ...pub,
           id: `${prof.scholarUserId || rec.scholarUserId}__${pub.id}`,
-          coAuthors: [...(pub.coAuthors || [])],
+          ...(pub.authorAffiliation
+            ? {
+                authorAffiliation: {
+                  ...pub.authorAffiliation,
+                  isHomeInstitution: false,
+                },
+              }
+            : {}),
+          coAuthors: (pub.coAuthors || []).map((ca) => ({
+            ...ca,
+            isHomeInstitution: false,
+          })),
         };
         dedupedPublications.push(normalizedCopy);
         if (doiKey) doiIndex.set(doiKey, nextIdx);
@@ -427,22 +438,48 @@ export function aggregateDepartmentResearcherProfiles(
     papersByYear[yr] = count;
   }
 
-  // Pick home university location (prefer matching department universityName)
-  const normDeptUni = department.universityName.toLowerCase().trim();
-  const bestLocation =
-    locationCandidates.find((loc) =>
-      loc.homeUniversity.toLowerCase().includes(normDeptUni) ||
-      normDeptUni.includes(loc.homeUniversity.toLowerCase())
-    ) ||
-    locationCandidates[0] || {
-      homeUniversityId: department.departmentId,
-      homeUniversity: department.universityName,
-      homeCity: department.city || 'Global',
-      homeCountry: department.country || 'Global',
-      homeLat: 20,
-      homeLng: 0,
-      verifiedDomain: department.website || '',
-    };
+  // Strip per-faculty isHomeInstitution flags across all merged publications so ONLY the
+  // department's own university renders as the home institution (single orange map marker)
+  for (const pub of dedupedPublications) {
+    if (pub.authorAffiliation) {
+      pub.authorAffiliation = { ...pub.authorAffiliation, isHomeInstitution: false };
+    }
+    pub.coAuthors = (pub.coAuthors || []).map((ca) => ({
+      ...ca,
+      isHomeInstitution: false,
+    }));
+  }
+
+  // Pick home university location (prefer matching department universityName without borrowing external IDs)
+  const normalizeUniName = (val: string) =>
+    String(val || '')
+      .replace(/\s*\([A-Z]{2,8}\)\s*/g, ' ')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  const normDeptUni = normalizeUniName(department.universityName);
+  const matchedLocation = locationCandidates.find((loc) => {
+    const locNorm = normalizeUniName(loc.homeUniversity);
+    return (
+      Boolean(locNorm && normDeptUni) &&
+      (locNorm.includes(normDeptUni) || normDeptUni.includes(locNorm))
+    );
+  });
+  const fallbackGeo =
+    locationCandidates.find(
+      (loc) =>
+        department.country &&
+        loc.homeCountry.toLowerCase().trim() === department.country.toLowerCase().trim()
+    ) || locationCandidates[0];
+  const bestLocation = matchedLocation || {
+    homeUniversityId: department.departmentId,
+    homeUniversity: department.universityName,
+    homeCity: department.city || fallbackGeo?.homeCity || 'Global',
+    homeCountry: department.country || fallbackGeo?.homeCountry || 'Global',
+    homeLat: fallbackGeo?.homeLat || 20,
+    homeLng: fallbackGeo?.homeLng || 0,
+    verifiedDomain: department.website || '',
+  };
 
   const topFields = Array.from(fieldFrequency.entries())
     .sort((a, b) => b[1] - a[1])

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import {
+  DAILY_CACHE_TTL_MS,
+  DailyAnalysisCache,
+  type CachedProfilePayload,
+} from './dailyAnalysisCache';
+import type { DepartmentDashboardPayload } from '../utils/departmentAnalytics';
+import type { ResearcherProfile } from '../utils/scholarAnalytics';
+
+function makeProfile(id: string, name: string, citations: number): CachedProfilePayload {
+  const profile: ResearcherProfile = {
+    id,
+    scholarUserId: id,
+    scholarUrl: `https://scholar.google.com/citations?user=${id}&hl=en`,
+    name,
+    affiliation: 'University of Liberal Arts Bangladesh (ULAB)',
+    homeUniversityId: 'ulab',
+    homeUniversity: 'University of Liberal Arts Bangladesh (ULAB)',
+    homeCity: 'Dhaka',
+    homeCountry: 'Bangladesh',
+    homeLat: 23.75,
+    homeLng: 90.37,
+    verifiedDomain: 'ulab.edu.bd',
+    fields: ['Electrical Engineering'],
+    officialMetrics: {
+      totalCitations: citations,
+      hIndex: 10,
+      i10Index: 12,
+      citationsByYear: { 2025: 100 },
+      papersByYear: { 2025: 4 },
+    },
+    publications: [],
+  };
+  return { profile, source: 'live-google-scholar' };
+}
+
+function makeDepartmentPayload(
+  departmentId: string,
+  ownerUid: string,
+  citations: number
+): DepartmentDashboardPayload {
+  const agg = makeProfile(departmentId, 'Department of EEE', citations).profile;
+  return {
+    department: {
+      departmentId,
+      departmentName: 'Department of Electrical and Electronic Engineering (EEE)',
+      universityName: 'University of Liberal Arts Bangladesh (ULAB)',
+      country: 'Bangladesh',
+      city: 'Dhaka',
+      ownerUid,
+      ownerName: 'Joynal Abadin',
+      facultyCount: 16,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    aggregatedProfile: agg,
+    facultyAnalytics: [],
+    metrics: {
+      facultyCount: 16,
+      deduplicatedPublications: 120,
+      combinedPublicationsRaw: 140,
+      deduplicatedCitations: citations,
+      facultyCombinedCitations: citations + 50,
+      departmentHIndex: 25,
+      departmentI10Index: 60,
+    },
+    lastUpdatedAt: '2026-01-01T00:00:00.000Z',
+    isOwner: true,
+  };
+}
+
+test('DailyAnalysisCache serves cached researcher profiles for 24h and expires automatically on the next day', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholarlens-cache-'));
+  const cacheFile = path.join(tmpDir, 'daily.json');
+  let clock = Date.UTC(2026, 5, 1, 8, 0, 0);
+
+  const cache = new DailyAnalysisCache({
+    cacheFilePath: cacheFile,
+    ttlMs: DAILY_CACHE_TTL_MS,
+    now: () => clock,
+    persistDebounceMs: 0,
+  });
+
+  const day1Profile = makeProfile('be8uiCkAAAAJ', 'ASM Shihavuddin', 2500);
+  cache.setProfile(day1Profile, {
+    requestedUserId: 'be8uiCkAAAAJ',
+    queryName: 'ASM Shihavuddin',
+  });
+
+  clock += 12 * 60 * 60 * 1000;
+  const hitById = cache.getProfile('be8uiCkAAAAJ');
+  assert.ok(hitById, 'Expected cache hit by Scholar ID within 24 hours');
+  assert.equal(hitById.data.profile.officialMetrics?.totalCitations, 2500);
+
+  const hitByName = cache.getProfile('', 'asm shihavuddin');
+  assert.ok(hitByName, 'Expected cache hit by researcher name within 24 hours');
+  assert.equal(hitByName.data.profile.scholarUserId, 'be8uiCkAAAAJ');
+
+  const reloadedCache = new DailyAnalysisCache({
+    cacheFilePath: cacheFile,
+    ttlMs: DAILY_CACHE_TTL_MS,
+    now: () => clock,
+    persistDebounceMs: 0,
+  });
+  const persistedHit = reloadedCache.getProfile('be8uiCkAAAAJ');
+  assert.ok(persistedHit, 'Expected persisted cache hit after restart within 24 hours');
+
+  clock += 12 * 60 * 60 * 1000 + 1000;
+  assert.equal(cache.getProfile('be8uiCkAAAAJ'), null, 'Expected profile cache to expire after 24 hours');
+  assert.equal(cache.getProfile('', 'asm shihavuddin'), null, 'Expected name alias to expire after 24 hours');
+
+  const day2Profile = makeProfile('be8uiCkAAAAJ', 'ASM Shihavuddin', 2540);
+  cache.setProfile(day2Profile, { requestedUserId: 'be8uiCkAAAAJ' });
+  const day2Hit = cache.getProfile('be8uiCkAAAAJ');
+  assert.ok(day2Hit);
+  assert.equal(day2Hit.data.profile.officialMetrics?.totalCitations, 2540);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('DailyAnalysisCache caches department dashboards for 24h, isolates isOwner per viewer, and invalidates on updates', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholarlens-dept-cache-'));
+  const cacheFile = path.join(tmpDir, 'daily.json');
+  let clock = Date.UTC(2026, 5, 1, 9, 0, 0);
+
+  const cache = new DailyAnalysisCache({
+    cacheFilePath: cacheFile,
+    ttlMs: DAILY_CACHE_TTL_MS,
+    now: () => clock,
+    persistDebounceMs: 0,
+  });
+
+  const deptId = 'dept_ulab_eee';
+  const ownerUid = 'qyswngTMSoY97qWQNlLLQjVWq7E2';
+  cache.setDepartment(deptId, makeDepartmentPayload(deptId, ownerUid, 4800));
+
+  clock += 6 * 60 * 60 * 1000;
+  const ownerHit = cache.getDepartment(deptId, ownerUid);
+  assert.ok(ownerHit);
+  assert.equal(ownerHit.data.isOwner, true);
+  assert.equal(ownerHit.data.metrics.deduplicatedCitations, 4800);
+
+  const guestHit = cache.getDepartment(deptId, null);
+  assert.ok(guestHit);
+  assert.equal(guestHit.data.isOwner, false);
+  const otherUserHit = cache.getDepartment(deptId, 'someone_else_uid');
+  assert.ok(otherUserHit);
+  assert.equal(otherUserHit.data.isOwner, false);
+
+  cache.invalidateDepartment(deptId);
+  assert.equal(cache.getDepartment(deptId, ownerUid), null);
+
+  cache.setDepartment(deptId, makeDepartmentPayload(deptId, ownerUid, 4950));
+  clock += DAILY_CACHE_TTL_MS + 1;
+  assert.equal(cache.getDepartment(deptId, ownerUid), null);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});

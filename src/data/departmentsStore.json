@@ -8,11 +8,11 @@
       "country": "Bangladesh",
       "city": "Dhaka",
       "website": "https://eee.ulab.edu.bd/people/eee-faculty",
-      "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-      "ownerName": "Department of EEE, ULAB",
+      "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+      "ownerName": "Joynal Abadin",
       "facultyCount": 16,
       "createdAt": "2026-12-11T20:36:07.974Z",
-      "updatedAt": "2026-12-11T20:36:07.974Z"
+      "updatedAt": "2026-12-11T21:23:37.694Z"
     }
   },
   "faculty": {
@@ -20,194 +20,210 @@
       "4H9GwRYAAAAJ": {
         "scholarUserId": "4H9GwRYAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Bashirul Azam Biswas",
         "designation": "Lecturer (On Leave)",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Postdoctoral Researcher, Dartmouth College",
+        "avatarUrl": "/api/scholar/avatar?userId=4H9GwRYAAAAJ&name=Bashirul%20Azam%20Biswas",
         "scholarUrl": "https://scholar.google.com/citations?user=4H9GwRYAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "4dV1TGEAAAAJ": {
         "scholarUserId": "4dV1TGEAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Mainul Haque",
         "designation": "Senior Lecturer",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Senior Lecturer, University of Liberal Arts Bangladesh",
+        "avatarUrl": "/api/scholar/avatar?userId=4dV1TGEAAAAJ&name=Mainul%20Haque",
         "scholarUrl": "https://scholar.google.com/citations?user=4dV1TGEAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "D9EGbaMAAAAJ": {
         "scholarUserId": "D9EGbaMAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Atik Jawad",
         "designation": "Senior Lecturer (On Leave)",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Senior Lecturer, Dept. of EEE, ULAB | M.Sc. Engg. and B.Sc. Engg. in EEE, BUET",
+        "avatarUrl": "/api/scholar/avatar?userId=D9EGbaMAAAAJ&name=Atik%20Jawad",
         "scholarUrl": "https://scholar.google.com/citations?user=D9EGbaMAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "G3NPr5EAAAAJ": {
         "scholarUserId": "G3NPr5EAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "Abdullah Md. Zobayer",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "ABDULLAH MD. ZOBAYER",
         "designation": "Lecturer",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Lecturer, ULAB",
+        "avatarUrl": "/api/scholar/avatar?userId=G3NPr5EAAAAJ&name=ABDULLAH%20MD.%20ZOBAYER",
         "scholarUrl": "https://scholar.google.com/citations?user=G3NPr5EAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "aoMPQTUAAAAJ": {
         "scholarUserId": "aoMPQTUAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "Prof. Muhammad Golam Kibria, PhD, SMIEEE",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "Professor Muhammad Golam Kibria, PhD",
         "designation": "Professor & Dean",
-        "affiliation": "School of Science & Engineering, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Dean, SSE and Professor, Dept. of CSE, University of Liberal Arts Bangladesh (ULAB)",
+        "avatarUrl": "/api/scholar/avatar?userId=aoMPQTUAAAAJ&name=Professor%20Muhammad%20Golam%20Kibria%2C%20PhD",
         "scholarUrl": "https://scholar.google.com/citations?user=aoMPQTUAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "bMEGm3wAAAAJ": {
         "scholarUserId": "bMEGm3wAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Md. Imran Hossain",
         "designation": "Lecturer",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Lecturer, University of Liberal Arts Bangladesh",
+        "avatarUrl": "/api/scholar/avatar?userId=bMEGm3wAAAAJ&name=Md.%20Imran%20Hossain",
         "scholarUrl": "https://scholar.google.com/citations?user=bMEGm3wAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "be8uiCkAAAAJ": {
         "scholarUserId": "be8uiCkAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "ASM Shihavuddin, PhD",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "ASM Shihavuddin",
         "designation": "Professor & Head",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Professor and Head, Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "avatarUrl": "/api/scholar/avatar?userId=be8uiCkAAAAJ&name=ASM%20Shihavuddin",
         "scholarUrl": "https://scholar.google.com/citations?user=be8uiCkAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "cvKcdi4AAAAJ": {
         "scholarUserId": "cvKcdi4AAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "A. O. M. Shamsuddoha",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "A O M Shamsuddoha",
         "designation": "Lecturer",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Lecturer, Department of EEE, University of Liberal Arts Bangladesh",
+        "avatarUrl": "/api/scholar/avatar?userId=cvKcdi4AAAAJ&name=A%20O%20M%20Shamsuddoha",
         "scholarUrl": "https://scholar.google.com/citations?user=cvKcdi4AAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "hNV0EuYAAAAJ": {
         "scholarUserId": "hNV0EuYAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Rukhsana Choudhury",
         "designation": "Lecturer (On Leave)",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Lecturer, University of Liberal Arts Bangladesh",
+        "avatarUrl": "/api/scholar/avatar?userId=hNV0EuYAAAAJ&name=Rukhsana%20Choudhury",
         "scholarUrl": "https://scholar.google.com/citations?user=hNV0EuYAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "iiQMAo4AAAAJ": {
         "scholarUserId": "iiQMAo4AAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Faysal Hakim",
         "designation": "Lecturer (On Leave)",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Texas Instruments",
+        "avatarUrl": "/api/scholar/avatar?userId=iiQMAo4AAAAJ&name=Faysal%20Hakim",
         "scholarUrl": "https://scholar.google.com/citations?user=iiQMAo4AAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "j-zfUj8AAAAJ": {
         "scholarUserId": "j-zfUj8AAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "Md. Zesun Ahmed Mia",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "Md Zesun Ahmed Mia",
         "designation": "Lecturer (On Leave)",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "PhD Candidate, EE, Pennsylvania State University",
+        "avatarUrl": "/api/scholar/avatar?userId=j-zfUj8AAAAJ&name=Md%20Zesun%20Ahmed%20Mia",
         "scholarUrl": "https://scholar.google.com/citations?user=j-zfUj8AAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "jPOF1y0AAAAJ": {
         "scholarUserId": "jPOF1y0AAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "Md. Ashraful Haque, PhD",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "Dr.  Md Ashraful Haque",
         "designation": "Associate Professor",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Post Doctoral Researcher, KFUPM, Associate Professor(ULAB). Top 2% Scientist (2026))",
+        "avatarUrl": "/api/scholar/avatar?userId=jPOF1y0AAAAJ&name=Dr.%20%20Md%20Ashraful%20Haque",
         "scholarUrl": "https://scholar.google.com/citations?user=jPOF1y0AAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "kvILV6YAAAAJ": {
         "scholarUserId": "kvILV6YAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Md. Monzurul Haque",
         "designation": "Lecturer",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Islamic University of Technology",
+        "avatarUrl": "/api/scholar/avatar?userId=kvILV6YAAAAJ&name=Md.%20Monzurul%20Haque",
         "scholarUrl": "https://scholar.google.com/citations?user=kvILV6YAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "l_OkK7IAAAAJ": {
         "scholarUserId": "l_OkK7IAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "M.M. Naushad Ali",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "M. M. Naushad  Ali",
         "designation": "Assistant Professor",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Assistant Professor, University of Liberal Arts Bangladesh (ULAB)",
+        "avatarUrl": "/api/scholar/avatar?userId=l_OkK7IAAAAJ&name=M.%20M.%20Naushad%20%20Ali",
         "scholarUrl": "https://scholar.google.com/citations?user=l_OkK7IAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "nDO-aawAAAAJ": {
         "scholarUserId": "nDO-aawAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
-        "name": "Ifat Al Baqee, PhD",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
+        "name": "Dr Ifat Al Baqee",
         "designation": "Associate Professor",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "University of Liberal Arts Bangladesh",
+        "avatarUrl": "/api/scholar/avatar?userId=nDO-aawAAAAJ&name=Dr%20Ifat%20Al%20Baqee",
         "scholarUrl": "https://scholar.google.com/citations?user=nDO-aawAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       },
       "qXST63wAAAAJ": {
         "scholarUserId": "qXST63wAAAAJ",
         "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_rymhg",
-        "ownerUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
+        "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
         "name": "Ashfaque E Alam",
         "designation": "Lecturer (On Leave)",
-        "affiliation": "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
+        "affiliation": "Affiliate Academic, Dept. of Engineering, King's college London",
+        "avatarUrl": "/api/scholar/avatar?userId=qXST63wAAAAJ&name=Ashfaque%20E%20Alam",
         "scholarUrl": "https://scholar.google.com/citations?user=qXST63wAAAAJ&hl=en",
         "addedByUid": "nxDZBXhKM0WlSyKGD75mQpgWBmm2",
         "addedAt": "2026-12-11T20:36:07.974Z",
-        "updatedAt": "2026-12-11T20:36:07.974Z"
+        "updatedAt": "2026-12-11T21:23:37.694Z"
       }
     }
   }

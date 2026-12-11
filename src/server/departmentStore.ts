@@ -733,4 +733,79 @@ export class DepartmentStore {
       this.persistMirrorToDisk();
     }
   }
+
+  async transferDepartmentOwnership(
+    departmentId: string,
+    newOwnerUid: string,
+    newOwnerName?: string
+  ): Promise<DepartmentSummary> {
+    const existing = await this.getDepartment(departmentId);
+    if (!existing) {
+      throw new DepartmentNotFoundError('Department not found.');
+    }
+    const cleanUid = String(newOwnerUid || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 128);
+    if (!cleanUid) {
+      throw new DepartmentValidationError('Valid owner UID is required.');
+    }
+
+    const cleanName = String(newOwnerName || existing.ownerName || 'Department Coordinator')
+      .trim()
+      .slice(0, 160);
+    if (existing.ownerUid === cleanUid && existing.ownerName === cleanName) {
+      return existing;
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingFaculty = existing.faculty || [];
+    const { faculty: _ignoredFaculty, ...existingDeptFields } = existing;
+    const nextDept: DepartmentSummary = {
+      ...existingDeptFields,
+      ownerUid: cleanUid,
+      ownerName: cleanName,
+      facultyCount: existingFaculty.length,
+      updatedAt: nowIso,
+    };
+
+    for (const f of existingFaculty) {
+      await this.deleteFirestoreDoc(
+        `departments/${encodeURIComponent(existing.departmentId)}/faculty/${encodeURIComponent(
+          f.scholarUserId
+        )}`
+      );
+    }
+    await this.deleteFirestoreDoc(`departments/${encodeURIComponent(existing.departmentId)}`);
+
+    await this.upsertFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}`,
+      { ...nextDept }
+    );
+    this.mirror.departments[existing.departmentId] = nextDept;
+    this.mirror.faculty[existing.departmentId] = {};
+
+    const updatedFaculty: DepartmentFacultyRecord[] = [];
+    for (const f of existingFaculty) {
+      const nextFac: DepartmentFacultyRecord = {
+        ...f,
+        departmentId: existing.departmentId,
+        ownerUid: cleanUid,
+        addedByUid: f.addedByUid || cleanUid,
+        updatedAt: nowIso,
+      };
+      await this.upsertFirestoreDoc(
+        `departments/${encodeURIComponent(existing.departmentId)}/faculty/${encodeURIComponent(
+          f.scholarUserId
+        )}`,
+        { ...nextFac }
+      );
+      this.mirror.faculty[existing.departmentId][f.scholarUserId] = nextFac;
+      updatedFaculty.push(nextFac);
+    }
+
+    this.persistMirrorToDisk();
+    return { ...nextDept, faculty: updatedFaculty };
+  }
 }
+
