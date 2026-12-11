@@ -235,23 +235,16 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
         {/* Header + Interactive Proportional Composition Bar */}
         <div className="px-6 pt-5 pb-5 space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <h2 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
-                Journal Quartile &amp; Indexing Distribution
-              </h2>
-              <span className="text-[12px] text-slate-400 tabular-nums">
-                {indexedJournalTotal} ranked journals ·{' '}
-                {stats.portfolioDistribution.Conference.count} conference ·{' '}
-                {stats.portfolioDistribution['Non-Indexed'].count} others
+            <h2 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
+              Journal Quartile &amp; Indexing Distribution
+            </h2>
+            {activeTierObj && (
+              <span className="text-[12px] text-slate-400 tabular-nums transition-opacity duration-150">
+                {`${activeTierObj.label}: ${activeTierObj.percentage}% (${activeTierObj.count} ${
+                  activeTierObj.count === 1 ? 'paper' : 'papers'
+                })`}
               </span>
-            </div>
-            <span className="text-[12px] text-slate-400 tabular-nums transition-opacity duration-150">
-              {activeTierObj
-                ? `${activeTierObj.label}: ${activeTierObj.percentage}% (${activeTierObj.count} ${
-                    activeTierObj.count === 1 ? 'paper' : 'papers'
-                  })`
-                : 'Select any tier to filter publications'}
-            </span>
+            )}
           </div>
 
           {/* Interactive Proportional Segmented Composition Track */}

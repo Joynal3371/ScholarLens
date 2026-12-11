@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   aggregateDepartmentResearcherProfiles,
+  isSameDepartmentIdentity,
   slugifyDepartmentId,
   DepartmentSummary,
 } from './departmentAnalytics';
 import { ResearcherProfile } from './scholarAnalytics';
+import {
+  DepartmentConflictError,
+  DepartmentStore,
+} from '../server/departmentStore';
 
 function makeFacultyProfile(
   scholarUserId: string,
@@ -257,5 +265,125 @@ test('aggregateDepartmentResearcherProfiles marks ONLY the department university
     universities.some((u) => /Imperial College/i.test(u.universityName) && u.isHomeInstitution),
     false
   );
+});
+
+test('isSameDepartmentIdentity detects duplicate department variants while allowing distinct departments', () => {
+  const ulabBase = {
+    universityName: 'University of Liberal Arts Bangladesh',
+    departmentName: 'Department of Electrical and Electronic Engineering',
+  };
+
+  assert.equal(
+    isSameDepartmentIdentity(ulabBase, {
+      universityName: 'University of Liberal Arts Bangladesh (ULAB)',
+      departmentName: 'Department of Electrical and Electronic Engineering (EEE)',
+    }),
+    true
+  );
+  assert.equal(
+    isSameDepartmentIdentity(ulabBase, {
+      universityName: 'ULAB',
+      departmentName: 'Dept. of Electrical & Electronic Engineering',
+    }),
+    true
+  );
+  assert.equal(
+    isSameDepartmentIdentity(ulabBase, {
+      universityName: 'University of Liberal Arts Bangladesh',
+      departmentName: 'Department of EEE',
+    }),
+    true
+  );
+
+  // Different department at same university is allowed
+  assert.equal(
+    isSameDepartmentIdentity(ulabBase, {
+      universityName: 'University of Liberal Arts Bangladesh',
+      departmentName: 'Department of Computer Science and Engineering',
+    }),
+    false
+  );
+
+  // Same department at different university is allowed
+  assert.equal(
+    isSameDepartmentIdentity(ulabBase, {
+      universityName: 'Bangladesh University of Engineering and Technology',
+      departmentName: 'Department of Electrical and Electronic Engineering',
+    }),
+    false
+  );
+
+  // Two distinct multi-word departments sharing a 2-letter initialism do NOT collide
+  assert.equal(
+    isSameDepartmentIdentity(
+      { universityName: 'MIT', departmentName: 'Department of Civil Engineering' },
+      { universityName: 'MIT', departmentName: 'Department of Computer Engineering' }
+    ),
+    false
+  );
+});
+
+test('DepartmentStore blocks duplicate department registration until existing registration is deleted', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dept-store-test-'));
+  const mirrorPath = path.join(tmpDir, 'departments.json');
+  try {
+    const store = new DepartmentStore({
+      firestoreDocBase: 'https://invalid.local/documents',
+      getBridgeToken: async () => null,
+      mirrorFilePath: mirrorPath,
+    });
+
+    const created = await store.createDepartment({
+      universityName: 'University of Liberal Arts Bangladesh',
+      departmentName: 'Department of Electrical and Electronic Engineering',
+      ownerUid: 'owner_ulab',
+      ownerName: 'Joynal Abadin',
+      faculty: [{ scholarUserId: 'be8uiCkAAAAJ', name: 'ASM Shihavuddin' }],
+    });
+
+    // Exact or parenthetical/acronym duplicate must be rejected with 409
+    await assert.rejects(
+      () =>
+        store.createDepartment({
+          universityName: 'University of Liberal Arts Bangladesh (ULAB)',
+          departmentName: 'Department of Electrical and Electronic Engineering (EEE)',
+          ownerUid: 'other_user',
+          ownerName: 'Other User',
+          faculty: [{ scholarUserId: 'be8uiCkAAAAJ', name: 'ASM Shihavuddin' }],
+        }),
+      (err: unknown) => err instanceof DepartmentConflictError && err.statusCode === 409
+    );
+
+    // Different department at the same university succeeds
+    const cse = await store.createDepartment({
+      universityName: 'University of Liberal Arts Bangladesh',
+      departmentName: 'Department of Computer Science and Engineering',
+      ownerUid: 'owner_ulab',
+      ownerName: 'Joynal Abadin',
+      faculty: [{ scholarUserId: 'aoMPQTUAAAAJ', name: 'Prof. Kibria' }],
+    });
+
+    // Renaming another department to collide with EEE is also rejected
+    await assert.rejects(
+      () =>
+        store.updateDepartment(cse.departmentId, 'owner_ulab', {
+          departmentName: 'Dept. of EEE',
+        }),
+      (err: unknown) => err instanceof DepartmentConflictError && err.statusCode === 409
+    );
+
+    // After deleting the original EEE registration, creating EEE again is allowed
+    await store.deleteDepartment(created.departmentId, 'owner_ulab');
+    const recreated = await store.createDepartment({
+      universityName: 'University of Liberal Arts Bangladesh (ULAB)',
+      departmentName: 'Department of Electrical and Electronic Engineering (EEE)',
+      ownerUid: 'owner_ulab',
+      ownerName: 'Joynal Abadin',
+      faculty: [{ scholarUserId: 'be8uiCkAAAAJ', name: 'ASM Shihavuddin' }],
+    });
+    assert.ok(recreated.departmentId);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 

@@ -39,6 +39,7 @@ import {
 } from './src/server/socialStore';
 import { normalizeResearcherKey } from './src/server/feedRanking';
 import {
+  DepartmentConflictError,
   DepartmentForbiddenError,
   DepartmentNotFoundError,
   DepartmentStore,
@@ -49,6 +50,7 @@ import {
   DepartmentDashboardPayload,
   DepartmentSummary,
   FacultyProfileWithMeta,
+  isSameDepartmentIdentity,
 } from './src/utils/departmentAnalytics';
 import {
   DESIGNATED_DEPARTMENT_OWNERS,
@@ -8356,28 +8358,19 @@ async function ensurePreRegisteredDepartments(): Promise<void> {
     const store = getDepartmentStore();
     try {
       const existingDepts = await store.listDepartments();
-      const existingByKey = new Map(
-        existingDepts.map((d) => [
-          `${d.universityName.trim().toLowerCase()}::${d.departmentName
-            .trim()
-            .toLowerCase()}`,
-          d,
-        ])
-      );
       for (const seed of PRE_REGISTERED_DEPARTMENTS) {
-        const key = `${seed.universityName.trim().toLowerCase()}::${seed.departmentName
-          .trim()
-          .toLowerCase()}`;
-        if (!existingByKey.has(key)) {
+        const alreadyExists = existingDepts.some((d) =>
+          isSameDepartmentIdentity(d, seed)
+        );
+        if (!alreadyExists) {
           const created = await store.createDepartment(seed);
-          existingByKey.set(key, created);
+          existingDepts.push(created);
         }
       }
       for (const designated of DESIGNATED_DEPARTMENT_OWNERS) {
-        const key = `${designated.universityName
-          .trim()
-          .toLowerCase()}::${designated.departmentName.trim().toLowerCase()}`;
-        const match = existingByKey.get(key);
+        const match = existingDepts.find((d) =>
+          isSameDepartmentIdentity(d, designated)
+        );
         if (match && match.ownerUid !== designated.ownerUid) {
           await store.transferDepartmentOwnership(
             match.departmentId,
@@ -8405,10 +8398,7 @@ async function syncDesignatedDepartmentOwnership(
   const designated = DESIGNATED_DEPARTMENT_OWNERS.find(
     (entry) =>
       entry.ownerEmail.toLowerCase() === userEmail &&
-      entry.universityName.trim().toLowerCase() ===
-        dept.universityName.trim().toLowerCase() &&
-      entry.departmentName.trim().toLowerCase() ===
-        dept.departmentName.trim().toLowerCase()
+      isSameDepartmentIdentity(entry, dept)
   );
   if (!designated || dept.ownerUid === sessionUser.uid) {
     return dept;
@@ -10203,7 +10193,8 @@ function sendDepartmentError(res: express.Response, err: any) {
   if (
     err instanceof DepartmentValidationError ||
     err instanceof DepartmentForbiddenError ||
-    err instanceof DepartmentNotFoundError
+    err instanceof DepartmentNotFoundError ||
+    err instanceof DepartmentConflictError
   ) {
     res.status(err.statusCode).json({ error: err.message });
     return;
@@ -10394,6 +10385,21 @@ app.post('/api/departments', async (req, res) => {
   }
 
   try {
+    const requestedDepartmentName = String(req.body?.departmentName || '').trim();
+    const requestedUniversityName = String(req.body?.universityName || '').trim();
+    if (requestedDepartmentName.length >= 2 && requestedUniversityName.length >= 2) {
+      const existingDuplicate = await getDepartmentStore().findDuplicateDepartment(
+        requestedUniversityName,
+        requestedDepartmentName
+      );
+      if (existingDuplicate) {
+        res.status(409).json({
+          error: `"${existingDuplicate.departmentName}" at "${existingDuplicate.universityName}" is already registered. Please delete the existing department registration before creating a new one.`,
+        });
+        return;
+      }
+    }
+
     const rawFaculty = Array.isArray(req.body?.faculty) ? req.body.faculty : [];
     const parsedItems: Array<{
       sid: string;
@@ -10525,10 +10531,7 @@ app.get('/api/departments/:departmentId', async (req, res) => {
           DESIGNATED_DEPARTMENT_OWNERS.some(
             (entry) =>
               entry.ownerEmail.toLowerCase() === userEmail &&
-              entry.universityName.trim().toLowerCase() ===
-                fastCached.data.department.universityName.trim().toLowerCase() &&
-              entry.departmentName.trim().toLowerCase() ===
-                fastCached.data.department.departmentName.trim().toLowerCase() &&
+              isSameDepartmentIdentity(entry, fastCached.data.department) &&
               fastCached.data.department.ownerUid !== sessionUser!.uid
           );
 

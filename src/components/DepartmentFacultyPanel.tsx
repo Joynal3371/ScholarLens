@@ -45,7 +45,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
   onInspectFacultyProfile,
   onRequireSignIn,
 }) => {
-  const { department, facultyAnalytics, metrics, isOwner } = dashboard;
+  const { department, facultyAnalytics, isOwner } = dashboard;
 
   const [facultyRows, setFacultyRows] = useState<FacultyRowDraft[]>([
     createBlankRow(),
@@ -221,10 +221,6 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
           <h2 className="font-editorial text-base font-semibold text-[#0B1120]">
             Faculty Members ({facultyAnalytics.length})
           </h2>
-          <span className="text-[11px] font-mono text-slate-500 tabular-nums">
-            {metrics.deduplicatedPublications.toLocaleString()} unique ·{' '}
-            {metrics.combinedPublicationsRaw.toLocaleString()} total publications
-          </span>
         </div>
 
         {isOwner && (

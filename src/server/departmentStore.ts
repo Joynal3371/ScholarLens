@@ -3,6 +3,7 @@ import path from 'path';
 import {
   DepartmentFacultyRecord,
   DepartmentSummary,
+  isSameDepartmentIdentity,
   slugifyDepartmentId,
 } from '../utils/departmentAnalytics';
 import { fromFirestoreFields, toFirestoreValue } from './orcidAuth';
@@ -45,6 +46,10 @@ export class DepartmentForbiddenError extends Error {
 
 export class DepartmentNotFoundError extends Error {
   public readonly statusCode = 404;
+}
+
+export class DepartmentConflictError extends Error {
+  public readonly statusCode = 409;
 }
 
 interface MirrorData {
@@ -238,9 +243,11 @@ export class DepartmentStore {
       departments = remote
         .map((row) => this.mapRawDepartment(row.data, row.id))
         .filter((d) => d.departmentId && d.departmentName && d.universityName);
+      const nextMirror: Record<string, DepartmentSummary> = {};
       for (const d of departments) {
-        this.mirror.departments[d.departmentId] = d;
+        nextMirror[d.departmentId] = d;
       }
+      this.mirror.departments = nextMirror;
       this.persistMirrorToDisk();
     } else {
       departments = Object.values(this.mirror.departments);
@@ -322,6 +329,40 @@ export class DepartmentStore {
     return Object.values(this.mirror.faculty[cleanId] || {});
   }
 
+  async findDuplicateDepartment(
+    universityName: string,
+    departmentName: string,
+    excludeDepartmentId?: string
+  ): Promise<DepartmentSummary | null> {
+    const cleanUni = String(universityName || '').trim();
+    const cleanDept = String(departmentName || '').trim();
+    if (!cleanUni || !cleanDept) return null;
+
+    const remote = await this.listFirestoreCollection('departments');
+    let departments: DepartmentSummary[];
+    if (remote !== 'UNAVAILABLE') {
+      departments = remote
+        .map((row) => this.mapRawDepartment(row.data, row.id))
+        .filter((d) => d.departmentId && d.departmentName && d.universityName);
+      const nextMirror: Record<string, DepartmentSummary> = {};
+      for (const d of departments) {
+        nextMirror[d.departmentId] = d;
+      }
+      this.mirror.departments = nextMirror;
+    } else {
+      departments = Object.values(this.mirror.departments);
+    }
+
+    const candidate = { universityName: cleanUni, departmentName: cleanDept };
+    return (
+      departments.find(
+        (d) =>
+          d.departmentId !== excludeDepartmentId &&
+          isSameDepartmentIdentity(d, candidate)
+      ) || null
+    );
+  }
+
   async createDepartment(input: CreateDepartmentInput): Promise<DepartmentSummary> {
     const departmentName = String(input.departmentName || '').trim().slice(0, 160);
     const universityName = String(input.universityName || '').trim().slice(0, 180);
@@ -348,6 +389,13 @@ export class DepartmentStore {
     }
     if (dedupFaculty.size > 500) {
       throw new DepartmentValidationError('Departments may link up to 500 faculty profiles.');
+    }
+
+    const duplicate = await this.findDuplicateDepartment(universityName, departmentName);
+    if (duplicate) {
+      throw new DepartmentConflictError(
+        `"${duplicate.departmentName}" at "${duplicate.universityName}" is already registered. Please delete the existing department registration before creating a new one.`
+      );
     }
 
     const departmentId = slugifyDepartmentId(universityName, departmentName);
@@ -458,6 +506,17 @@ export class DepartmentStore {
       createdAt: existing.createdAt,
       updatedAt: nowIso,
     };
+
+    const duplicate = await this.findDuplicateDepartment(
+      nextDeptBase.universityName,
+      nextDeptBase.departmentName,
+      existing.departmentId
+    );
+    if (duplicate) {
+      throw new DepartmentConflictError(
+        `"${duplicate.departmentName}" at "${duplicate.universityName}" is already registered. Please delete the existing department registration before renaming to the same department.`
+      );
+    }
 
     await this.upsertFirestoreDoc(
       `departments/${encodeURIComponent(existing.departmentId)}`,

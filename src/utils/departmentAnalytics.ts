@@ -109,6 +109,108 @@ export function slugifyDepartmentId(
   return `dept_${uni}_${dept}_${rand}`.slice(0, 120);
 }
 
+const IDENTITY_STOP_WORDS = new Set([
+  'of',
+  'the',
+  'and',
+  'for',
+  'in',
+  'at',
+  'on',
+  'to',
+  'de',
+  'la',
+  'du',
+]);
+
+interface NormalizedEntityIdentity {
+  base: string;
+  aliases: string[];
+  acronym: string;
+  isSingleToken: boolean;
+}
+
+function normalizeIdentityText(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildEntityIdentity(
+  raw: string,
+  stripDepartmentPrefix: boolean
+): NormalizedEntityIdentity {
+  const input = String(raw || '').trim();
+  const aliases: string[] = [];
+  const withoutParens = input.replace(/\(([^)]+)\)/g, (_match, inner: string) => {
+    const cleanAlias = normalizeIdentityText(inner);
+    if (cleanAlias) aliases.push(cleanAlias);
+    return ' ';
+  });
+
+  let baseRaw = withoutParens.trim() ? withoutParens : input;
+  if (stripDepartmentPrefix) {
+    baseRaw = baseRaw
+      .replace(/^(?:the\s+)?(?:department|dept\.?)\s+of\s+/i, '')
+      .replace(/\s+(?:department|dept\.?)$/i, '');
+  }
+
+  const base = normalizeIdentityText(baseRaw) || normalizeIdentityText(input);
+  const words = base ? base.split(' ').filter(Boolean) : [];
+  const sigWords = words.filter((w) => !IDENTITY_STOP_WORDS.has(w));
+  const acronym =
+    sigWords.length >= 2 ? sigWords.map((w) => w[0]).join('') : '';
+
+  return {
+    base,
+    aliases: Array.from(new Set(aliases)),
+    acronym,
+    isSingleToken: words.length === 1,
+  };
+}
+
+function isSameEntityIdentity(
+  a: NormalizedEntityIdentity,
+  b: NormalizedEntityIdentity
+): boolean {
+  if (!a.base || !b.base) return false;
+  if (a.base === b.base) return true;
+
+  // Match when one side is an explicit parenthetical alias of the other (e.g. "ULAB" vs "University of Liberal Arts Bangladesh (ULAB)")
+  if (a.isSingleToken && a.base.length >= 2 && b.aliases.includes(a.base)) {
+    return true;
+  }
+  if (b.isSingleToken && b.base.length >= 2 && a.aliases.includes(b.base)) {
+    return true;
+  }
+
+  // Match when one side is a >=3-letter acronym matching the other's multi-word initialism (e.g. "EEE" vs "Electrical and Electronic Engineering", "ULAB" vs "University of Liberal Arts Bangladesh")
+  if (a.isSingleToken && a.base.length >= 3 && b.acronym === a.base) {
+    return true;
+  }
+  if (b.isSingleToken && b.base.length >= 3 && a.acronym === b.base) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isSameDepartmentIdentity(
+  a: { universityName: string; departmentName: string },
+  b: { universityName: string; departmentName: string }
+): boolean {
+  const uniA = buildEntityIdentity(a.universityName, false);
+  const uniB = buildEntityIdentity(b.universityName, false);
+  if (!isSameEntityIdentity(uniA, uniB)) return false;
+
+  const deptA = buildEntityIdentity(a.departmentName, true);
+  const deptB = buildEntityIdentity(b.departmentName, true);
+  return isSameEntityIdentity(deptA, deptB);
+}
+
 function normalizeDoiKey(doi?: string): string {
   return String(doi || '')
     .trim()

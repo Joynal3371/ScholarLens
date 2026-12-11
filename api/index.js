@@ -2299,6 +2299,70 @@ function slugifyDepartmentId(universityName, departmentName, suffix) {
   const rand = suffix || Math.random().toString(36).slice(2, 7);
   return `dept_${uni}_${dept}_${rand}`.slice(0, 120);
 }
+var IDENTITY_STOP_WORDS = /* @__PURE__ */ new Set([
+  "of",
+  "the",
+  "and",
+  "for",
+  "in",
+  "at",
+  "on",
+  "to",
+  "de",
+  "la",
+  "du"
+]);
+function normalizeIdentityText(raw) {
+  return String(raw || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function buildEntityIdentity(raw, stripDepartmentPrefix) {
+  const input = String(raw || "").trim();
+  const aliases = [];
+  const withoutParens = input.replace(/\(([^)]+)\)/g, (_match, inner) => {
+    const cleanAlias = normalizeIdentityText(inner);
+    if (cleanAlias) aliases.push(cleanAlias);
+    return " ";
+  });
+  let baseRaw = withoutParens.trim() ? withoutParens : input;
+  if (stripDepartmentPrefix) {
+    baseRaw = baseRaw.replace(/^(?:the\s+)?(?:department|dept\.?)\s+of\s+/i, "").replace(/\s+(?:department|dept\.?)$/i, "");
+  }
+  const base = normalizeIdentityText(baseRaw) || normalizeIdentityText(input);
+  const words = base ? base.split(" ").filter(Boolean) : [];
+  const sigWords = words.filter((w) => !IDENTITY_STOP_WORDS.has(w));
+  const acronym = sigWords.length >= 2 ? sigWords.map((w) => w[0]).join("") : "";
+  return {
+    base,
+    aliases: Array.from(new Set(aliases)),
+    acronym,
+    isSingleToken: words.length === 1
+  };
+}
+function isSameEntityIdentity(a, b) {
+  if (!a.base || !b.base) return false;
+  if (a.base === b.base) return true;
+  if (a.isSingleToken && a.base.length >= 2 && b.aliases.includes(a.base)) {
+    return true;
+  }
+  if (b.isSingleToken && b.base.length >= 2 && a.aliases.includes(b.base)) {
+    return true;
+  }
+  if (a.isSingleToken && a.base.length >= 3 && b.acronym === a.base) {
+    return true;
+  }
+  if (b.isSingleToken && b.base.length >= 3 && a.acronym === b.base) {
+    return true;
+  }
+  return false;
+}
+function isSameDepartmentIdentity(a, b) {
+  const uniA = buildEntityIdentity(a.universityName, false);
+  const uniB = buildEntityIdentity(b.universityName, false);
+  if (!isSameEntityIdentity(uniA, uniB)) return false;
+  const deptA = buildEntityIdentity(a.departmentName, true);
+  const deptB = buildEntityIdentity(b.departmentName, true);
+  return isSameEntityIdentity(deptA, deptB);
+}
 function normalizeDoiKey(doi) {
   return String(doi || "").trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/\s+/g, "");
 }
@@ -2621,6 +2685,12 @@ var DepartmentNotFoundError = class extends Error {
     this.statusCode = 404;
   }
 };
+var DepartmentConflictError = class extends Error {
+  constructor() {
+    super(...arguments);
+    this.statusCode = 409;
+  }
+};
 var DepartmentStore = class {
   constructor(options) {
     this.mirror = { departments: {}, faculty: {} };
@@ -2775,9 +2845,11 @@ var DepartmentStore = class {
     let departments;
     if (remote !== "UNAVAILABLE") {
       departments = remote.map((row) => this.mapRawDepartment(row.data, row.id)).filter((d) => d.departmentId && d.departmentName && d.universityName);
+      const nextMirror = {};
       for (const d of departments) {
-        this.mirror.departments[d.departmentId] = d;
+        nextMirror[d.departmentId] = d;
       }
+      this.mirror.departments = nextMirror;
       this.persistMirrorToDisk();
     } else {
       departments = Object.values(this.mirror.departments);
@@ -2842,6 +2914,27 @@ var DepartmentStore = class {
     }
     return Object.values(this.mirror.faculty[cleanId] || {});
   }
+  async findDuplicateDepartment(universityName, departmentName, excludeDepartmentId) {
+    const cleanUni = String(universityName || "").trim();
+    const cleanDept = String(departmentName || "").trim();
+    if (!cleanUni || !cleanDept) return null;
+    const remote = await this.listFirestoreCollection("departments");
+    let departments;
+    if (remote !== "UNAVAILABLE") {
+      departments = remote.map((row) => this.mapRawDepartment(row.data, row.id)).filter((d) => d.departmentId && d.departmentName && d.universityName);
+      const nextMirror = {};
+      for (const d of departments) {
+        nextMirror[d.departmentId] = d;
+      }
+      this.mirror.departments = nextMirror;
+    } else {
+      departments = Object.values(this.mirror.departments);
+    }
+    const candidate = { universityName: cleanUni, departmentName: cleanDept };
+    return departments.find(
+      (d) => d.departmentId !== excludeDepartmentId && isSameDepartmentIdentity(d, candidate)
+    ) || null;
+  }
   async createDepartment(input) {
     const departmentName = String(input.departmentName || "").trim().slice(0, 160);
     const universityName = String(input.universityName || "").trim().slice(0, 180);
@@ -2866,6 +2959,12 @@ var DepartmentStore = class {
     }
     if (dedupFaculty.size > 500) {
       throw new DepartmentValidationError("Departments may link up to 500 faculty profiles.");
+    }
+    const duplicate = await this.findDuplicateDepartment(universityName, departmentName);
+    if (duplicate) {
+      throw new DepartmentConflictError(
+        `"${duplicate.departmentName}" at "${duplicate.universityName}" is already registered. Please delete the existing department registration before creating a new one.`
+      );
     }
     const departmentId = slugifyDepartmentId(universityName, departmentName);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
@@ -2937,6 +3036,16 @@ var DepartmentStore = class {
       createdAt: existing.createdAt,
       updatedAt: nowIso
     };
+    const duplicate = await this.findDuplicateDepartment(
+      nextDeptBase.universityName,
+      nextDeptBase.departmentName,
+      existing.departmentId
+    );
+    if (duplicate) {
+      throw new DepartmentConflictError(
+        `"${duplicate.departmentName}" at "${duplicate.universityName}" is already registered. Please delete the existing department registration before renaming to the same department.`
+      );
+    }
     await this.upsertFirestoreDoc(
       `departments/${encodeURIComponent(existing.departmentId)}`,
       { ...nextDeptBase }
@@ -3208,139 +3317,14 @@ var DepartmentStore = class {
 // src/server/registeredDepartments.ts
 var DESIGNATED_DEPARTMENT_OWNERS = [
   {
-    universityName: "University of Liberal Arts Bangladesh (ULAB)",
-    departmentName: "Department of Electrical and Electronic Engineering (EEE)",
+    universityName: "University of Liberal Arts Bangladesh",
+    departmentName: "Department of Electrical and Electronic Engineering",
     ownerEmail: "mdsaimon3371@gmail.com",
     ownerUid: "qyswngTMSoY97qWQNlLLQjVWq7E2",
     ownerName: "Joynal Abadin"
   }
 ];
-var PRE_REGISTERED_DEPARTMENTS = [
-  {
-    departmentName: "Department of Electrical and Electronic Engineering (EEE)",
-    universityName: "University of Liberal Arts Bangladesh (ULAB)",
-    logoUrl: "https://eee.ulab.edu.bd/sites/all/themes/sloth/img/ulab-logo-new-1.svg",
-    country: "Bangladesh",
-    city: "Dhaka",
-    website: "https://eee.ulab.edu.bd/people/eee-faculty",
-    ownerUid: "qyswngTMSoY97qWQNlLLQjVWq7E2",
-    ownerName: "Joynal Abadin",
-    faculty: [
-      {
-        scholarUserId: "be8uiCkAAAAJ",
-        name: "ASM Shihavuddin, PhD",
-        designation: "Professor & Head",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=be8uiCkAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "aoMPQTUAAAAJ",
-        name: "Prof. Muhammad Golam Kibria, PhD, SMIEEE",
-        designation: "Professor & Dean",
-        affiliation: "School of Science & Engineering, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=aoMPQTUAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "nDO-aawAAAAJ",
-        name: "Ifat Al Baqee, PhD",
-        designation: "Associate Professor",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=nDO-aawAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "jPOF1y0AAAAJ",
-        name: "Md. Ashraful Haque, PhD",
-        designation: "Associate Professor",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=jPOF1y0AAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "l_OkK7IAAAAJ",
-        name: "M.M. Naushad Ali",
-        designation: "Assistant Professor",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=l_OkK7IAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "4dV1TGEAAAAJ",
-        name: "Mainul Haque",
-        designation: "Senior Lecturer",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=4dV1TGEAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "cvKcdi4AAAAJ",
-        name: "A. O. M. Shamsuddoha",
-        designation: "Lecturer",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=cvKcdi4AAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "hNV0EuYAAAAJ",
-        name: "Rukhsana Choudhury",
-        designation: "Lecturer (On Leave)",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=hNV0EuYAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "G3NPr5EAAAAJ",
-        name: "Abdullah Md. Zobayer",
-        designation: "Lecturer",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=G3NPr5EAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "kvILV6YAAAAJ",
-        name: "Md. Monzurul Haque",
-        designation: "Lecturer",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=kvILV6YAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "bMEGm3wAAAAJ",
-        name: "Md. Imran Hossain",
-        designation: "Lecturer",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=bMEGm3wAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "D9EGbaMAAAAJ",
-        name: "Atik Jawad",
-        designation: "Senior Lecturer (On Leave)",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=D9EGbaMAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "j-zfUj8AAAAJ",
-        name: "Md. Zesun Ahmed Mia",
-        designation: "Lecturer (On Leave)",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=j-zfUj8AAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "4H9GwRYAAAAJ",
-        name: "Bashirul Azam Biswas",
-        designation: "Lecturer (On Leave)",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=4H9GwRYAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "qXST63wAAAAJ",
-        name: "Ashfaque E Alam",
-        designation: "Lecturer (On Leave)",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=qXST63wAAAAJ&hl=en"
-      },
-      {
-        scholarUserId: "iiQMAo4AAAAJ",
-        name: "Faysal Hakim",
-        designation: "Lecturer (On Leave)",
-        affiliation: "Department of EEE, University of Liberal Arts Bangladesh (ULAB)",
-        scholarUrl: "https://scholar.google.com/citations?user=iiQMAo4AAAAJ&hl=en"
-      }
-    ]
-  }
-];
+var PRE_REGISTERED_DEPARTMENTS = [];
 
 // src/server/dailyAnalysisCache.ts
 import fs3 from "fs";
@@ -11760,22 +11744,19 @@ async function ensurePreRegisteredDepartments() {
     const store = getDepartmentStore();
     try {
       const existingDepts = await store.listDepartments();
-      const existingByKey = new Map(
-        existingDepts.map((d) => [
-          `${d.universityName.trim().toLowerCase()}::${d.departmentName.trim().toLowerCase()}`,
-          d
-        ])
-      );
       for (const seed of PRE_REGISTERED_DEPARTMENTS) {
-        const key = `${seed.universityName.trim().toLowerCase()}::${seed.departmentName.trim().toLowerCase()}`;
-        if (!existingByKey.has(key)) {
+        const alreadyExists = existingDepts.some(
+          (d) => isSameDepartmentIdentity(d, seed)
+        );
+        if (!alreadyExists) {
           const created = await store.createDepartment(seed);
-          existingByKey.set(key, created);
+          existingDepts.push(created);
         }
       }
       for (const designated of DESIGNATED_DEPARTMENT_OWNERS) {
-        const key = `${designated.universityName.trim().toLowerCase()}::${designated.departmentName.trim().toLowerCase()}`;
-        const match = existingByKey.get(key);
+        const match = existingDepts.find(
+          (d) => isSameDepartmentIdentity(d, designated)
+        );
         if (match && match.ownerUid !== designated.ownerUid) {
           await store.transferDepartmentOwnership(
             match.departmentId,
@@ -11796,7 +11777,7 @@ async function syncDesignatedDepartmentOwnership(dept, sessionUser) {
   const userEmail = String(sessionUser.emailOrId || "").trim().toLowerCase();
   if (!userEmail) return dept;
   const designated = DESIGNATED_DEPARTMENT_OWNERS.find(
-    (entry) => entry.ownerEmail.toLowerCase() === userEmail && entry.universityName.trim().toLowerCase() === dept.universityName.trim().toLowerCase() && entry.departmentName.trim().toLowerCase() === dept.departmentName.trim().toLowerCase()
+    (entry) => entry.ownerEmail.toLowerCase() === userEmail && isSameDepartmentIdentity(entry, dept)
   );
   if (!designated || dept.ownerUid === sessionUser.uid) {
     return dept;
@@ -13215,7 +13196,7 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
   };
 }
 function sendDepartmentError(res, err) {
-  if (err instanceof DepartmentValidationError || err instanceof DepartmentForbiddenError || err instanceof DepartmentNotFoundError) {
+  if (err instanceof DepartmentValidationError || err instanceof DepartmentForbiddenError || err instanceof DepartmentNotFoundError || err instanceof DepartmentConflictError) {
     res.status(err.statusCode).json({ error: err.message });
     return;
   }
@@ -13364,6 +13345,20 @@ app.post("/api/departments", async (req, res) => {
     return;
   }
   try {
+    const requestedDepartmentName = String(req.body?.departmentName || "").trim();
+    const requestedUniversityName = String(req.body?.universityName || "").trim();
+    if (requestedDepartmentName.length >= 2 && requestedUniversityName.length >= 2) {
+      const existingDuplicate = await getDepartmentStore().findDuplicateDepartment(
+        requestedUniversityName,
+        requestedDepartmentName
+      );
+      if (existingDuplicate) {
+        res.status(409).json({
+          error: `"${existingDuplicate.departmentName}" at "${existingDuplicate.universityName}" is already registered. Please delete the existing department registration before creating a new one.`
+        });
+        return;
+      }
+    }
     const rawFaculty = Array.isArray(req.body?.faculty) ? req.body.faculty : [];
     const parsedItems = [];
     const seenIds = /* @__PURE__ */ new Set();
@@ -13448,7 +13443,7 @@ app.get("/api/departments/:departmentId", async (req, res) => {
         const sessionUser2 = hasAuthCredentials ? await verifySessionUserFromRequest(req) : null;
         const userEmail = String(sessionUser2?.emailOrId || "").trim().toLowerCase();
         const needsDesignatedSync = Boolean(sessionUser2 && userEmail) && DESIGNATED_DEPARTMENT_OWNERS.some(
-          (entry) => entry.ownerEmail.toLowerCase() === userEmail && entry.universityName.trim().toLowerCase() === fastCached.data.department.universityName.trim().toLowerCase() && entry.departmentName.trim().toLowerCase() === fastCached.data.department.departmentName.trim().toLowerCase() && fastCached.data.department.ownerUid !== sessionUser2.uid
+          (entry) => entry.ownerEmail.toLowerCase() === userEmail && isSameDepartmentIdentity(entry, fastCached.data.department) && fastCached.data.department.ownerUid !== sessionUser2.uid
         );
         if (!needsDesignatedSync) {
           const viewerDashboard = dailyAnalysisCache.getDepartment(

@@ -198,9 +198,6 @@ export const FlatWorldCollaborationMap: React.FC<
         <h2 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
           Global Collaboration Map
         </h2>
-        <span className="text-xs font-mono text-slate-400 tabular-nums">
-          {universities.length} institutions · {collaboratingCountryNames.size} nations
-        </span>
       </div>
       <div
         id="chart-collaboration-globe-flat-overview"
