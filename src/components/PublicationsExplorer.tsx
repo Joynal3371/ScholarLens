@@ -127,7 +127,7 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
               e.stopPropagation();
               onSelect('All');
             }}
-            className="text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
+            className="text-[10px] text-[#1E3A8A] hover:text-[#0B1120] font-semibold cursor-pointer"
           >
             Clear
           </button>
@@ -142,8 +142,8 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
         }}
         className={`w-full px-2.5 py-1.5 text-xs bg-white border rounded-lg flex items-center justify-between gap-1.5 transition-colors cursor-pointer text-left ${
           selectedValue !== 'All'
-            ? 'border-blue-600 text-blue-900 bg-blue-50/40 font-medium ring-1 ring-blue-600/20'
-            : 'border-slate-200 text-slate-800 hover:border-slate-300'
+            ? 'border-[#1E3A8A] text-[#0B1120] bg-[#EFF4FF]/70 font-medium ring-1 ring-[#1E3A8A]/20'
+            : 'border-[#DCE3EE] text-[#0B1120] hover:border-[#B9C5D8]'
         }`}
       >
         <span className="truncate">{displayLabel}</span>
@@ -151,9 +151,9 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
       </button>
 
       {isOpen && (
-        <div className="absolute top-full left-0 mt-1 w-72 sm:w-80 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden text-xs">
+        <div className="absolute top-full left-0 mt-1 w-72 sm:w-80 bg-white border border-[#DCE3EE] rounded-xl shadow-xl z-50 overflow-hidden text-xs">
           {/* Real-time search input */}
-          <div className="p-2 border-b border-slate-100 bg-slate-50/80">
+          <div className="p-2 border-b border-[#EAEFF6] bg-[#FAFBFD]">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -162,7 +162,7 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={searchPlaceholder}
-                className="w-full pl-8 pr-7 py-1 text-xs bg-white border border-slate-200 rounded-md text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+                className="w-full pl-8 pr-7 py-1 text-xs bg-white border border-[#DCE3EE] rounded-md text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A]"
               />
               {searchQuery && (
                 <button
@@ -177,7 +177,7 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
           </div>
 
           {/* Options list narrows down smoothly as user types */}
-          <div className="max-h-56 overflow-y-auto divide-y divide-slate-50 p-1">
+          <div className="max-h-56 overflow-y-auto divide-y divide-[#F3F6FA] p-1">
             {!searchQuery && (
               <button
                 type="button"
@@ -187,8 +187,8 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
                 }}
                 className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between transition-colors cursor-pointer ${
                   selectedValue === 'All'
-                    ? 'bg-blue-50 font-semibold text-blue-700'
-                    : 'text-slate-700 hover:bg-slate-50'
+                    ? 'bg-[#EFF4FF] font-semibold text-[#1E3A8A]'
+                    : 'text-slate-700 hover:bg-[#F5F7FA]'
                 }`}
               >
                 <span>{allOptionLabel}</span>
@@ -210,8 +210,8 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
                   }}
                   className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-blue-50 font-semibold text-blue-700'
-                      : 'text-slate-800 hover:bg-slate-50'
+                      ? 'bg-[#EFF4FF] font-semibold text-[#1E3A8A]'
+                      : 'text-[#0B1120] hover:bg-[#F5F7FA]'
                   }`}
                 >
                   <div className="min-w-0">
@@ -314,10 +314,10 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
     <section
       id="publications"
       aria-label="Publications Explorer"
-      className="scroll-mt-20 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs"
+      className="scroll-mt-20 surface-card rounded-2xl overflow-hidden"
     >
       {/* Top Search & Filter Toggle Bar */}
-      <div className="p-3.5 sm:p-4 bg-slate-50/80 border-b border-slate-200">
+      <div className="p-4 sm:p-5 bg-[#FAFBFD] border-b border-[#E2E7F0]">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           {/* Main Title/Venue/Co-Author Search */}
           <div className="relative flex-1">
@@ -334,7 +334,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
               }
               placeholder="Search publication title, venue, or co-author..."
               aria-label="Search publication title, venue, or co-author"
-              className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600/20"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15 transition-colors"
             />
           </div>
 
@@ -343,7 +343,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset Criteria</span>
@@ -357,14 +357,14 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
               aria-expanded={isFiltersOpen}
               className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-all cursor-pointer whitespace-nowrap ${
                 isFiltersOpen || activeFiltersCount > 0
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  ? 'bg-[#0B1120] text-white border-[#0B1120] shadow-xs'
+                  : 'bg-white text-slate-700 border-[#DCE3EE] hover:bg-[#F5F7FA] hover:text-[#0B1120]'
               }`}
             >
               <FilterIcon className="w-3.5 h-3.5" />
               <span>Filter</span>
               {activeFiltersCount > 0 && (
-                <span className="px-1.5 py-0.2 bg-white/25 text-white rounded-full text-[10px] font-bold font-mono">
+                <span className="px-1.5 py-0.2 bg-white/20 text-white rounded-full text-[10px] font-bold font-mono">
                   {activeFiltersCount}
                 </span>
               )}
@@ -386,7 +386,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                 }))
               }
               aria-label="Sort publications by"
-              className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600 cursor-pointer"
+              className="px-3 py-2 text-xs font-medium bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] focus:outline-none focus:border-[#1E3A8A] cursor-pointer"
             >
               <option value="citations-desc">Citations: High to Low</option>
               <option value="citations-asc">Citations: Low to High</option>
@@ -402,7 +402,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
 
         {/* Collapsible Complete Filter Panel */}
         {isFiltersOpen && (
-          <div className="mt-3.5 pt-3.5 border-t border-slate-200 space-y-3.5 animate-in fade-in duration-150">
+          <div className="mt-4 pt-4 border-t border-[#E2E7F0] space-y-3.5 animate-in fade-in duration-150">
             {/* Row 1: Searchable Select Comboboxes for University, Co-Author, and Country */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <SearchableSelect
@@ -465,7 +465,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
             </div>
 
             {/* Row 2: Quartiles, Publication Types, and Year Range */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end pt-2 border-t border-slate-200/70">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end pt-3 border-t border-[#EAEFF6]">
               <div className="lg:col-span-4">
                 <span className="block text-xs font-semibold text-slate-700 mb-1">
                   Journal Quartile
@@ -481,8 +481,8 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                         aria-pressed={active}
                         className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           active
-                            ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                            ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                            : 'bg-white text-slate-700 border-[#DCE3EE] hover:bg-[#F5F7FA]'
                         }`}
                       >
                         {q}
@@ -507,8 +507,8 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                         aria-pressed={active}
                         className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           active
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                            ? 'bg-[#0B1120] text-white border-[#0B1120]'
+                            : 'bg-white text-slate-700 border-[#DCE3EE] hover:bg-[#F5F7FA]'
                         }`}
                       >
                         {t}
@@ -535,7 +535,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                     }
                     placeholder="From"
                     aria-label="From Year"
-                    className="w-full px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600 tabular-nums"
+                    className="w-full px-2.5 py-1 text-xs font-mono bg-white border border-[#DCE3EE] rounded-md text-[#0B1120] focus:outline-none focus:border-[#1E3A8A] tabular-nums"
                   />
                   <input
                     id="max-year-input"
@@ -549,14 +549,14 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                     }
                     placeholder="To"
                     aria-label="To Year"
-                    className="w-full px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600 tabular-nums"
+                    className="w-full px-2.5 py-1 text-xs font-mono bg-white border border-[#DCE3EE] rounded-md text-[#0B1120] focus:outline-none focus:border-[#1E3A8A] tabular-nums"
                   />
                 </div>
               </div>
             </div>
 
             {/* Row 3: Custom Impact Factor Range Filter */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-2 border-t border-slate-200/70">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-3 border-t border-[#EAEFF6]">
               <div className="md:col-span-6 lg:col-span-5">
                 <div className="flex items-center justify-between mb-1">
                   <span className="block text-xs font-semibold text-slate-700">
@@ -573,7 +573,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                           maxImpactFactor: '',
                         }))
                       }
-                      className="text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
+                      className="text-[10px] text-[#1E3A8A] hover:text-[#0B1120] font-semibold cursor-pointer"
                     >
                       Clear IF Filter
                     </button>
@@ -594,7 +594,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                     }
                     placeholder="Min IF (e.g. 2.5)"
                     aria-label="Minimum Impact Factor"
-                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 tabular-nums"
+                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] tabular-nums"
                   />
                   <input
                     id="max-if-input"
@@ -610,14 +610,14 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                     }
                     placeholder="Max IF (e.g. 15.0)"
                     aria-label="Maximum Impact Factor"
-                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 tabular-nums"
+                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] tabular-nums"
                   />
                 </div>
               </div>
             </div>
 
             {/* Row 4: Citations, Authorship Role, and Open Access */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-2 border-t border-slate-200/70">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-3 border-t border-[#EAEFF6]">
               <div className="md:col-span-6">
                 <span className="block text-xs font-semibold text-slate-700 mb-1">
                   Citation Count Range
@@ -636,7 +636,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                     }
                     placeholder="Min citations"
                     aria-label="Minimum Citations"
-                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 tabular-nums"
+                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] tabular-nums"
                   />
                   <input
                     id="max-citations-input"
@@ -651,7 +651,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                     }
                     placeholder="Max citations"
                     aria-label="Maximum Citations"
-                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 tabular-nums"
+                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] tabular-nums"
                   />
                 </div>
               </div>
@@ -672,7 +672,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                       authorshipRole: e.target.value as 'All' | AuthorshipRole,
                     }))
                   }
-                  className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600 cursor-pointer"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] focus:outline-none focus:border-[#1E3A8A] cursor-pointer"
                 >
                   <option value="All">All Roles</option>
                   <option value="First Author">First Author</option>
@@ -692,7 +692,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                         openAccessOnly: e.target.checked,
                       }))
                     }
-                    className="w-4 h-4 rounded border-slate-300 text-blue-600"
+                    className="w-4 h-4 rounded border-[#CBD5E1] text-[#1E3A8A] accent-[#1E3A8A]"
                   />
                   <span>Open Access Only</span>
                 </label>
@@ -706,40 +706,40 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
       {filteredPublications.length > 0 ? (
         <div className="overflow-x-auto max-h-[calc(100vh-230px)] overflow-y-auto">
           <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 shadow-2xs">
-              <tr className="bg-slate-50 text-[11px] font-semibold text-slate-600">
-                <th className="py-2.5 pl-6 pr-3 bg-slate-50">Publication &amp; Co-Authors</th>
-                <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Venue</th>
-                <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Type</th>
-                <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Quartile</th>
-                <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Impact Factor</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap bg-slate-50">Year</th>
-                <th className="py-2.5 pl-3 pr-6 text-right whitespace-nowrap bg-slate-50">
+            <thead className="sticky top-0 z-20 bg-[#FAFBFD] border-b border-[#E2E7F0]">
+              <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
+                <th className="py-3 pl-6 pr-3 bg-[#FAFBFD]">Publication &amp; Co-Authors</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD]">Venue</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD]">Type</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD]">Quartile</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD]">Impact Factor</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD]">Year</th>
+                <th className="py-3 pl-3 pr-6 text-right whitespace-nowrap bg-[#FAFBFD]">
                   Citations
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 text-xs">
+            <tbody className="divide-y divide-[#F0F3F8] text-xs">
               {filteredPublications.map((pub) => {
                 const cat = getPublicationPortfolioCategory(pub);
                 return (
                   <tr
                     key={pub.id}
-                    className="hover:bg-slate-50/80 transition-colors"
+                    className="hover:bg-[#F5F8FD] transition-colors"
                   >
-                    <td className="py-3 pl-4 sm:pl-6 pr-3 max-w-xl">
-                      <div className="font-semibold text-slate-900 text-sm">
+                    <td className="py-3.5 pl-4 sm:pl-6 pr-3 max-w-xl">
+                      <div className="font-semibold text-[#0B1120] text-sm leading-snug">
                         <a
                           href={getPublicationUrl(pub)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="hover:text-blue-600 hover:underline inline-flex items-start gap-1.5 group"
+                          className="hover:text-[#1E3A8A] hover:underline inline-flex items-start gap-1.5 group transition-colors"
                         >
                           <span>{pub.title}</span>
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400 group-hover:text-blue-600" />
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400 group-hover:text-[#1E3A8A]" />
                         </a>
                       </div>
-                      <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                      <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-1.5">
                         {pub.coAuthors.map((ca, idx) => (
                           <React.Fragment key={`${pub.id}-${ca.name}-${idx}`}>
                             <button
@@ -750,7 +750,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                                   : onInspectUniversityOnGlobe(ca.universityId)
                               }
                               title={`View ${ca.name} in ScholarLens`}
-                              className="hover:text-blue-700 hover:underline transition-colors cursor-pointer"
+                              className="hover:text-[#1E3A8A] hover:underline transition-colors cursor-pointer"
                             >
                               {ca.name} ({ca.universityName})
                             </button>
@@ -762,38 +762,38 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                       </div>
                     </td>
 
-                    <td className="py-3 px-3 align-top text-slate-700 max-w-[210px] truncate">
+                    <td className="py-3.5 px-3 align-top text-slate-700 max-w-[210px] truncate">
                       {pub.venue}
                     </td>
 
-                    <td className="py-3 px-3 align-top whitespace-nowrap text-slate-600">
+                    <td className="py-3.5 px-3 align-top whitespace-nowrap text-slate-600">
                       {pub.type}
                     </td>
 
-                    <td className="py-3 px-3 align-top whitespace-nowrap font-mono font-bold">
+                    <td className="py-3.5 px-3 align-top whitespace-nowrap font-mono font-bold">
                       <span
                         className={
                           cat === 'Q1'
-                            ? 'text-blue-700'
+                            ? 'text-[#1E40AF]'
                             : cat === 'Q2'
-                            ? 'text-emerald-700'
+                            ? 'text-[#0F766E]'
                             : cat === 'Q3'
-                            ? 'text-amber-700'
+                            ? 'text-[#C27803]'
                             : cat === 'Q4'
-                            ? 'text-rose-700'
+                            ? 'text-[#BE123C]'
                             : cat === 'Conference'
-                            ? 'text-purple-700'
-                            : 'text-slate-700'
+                            ? 'text-[#4338CA]'
+                            : 'text-[#64748B]'
                         }
                       >
                         {cat === 'Non-Indexed' ? 'Others' : cat}
                       </span>
                     </td>
 
-                    <td className="py-3 px-3 align-top whitespace-nowrap font-mono">
+                    <td className="py-3.5 px-3 align-top whitespace-nowrap font-mono">
                       {pub.impactFactor !== undefined &&
                       pub.impactFactor !== null ? (
-                        <span className="text-slate-700 font-semibold tabular-nums">
+                        <span className="text-[#0B1120] font-semibold tabular-nums">
                           {pub.impactFactor.toFixed(1)}
                         </span>
                       ) : (
@@ -801,11 +801,11 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                       )}
                     </td>
 
-                    <td className="py-3 px-3 align-top text-right whitespace-nowrap font-mono text-slate-700 tabular-nums">
+                    <td className="py-3.5 px-3 align-top text-right whitespace-nowrap font-mono text-slate-600 tabular-nums">
                       {pub.year > 0 ? pub.year : '—'}
                     </td>
 
-                    <td className="py-3 pl-3 pr-4 sm:pr-6 align-top text-right whitespace-nowrap font-mono font-bold text-slate-900 text-sm tabular-nums">
+                    <td className="py-3.5 pl-3 pr-4 sm:pr-6 align-top text-right whitespace-nowrap font-mono font-bold text-[#0B1120] text-sm tabular-nums">
                       {pub.citations.toLocaleString()}
                     </td>
                   </tr>
@@ -815,14 +815,14 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
           </table>
         </div>
       ) : (
-        <div className="py-10 px-6 text-center">
-          <p className="text-sm font-medium text-slate-800">
+        <div className="py-12 px-6 text-center">
+          <p className="text-sm font-semibold text-[#0B1120]">
             No publications match your active filter criteria.
           </p>
           <button
             type="button"
             onClick={resetFilters}
-            className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+            className="mt-3.5 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-lg transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset All Filters</span>

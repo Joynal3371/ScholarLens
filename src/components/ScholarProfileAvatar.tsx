@@ -85,8 +85,8 @@ export const ScholarProfileAvatar: React.FC<ScholarProfileAvatarProps> = ({
       <div
         className={`${className} rounded-full overflow-hidden ${
           compact
-            ? 'border border-slate-200 bg-slate-100'
-            : 'border-4 border-slate-200/90 bg-slate-100 shadow-md ring-4 ring-slate-100/80'
+            ? 'border border-[#DCE3EE] bg-[#F1F5F9]'
+            : 'border-2 border-white bg-[#EEF2F7] shadow-md ring-1 ring-[#D4DCE8]'
         } relative flex items-center justify-center`}
       >
         {currentSrc ? (
@@ -102,7 +102,7 @@ export const ScholarProfileAvatar: React.FC<ScholarProfileAvatarProps> = ({
           <span
             className={`${
               compact ? 'text-xs' : 'text-xl sm:text-2xl'
-            } font-bold text-slate-500`}
+            } font-bold text-[#1E3A8A] font-editorial`}
           >
             {initials || 'SR'}
           </span>

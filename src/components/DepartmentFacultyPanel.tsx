@@ -212,13 +212,13 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
     <section
       aria-label="Department Faculty Roster"
       data-testid="department-faculty-panel"
-      className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4"
+      className="surface-card rounded-2xl p-5 sm:p-6 space-y-4"
     >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#EAEFF6]">
         <div className="flex items-center gap-2.5 flex-wrap">
-          <Users className="w-4 h-4 text-blue-600 shrink-0" />
-          <h2 className="text-sm font-bold text-slate-900">
+          <Users className="w-4 h-4 text-[#1E3A8A] shrink-0" />
+          <h2 className="font-editorial text-base font-semibold text-[#0B1120]">
             Faculty Members ({facultyAnalytics.length})
           </h2>
           <span className="text-[11px] font-mono text-slate-500 tabular-nums">
@@ -233,7 +233,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
               type="button"
               onClick={onOpenEditModal}
               data-testid="edit-department-btn"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>Edit Department</span>
@@ -244,7 +244,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                 type="button"
                 onClick={() => setConfirmDeleteDept(true)}
                 data-testid="delete-department-trigger-btn"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#BE123C] bg-[#FFF1F2] hover:bg-[#FFE4E6] border border-[#FECDD3] rounded-lg transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Delete Department</span>
@@ -256,14 +256,14 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                   disabled={isDeletingDept}
                   onClick={() => void handleDeleteDepartment()}
                   data-testid="confirm-delete-department-btn"
-                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer disabled:opacity-50"
+                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#BE123C] hover:bg-[#9F1239] rounded-lg cursor-pointer disabled:opacity-50"
                 >
                   {isDeletingDept ? 'Deleting...' : 'Confirm Delete'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteDept(false)}
-                  className="px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  className="px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-[#F5F7FA] rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -277,7 +277,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
       {isOwner && (
         <form
           onSubmit={handleAddFaculty}
-          className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 space-y-2.5"
+          className="bg-[#FAFBFD] border border-[#E2E7F0] rounded-xl p-3.5 space-y-2.5"
         >
           <div className="space-y-2">
             {facultyRows.map((row, index) => {
@@ -300,7 +300,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                         : `inline-add-faculty-input-${index}`
                     }
                     placeholder="Google Scholar Profile URL or ID"
-                    className="flex-1 px-3 py-2 text-xs font-mono text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="flex-1 px-3 py-2 text-xs font-mono text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
                   />
                   <input
                     type="text"
@@ -314,7 +314,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                         : `inline-add-faculty-designation-${index}`
                     }
                     placeholder="Designation (Optional)"
-                    className="sm:w-44 px-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                    className="sm:w-44 px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
                   />
                   <div className="flex items-center gap-1 shrink-0">
                     {isLast && (
@@ -324,7 +324,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                         data-testid="inline-add-faculty-row-btn"
                         aria-label="Add another faculty input row"
                         title="Add another faculty member row"
-                        className="w-8 h-8 inline-flex items-center justify-center text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer"
+                        className="w-8 h-8 inline-flex items-center justify-center text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-lg transition-colors cursor-pointer"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
@@ -335,7 +335,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                         onClick={() => handleRemoveDraftRow(row.id)}
                         data-testid={`inline-remove-faculty-row-${index}`}
                         aria-label={`Remove row ${index + 1}`}
-                        className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                        className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-[#BE123C] hover:bg-[#FFF1F2] rounded-lg transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -351,7 +351,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
               type="submit"
               disabled={isAdding || !hasAnyInput}
               data-testid="inline-add-faculty-btn"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-50"
             >
               {isAdding ? (
                 <>
@@ -372,7 +372,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
       {error && (
         <div
           role="alert"
-          className="flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"
+          className="flex items-center gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-lg px-3 py-2"
         >
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
@@ -388,7 +388,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <tr className="border-b border-[#E2E7F0] text-xs font-semibold text-slate-500">
                 <th className="py-2.5 pr-3">Faculty Member</th>
                 <th className="py-2.5 px-3 text-right">Publications</th>
                 <th className="py-2.5 px-3 text-right">Citations</th>
@@ -397,12 +397,12 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                 <th className="py-2.5 pl-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-[#F0F3F8]">
               {facultyAnalytics.map((fac) => (
                 <tr
                   key={fac.scholarUserId}
                   data-testid={`faculty-row-${fac.scholarUserId}`}
-                  className="hover:bg-slate-50/70 transition-colors"
+                  className="hover:bg-[#F5F8FD] transition-colors"
                 >
                   <td className="py-3 pr-3">
                     <div className="flex items-center gap-3 min-w-[200px]">
@@ -419,7 +419,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                           onClick={() =>
                             onInspectFacultyProfile(fac.name, fac.scholarUserId)
                           }
-                          className="text-xs font-bold text-slate-900 hover:text-blue-600 hover:underline text-left block truncate cursor-pointer"
+                          className="text-xs font-bold text-[#0B1120] hover:text-[#1E3A8A] hover:underline text-left block truncate cursor-pointer transition-colors"
                         >
                           {fac.name}
                         </button>
@@ -431,16 +431,16 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                       </div>
                     </div>
                   </td>
-                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-slate-900 tabular-nums">
+                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-[#0B1120] tabular-nums">
                     {fac.publicationCount}
                   </td>
-                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-slate-900 tabular-nums">
+                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-[#0B1120] tabular-nums">
                     {fac.totalCitations.toLocaleString()}
                   </td>
-                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-slate-900 tabular-nums">
+                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-[#0B1120] tabular-nums">
                     {fac.hIndex}
                   </td>
-                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-slate-900 tabular-nums">
+                  <td className="py-3 px-3 text-right text-xs font-mono font-semibold text-[#0B1120] tabular-nums">
                     {fac.i10Index}
                   </td>
                   <td className="py-3 pl-3 text-right">
@@ -450,7 +450,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                         onClick={() =>
                           onInspectFacultyProfile(fac.name, fac.scholarUserId)
                         }
-                        className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md cursor-pointer"
+                        className="px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8]/70 rounded-md transition-colors cursor-pointer"
                       >
                         View Profile
                       </button>
@@ -460,7 +460,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                           target="_blank"
                           rel="noopener noreferrer"
                           aria-label={`Open ${fac.name} on Google Scholar`}
-                          className="p-1.5 text-slate-400 hover:text-slate-700 rounded-md hover:bg-slate-100"
+                          className="p-1.5 text-slate-400 hover:text-[#0B1120] rounded-md hover:bg-[#F1F5F9] transition-colors"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
@@ -476,7 +476,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                                   void handleRemoveFaculty(fac.scholarUserId)
                                 }
                                 data-testid={`confirm-remove-faculty-${fac.scholarUserId}`}
-                                className="px-2 py-1 text-[11px] font-semibold text-white bg-red-600 hover:bg-red-700 rounded-md cursor-pointer disabled:opacity-50"
+                                className="px-2 py-1 text-[11px] font-semibold text-white bg-[#BE123C] hover:bg-[#9F1239] rounded-md cursor-pointer disabled:opacity-50"
                               >
                                 {removingId === fac.scholarUserId
                                   ? '...'
@@ -485,7 +485,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setConfirmRemoveId(null)}
-                                className="px-1.5 py-1 text-[11px] text-slate-600 hover:bg-slate-100 rounded-md cursor-pointer"
+                                className="px-1.5 py-1 text-[11px] text-slate-600 hover:bg-[#F5F7FA] rounded-md cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -496,7 +496,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                               onClick={() => setConfirmRemoveId(fac.scholarUserId)}
                               data-testid={`remove-faculty-${fac.scholarUserId}`}
                               aria-label={`Remove ${fac.name} from department`}
-                              className="p-1.5 text-slate-400 hover:text-red-600 rounded-md hover:bg-red-50 transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-400 hover:text-[#BE123C] rounded-md hover:bg-[#FFF1F2] transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

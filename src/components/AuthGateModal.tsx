@@ -468,21 +468,21 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1120]/60 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="bg-white border border-slate-200 rounded-xl max-w-sm w-full p-6 shadow-xl space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <h3 id="auth-modal-title" className="text-base font-semibold text-slate-900">
+      <div className="bg-white border border-[#DCE3EE] rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+        <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEFF6]">
+          <h3 id="auth-modal-title" className="font-editorial text-lg font-semibold text-[#0B1120]">
             Sign In
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-100 transition-colors cursor-pointer"
+            className="text-slate-400 hover:text-[#0B1120] p-1 rounded-lg hover:bg-[#F5F7FA] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -494,7 +494,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             htmlFor="auth-scholar-input"
             className="block text-xs font-semibold text-slate-700 mb-1"
           >
-            Google Scholar Profile Link or ID <span className="text-red-500">*</span>
+            Google Scholar Profile Link or ID <span className="text-[#BE123C]">*</span>
           </label>
           <div className="relative">
             <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -510,13 +510,13 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 if (error) setError(null);
               }}
               placeholder="Google Scholar URL or User ID (e.g. 3nI1dHsAAAAJ)"
-              className="w-full pl-9 pr-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              className="w-full pl-9 pr-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A] transition-colors"
             />
           </div>
         </div>
 
         {/* Method Tabs */}
-        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+        <div className="grid grid-cols-2 gap-1 p-1 bg-[#F1F5F9] rounded-xl">
           <button
             type="button"
             onClick={() => {
@@ -524,10 +524,10 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               setError(null);
             }}
             data-testid="auth-tab-google"
-            className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+            className={`py-1.5 px-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               authMethod === 'google'
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-[#0B1120] shadow-xs'
+                : 'text-slate-600 hover:text-[#0B1120]'
             }`}
           >
             Google
@@ -539,10 +539,10 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               setError(null);
             }}
             data-testid="auth-tab-email"
-            className={`py-1.5 px-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+            className={`py-1.5 px-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               authMethod === 'email'
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-[#0B1120] shadow-xs'
+                : 'text-slate-600 hover:text-[#0B1120]'
             }`}
           >
             Email Code
@@ -557,12 +557,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               disabled={isLoading}
               onClick={handleContinueWithGoogle}
               data-testid="continue-with-google-btn"
-              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-300 rounded-lg shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-[#FAFBFD] active:bg-[#F1F5F9] border border-[#DCE3EE] rounded-xl shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
             >
               {isGoogleLoading ? (
                 <>
-                  <RotateCcw className="w-4 h-4 animate-spin text-blue-600" />
-                  <span className="text-xs font-semibold text-slate-800">
+                  <RotateCcw className="w-4 h-4 animate-spin text-[#1E3A8A]" />
+                  <span className="text-xs font-semibold text-[#0B1120]">
                     Signing in with Google...
                   </span>
                 </>
@@ -586,7 +586,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                       d="M12 4.75c1.79 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.05 2.8 1.01 6.85l3.99 3.14C5.98 6.95 8.74 4.75 12 4.75z"
                     />
                   </svg>
-                  <span className="text-xs font-semibold text-slate-800">
+                  <span className="text-xs font-semibold text-[#0B1120]">
                     Continue with Google
                   </span>
                 </>
@@ -601,7 +601,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   setAuthMethod('orcid');
                   setError(null);
                 }}
-                className="w-full py-2 px-3 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="w-full py-2 px-3 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#FAFBFD] hover:bg-[#F1F5F9] border border-[#E2E7F0] rounded-xl transition-colors cursor-pointer"
               >
                 Continue with ORCID
               </button>
@@ -632,7 +632,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         if (error) setError(null);
                       }}
                       placeholder="researcher@university.edu"
-                      className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-600 focus:border-blue-600"
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
                     />
                   </div>
                 </div>
@@ -641,7 +641,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   type="submit"
                   disabled={isSendingCode || !email.trim()}
                   data-testid="send-verification-code-btn"
-                  className="w-full py-2 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="w-full py-2.5 px-3 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {isSendingCode ? <span>Sending Code...</span> : <span>Send Verification Code</span>}
                 </button>
@@ -660,7 +660,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         setCode('');
                         setError(null);
                       }}
-                      className="text-blue-600 hover:underline text-[11px] cursor-pointer"
+                      className="text-[#1E3A8A] hover:underline text-[11px] font-medium cursor-pointer"
                     >
                       Change email
                     </button>
@@ -685,12 +685,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         }
                       }}
                       placeholder="••••••"
-                      className="w-full pl-9 pr-3 py-2 text-center text-base font-mono font-bold tracking-widest bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-600 focus:border-blue-600"
+                      className="w-full pl-9 pr-3 py-2 text-center text-base font-mono font-bold tracking-widest bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
                     />
                   </div>
                   {receivedCodeHint && (
-                    <div className="mt-2 p-2 bg-blue-50 border border-blue-200 rounded-md flex items-center justify-between text-[11px] text-blue-900">
-                      <span>Code: <strong className="font-mono">{receivedCodeHint}</strong></span>
+                    <div className="mt-2 p-2.5 bg-[#EFF4FF] border border-[#C7D8F8] rounded-lg flex items-center justify-between text-[11px] text-[#0B1120]">
+                      <span>Code: <strong className="font-mono text-[#1E3A8A]">{receivedCodeHint}</strong></span>
                       <button
                         type="button"
                         onClick={() => {
@@ -700,7 +700,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                             void handleVerifyCode(undefined, receivedCodeHint);
                           }
                         }}
-                        className="text-blue-700 font-semibold hover:underline cursor-pointer"
+                        className="text-[#1E3A8A] font-semibold hover:underline cursor-pointer"
                       >
                         Auto-fill
                       </button>
@@ -712,7 +712,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   type="submit"
                   disabled={isVerifyingCode || code.length !== 6}
                   data-testid="verify-code-submit-btn"
-                  className="w-full py-2 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="w-full py-2.5 px-3 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {isVerifyingCode ? <span>Verifying...</span> : <span>Verify &amp; Sign In</span>}
                 </button>
@@ -728,12 +728,12 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               type="submit"
               disabled={isLoading}
               data-testid="continue-with-orcid-btn"
-              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-[#FAFBFD] border border-[#DCE3EE] rounded-xl transition-colors cursor-pointer disabled:opacity-50"
             >
               {isOrcidOAuthLoading ? (
                 <>
-                  <RotateCcw className="w-4 h-4 animate-spin text-[#0047bb]" />
-                  <span className="text-xs font-semibold text-[#0047bb]">
+                  <RotateCcw className="w-4 h-4 animate-spin text-[#1E3A8A]" />
+                  <span className="text-xs font-semibold text-[#1E3A8A]">
                     Verifying with ORCID...
                   </span>
                 </>
@@ -742,7 +742,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   <span className="w-4 h-4 rounded-full bg-[#A6CE39] text-[#283800] flex items-center justify-center font-black text-[9px] leading-none shrink-0">
                     iD
                   </span>
-                  <span className="text-xs font-semibold text-[#0047bb]">
+                  <span className="text-xs font-semibold text-[#1E3A8A]">
                     Continue with ORCID
                   </span>
                 </>
@@ -752,15 +752,15 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         )}
 
         {successMessage && !error && (
-          <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+          <div className="flex items-center gap-2 text-xs text-[#0F766E] bg-[#F0FDFA] border border-[#CCFBF1] rounded-lg px-3 py-2">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#0F766E]" />
             <span>{successMessage}</span>
           </div>
         )}
 
         {error && (
-          <div className="flex items-start gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-600" />
+          <div className="flex items-start gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-lg px-3 py-2">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#BE123C]" />
             <span className="flex-1">{error}</span>
           </div>
         )}

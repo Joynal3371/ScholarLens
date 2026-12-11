@@ -297,7 +297,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1120]/60 backdrop-blur-sm p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="department-modal-title"
@@ -305,13 +305,13 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
     >
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <Building2 className="w-4.5 h-4.5 text-blue-600" />
+      <div className="bg-white border border-[#DCE3EE] rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEFF6]">
+          <div className="flex items-center gap-2.5">
+            <Building2 className="w-4.5 h-4.5 text-[#1E3A8A]" />
             <h3
               id="department-modal-title"
-              className="text-base font-bold text-slate-900"
+              className="font-editorial text-lg font-semibold text-[#0B1120]"
             >
               {isEditMode
                 ? 'Edit Department Profile'
@@ -322,7 +322,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+            className="text-slate-400 hover:text-[#0B1120] p-1 rounded-lg hover:bg-[#F5F7FA] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -330,8 +330,8 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           {/* Department Logo Upload / Preview */}
-          <div className="flex items-center gap-3.5 p-3 bg-slate-50 border border-slate-200/80 rounded-xl">
-            <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+          <div className="flex items-center gap-3.5 p-3.5 bg-[#FAFBFD] border border-[#E2E7F0] rounded-xl">
+            <div className="w-14 h-14 rounded-xl bg-white border border-[#DCE3EE] flex items-center justify-center overflow-hidden shrink-0">
               {logoUrl ? (
                 <img
                   src={logoUrl}
@@ -345,7 +345,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
             </div>
             <div className="flex-1 min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-800">
+                <span className="text-xs font-semibold text-[#0B1120]">
                   Department Logo
                 </span>
                 <input
@@ -360,7 +360,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                   type="button"
                   onClick={() => logoFileInputRef.current?.click()}
                   data-testid="dept-upload-logo-btn"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-md cursor-pointer transition-colors"
                 >
                   <Upload className="w-3 h-3" />
                   <span>{logoUrl ? 'Change Logo' : 'Upload Logo'}</span>
@@ -370,7 +370,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                     type="button"
                     onClick={() => setLogoUrl('')}
                     data-testid="dept-remove-logo-btn"
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 rounded-md cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#BE123C] hover:bg-[#FFF1F2] rounded-md cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>Remove</span>
@@ -383,7 +383,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                 onChange={(e) => setLogoUrl(e.target.value)}
                 data-testid="dept-logo-url-input"
                 placeholder="Or enter a logo image URL (https://...)"
-                className="w-full px-2.5 py-1.5 text-[11px] text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-2.5 py-1.5 text-[11px] text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
               />
             </div>
           </div>
@@ -407,7 +407,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                   if (error) setError(null);
                 }}
                 placeholder="e.g. Massachusetts Institute of Technology"
-                className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
               />
             </div>
 
@@ -429,7 +429,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                   if (error) setError(null);
                 }}
                 placeholder="e.g. Department of Computer Science"
-                className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
               />
             </div>
 
@@ -446,7 +446,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                 value={website}
                 onChange={(e) => setWebsite(e.target.value)}
                 placeholder="https://department.university.edu"
-                className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
               />
             </div>
 
@@ -463,7 +463,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder="City"
-                className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
               />
             </div>
 
@@ -480,22 +480,22 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
                 placeholder="Country"
-                className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
               />
             </div>
           </div>
 
           {!isEditMode && (
-            <div className="pt-2 border-t border-slate-100 space-y-2.5">
+            <div className="pt-3 border-t border-[#EAEFF6] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                  <Users className="w-3.5 h-3.5 text-blue-600" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1120]">
+                  <Users className="w-3.5 h-3.5 text-[#1E3A8A]" />
                   <span>Faculty Members ({filledFacultyCount})</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setBatchMode((b) => !b)}
-                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                  className="text-[11px] font-semibold text-[#1E3A8A] hover:underline cursor-pointer"
                 >
                   {batchMode ? 'Row Input' : 'Enter Multiple IDs'}
                 </button>
@@ -508,12 +508,12 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                     value={batchScholarText}
                     onChange={(e) => setBatchScholarText(e.target.value)}
                     placeholder="Enter one Google Scholar profile URL or User ID per line..."
-                    className="w-full px-3 py-2 text-xs font-mono text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600"
+                    className="w-full px-3 py-2 text-xs font-mono text-[#0B1120] bg-[#FAFBFD] border border-[#DCE3EE] rounded-lg focus:bg-white focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
                   />
                   <button
                     type="button"
                     onClick={handleApplyBatchPaste}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-lg transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add to List</span>
@@ -541,7 +541,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                               : `dept-faculty-scholar-input-${index}`
                           }
                           placeholder="Google Scholar Profile URL or ID..."
-                          className="flex-1 px-3 py-2 text-xs font-mono text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600"
+                          className="flex-1 px-3 py-2 text-xs font-mono text-[#0B1120] bg-[#FAFBFD] border border-[#DCE3EE] rounded-lg focus:bg-white focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
                         />
                         <input
                           type="text"
@@ -555,7 +555,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                               : `dept-faculty-designation-input-${index}`
                           }
                           placeholder="Designation (Optional)"
-                          className="sm:w-40 px-3 py-2 text-xs text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600"
+                          className="sm:w-40 px-3 py-2 text-xs text-[#0B1120] bg-[#FAFBFD] border border-[#DCE3EE] rounded-lg focus:bg-white focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
                         />
                         <div className="flex items-center gap-1 shrink-0">
                           {isLast && (
@@ -565,7 +565,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                               data-testid="dept-add-faculty-row-btn"
                               aria-label="Add another faculty member row"
                               title="Add another faculty member row"
-                              className="w-8 h-8 inline-flex items-center justify-center text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer"
+                              className="w-8 h-8 inline-flex items-center justify-center text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-lg transition-colors cursor-pointer"
                             >
                               <Plus className="w-4 h-4" />
                             </button>
@@ -576,7 +576,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
                               onClick={() => handleRemoveRow(row.id)}
                               data-testid={`dept-remove-faculty-row-${index}`}
                               aria-label={`Remove row ${index + 1}`}
-                              className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                              className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-[#BE123C] hover:bg-[#FFF1F2] rounded-lg transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -593,19 +593,19 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2"
+              className="flex items-start gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-lg px-3 py-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+          <div className="pt-3 border-t border-[#EAEFF6] flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 hover:text-[#0B1120] hover:bg-[#F5F7FA] rounded-lg transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -613,7 +613,7 @@ export const CreateDepartmentModal: React.FC<CreateDepartmentModalProps> = ({
               type="submit"
               disabled={isSubmitting}
               data-testid="submit-department-btn"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-xl transition-colors shadow-xs disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting ? (
                 <>

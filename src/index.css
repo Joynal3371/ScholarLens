@@ -2,24 +2,111 @@
 
 @layer base {
   :root {
+    --font-serif: 'Fraunces', Georgia, serif;
     --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --surface-canvas: #f5f7fa;
+    --surface-card: #ffffff;
+    --surface-subtle: #eff2f7;
+    --ink-primary: #0b1120;
+    --ink-secondary: #334155;
+    --ink-muted: #64748b;
+    --border-hairline: #e2e7f0;
+    --accent-cobalt: #1e3a8a;
+    --accent-sapphire: #1d4ed8;
+  }
+
+  html {
+    scroll-behavior: smooth;
   }
 
   body {
     font-family: var(--font-sans);
-    color: #0f172a;
-    background-color: #f8fafc;
+    color: var(--ink-primary);
+    background-color: var(--surface-canvas);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -15%, rgba(30, 58, 138, 0.055), transparent 70%);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
 
+  .font-editorial {
+    font-family: var(--font-serif);
+    font-optical-sizing: auto;
+    text-wrap: balance;
+  }
+
   .font-mono, .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(30, 58, 138, 0.45);
+    outline-offset: 2px;
+  }
+}
+
+/* Subtle architectural card elevation */
+.surface-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e7f0;
+  box-shadow:
+    0 1px 2px rgba(11, 17, 32, 0.03),
+    0 8px 24px -12px rgba(11, 17, 32, 0.05);
+}
+
+.surface-card-interactive {
+  background-color: #ffffff;
+  border: 1px solid #e2e7f0;
+  box-shadow: 0 1px 2px rgba(11, 17, 32, 0.03);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.surface-card-interactive:hover {
+  border-color: #c5d1e5;
+  box-shadow:
+    0 2px 6px rgba(11, 17, 32, 0.04),
+    0 12px 28px -12px rgba(15, 23, 42, 0.1);
+}
+
+/* Subtle hero architectural hairline grid */
+.hero-architectural-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Refined custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.45);
 }
 
 @keyframes solarPulseSlow {
@@ -35,4 +122,13 @@
 
 .solar-rays-cluster {
   animation: solarPulseSlow 9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
