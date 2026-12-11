@@ -153,27 +153,6 @@
   animation: scholarPhaseFade 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.scholar-rail-chromatic {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    #2563eb 24%,
-    #7c3aed 44%,
-    #ec4899 64%,
-    #f97316 82%,
-    transparent 100%
-  );
-}
-
-.antigravity-center-veil {
-  background: radial-gradient(
-    ellipse at center,
-    rgba(255, 255, 255, 0.92) 0%,
-    rgba(255, 255, 255, 0.72) 48%,
-    rgba(255, 255, 255, 0) 78%
-  );
-}
-
 @keyframes searchBorderSpin {
   0% {
     transform: translate(-50%, -50%) rotate(0deg);

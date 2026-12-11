@@ -2167,7 +2167,7 @@ export default function App() {
           )}
 
           {/* PAGE 6: UNIVERSITY DEPARTMENTS DIRECTORY */}
-          {activePage === 'departments' && (
+          {!isAnalyzing && activePage === 'departments' && (
             <DepartmentDirectorySection
               onSelectDepartment={handleOpenDepartmentDashboard}
               onCreateDepartment={handleOpenCreateDepartment}
