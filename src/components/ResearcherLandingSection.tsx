@@ -65,59 +65,61 @@ export const ResearcherLandingSection: React.FC<
         </div>
 
         <form onSubmit={onAnalyzeSubmit} noValidate className="space-y-2.5">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-white border border-[#D4DCE8] hover:border-[#B0BDCE] focus-within:border-[#0B1120] focus-within:ring-4 focus-within:ring-[#0B1120]/[0.06] rounded-2xl p-1.5 shadow-[0_2px_10px_-4px_rgba(11,17,32,0.06),0_12px_32px_-18px_rgba(11,17,32,0.1)] transition-all">
-            <div className="relative flex-1">
-              <label htmlFor="scholar-url-input-initial" className="sr-only">
-                Google Scholar Profile Link or User ID
-              </label>
-              {isAnalyzing ? (
-                <div className="absolute left-10 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none select-none z-10">
-                  <span className="text-xs sm:text-sm font-semibold text-[#0B1120]">
-                    Loading
-                  </span>
-                  <CompactLoadingDots color="bg-[#0B1120]" />
-                </div>
-              ) : null}
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="scholar-url-input-initial"
-                type="text"
-                autoFocus
-                disabled={isAnalyzing}
-                value={isAnalyzing ? '' : scholarUrlInput}
-                onChange={(e) => {
-                  onScholarUrlInputChange(e.target.value);
-                  if (urlError) onClearUrlError();
-                }}
-                placeholder={
-                  isAnalyzing
-                    ? ''
-                    : 'https://scholar.google.com/citations?user=...'
-                }
-                aria-label="Google Scholar Profile Link or User ID"
-                className={`w-full h-10 pl-10 pr-3.5 text-sm leading-5 bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
-                  isAnalyzing ? 'text-transparent' : ''
-                }`}
-              />
-            </div>
+          <div className="search-bar-orbit">
+            <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-white rounded-[14.5px] p-1.5">
+              <div className="relative flex-1">
+                <label htmlFor="scholar-url-input-initial" className="sr-only">
+                  Google Scholar Profile Link or User ID
+                </label>
+                {isAnalyzing ? (
+                  <div className="absolute left-10 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none select-none z-10">
+                    <span className="text-xs sm:text-sm font-semibold text-[#0B1120]">
+                      Loading
+                    </span>
+                    <CompactLoadingDots color="bg-[#0B1120]" />
+                  </div>
+                ) : null}
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="scholar-url-input-initial"
+                  type="text"
+                  autoFocus
+                  disabled={isAnalyzing}
+                  value={isAnalyzing ? '' : scholarUrlInput}
+                  onChange={(e) => {
+                    onScholarUrlInputChange(e.target.value);
+                    if (urlError) onClearUrlError();
+                  }}
+                  placeholder={
+                    isAnalyzing
+                      ? ''
+                      : 'https://scholar.google.com/citations?user=...'
+                  }
+                  aria-label="Google Scholar Profile Link or User ID"
+                  className={`w-full h-10 pl-10 pr-3.5 text-sm leading-5 bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none disabled:opacity-60 ${
+                    isAnalyzing ? 'text-transparent' : ''
+                  }`}
+                />
+              </div>
 
-            <button
-              type="submit"
-              disabled={isAnalyzing}
-              className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 disabled:opacity-75 cursor-pointer flex items-center justify-center gap-1.5"
-            >
-              {isAnalyzing ? (
-                <>
-                  <CompactLoadingDots color="bg-white" />
-                  <span>Loading</span>
-                </>
-              ) : (
-                <>
-                  <span>Analyze</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </>
-              )}
-            </button>
+              <button
+                type="submit"
+                disabled={isAnalyzing}
+                className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 disabled:opacity-75 cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                {isAnalyzing ? (
+                  <>
+                    <CompactLoadingDots color="bg-white" />
+                    <span>Loading</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Analyze</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           {urlError && (

@@ -22,35 +22,82 @@ export const DepartmentDirectorySection: React.FC<
   const [error, setError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const loadDepartments = useCallback(async (searchTerm: string) => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const params = searchTerm.trim()
-        ? `?q=${encodeURIComponent(searchTerm.trim())}`
-        : '';
-      const resp = await fetch(`/api/departments${params}`, {
-        credentials: 'same-origin',
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data.error || 'Could not load departments.');
+  const loadDepartments = useCallback(
+    async (searchTerm: string, signal?: AbortSignal, retryCount = 0) => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const params = searchTerm.trim()
+          ? `?q=${encodeURIComponent(searchTerm.trim())}`
+          : '';
+        const resp = await fetch(`/api/departments${params}`, {
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json' },
+          signal,
+        });
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        const rawText = await resp.text();
+        const trimmed = rawText.trim();
+
+        let data: { departments?: DepartmentSummary[]; error?: string } | null =
+          null;
+        if (
+          contentType.includes('application/json') ||
+          trimmed.startsWith('{') ||
+          trimmed.startsWith('[')
+        ) {
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            data = null;
+          }
+        }
+
+        // Transient HTML response (e.g. during server reload or static preview proxy)
+        if (!data) {
+          if (retryCount < 1 && !signal?.aborted) {
+            await new Promise((resolve) => window.setTimeout(resolve, 650));
+            if (!signal?.aborted) {
+              await loadDepartments(searchTerm, signal, retryCount + 1);
+            }
+            return;
+          }
+          setDepartments([]);
+          return;
+        }
+
+        if (!resp.ok) {
+          throw new Error(data.error || 'Could not load departments.');
+        }
+
+        setDepartments(Array.isArray(data.departments) ? data.departments : []);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        setError(
+          err instanceof Error && !err.message.includes('<!doctype')
+            ? err.message
+            : 'Unable to load departments right now.'
+        );
+      } finally {
+        if (!signal?.aborted) {
+          setIsLoading(false);
+        }
       }
-      setDepartments(Array.isArray(data.departments) ? data.departments : []);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to load departments.'
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void loadDepartments(query);
+      void loadDepartments(query, controller.signal);
     }, 180);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [query, loadDepartments]);
 
   const handleAnalyzeSubmit = (e: React.FormEvent) => {
@@ -88,38 +135,40 @@ export const DepartmentDirectorySection: React.FC<
         </div>
 
         <form onSubmit={handleAnalyzeSubmit} noValidate className="space-y-2.5">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-white border border-[#D4DCE8] hover:border-[#B0BDCE] focus-within:border-[#0B1120] focus-within:ring-4 focus-within:ring-[#0B1120]/[0.06] rounded-2xl p-1.5 shadow-[0_2px_10px_-4px_rgba(11,17,32,0.06),0_12px_32px_-18px_rgba(11,17,32,0.1)] transition-all">
-            <div className="relative flex-1">
-              <label
-                htmlFor="department-directory-search-input"
-                className="sr-only"
-              >
-                Search by department, institution, location, or faculty
-              </label>
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="department-directory-search-input"
-                type="text"
-                autoFocus
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  if (submitError) setSubmitError(null);
-                }}
-                data-testid="department-directory-search-input"
-                aria-label="Search by department, institution, location, or faculty"
-                placeholder="Search by department, institution, or faculty..."
-                className="w-full h-10 pl-10 pr-3.5 text-sm leading-5 bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none"
-              />
-            </div>
+          <div className="search-bar-orbit">
+            <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-white rounded-[14.5px] p-1.5">
+              <div className="relative flex-1">
+                <label
+                  htmlFor="department-directory-search-input"
+                  className="sr-only"
+                >
+                  Search by department, institution, location, or faculty
+                </label>
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="department-directory-search-input"
+                  type="text"
+                  autoFocus
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  data-testid="department-directory-search-input"
+                  aria-label="Search by department, institution, location, or faculty"
+                  placeholder="Search by department, institution, or faculty..."
+                  className="w-full h-10 pl-10 pr-3.5 text-sm leading-5 bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none"
+                />
+              </div>
 
-            <button
-              type="submit"
-              className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
-            >
-              <span>Analyze</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+              <button
+                type="submit"
+                className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <span>Analyze</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           {activeError && (
@@ -133,45 +182,47 @@ export const DepartmentDirectorySection: React.FC<
           )}
         </form>
 
-        {/* Quiet Utility Row (matches Researcher bottom link row) */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-xs text-slate-400">
-          <button
-            type="button"
-            onClick={onCreateDepartment}
-            data-testid="open-create-department-btn"
-            className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
-          >
-            <Plus className="w-3 h-3" />
-            <span>New department</span>
-          </button>
-
+        {/* Quiet Utility Row */}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs text-slate-400">
           {isLoading && departments.length === 0 ? (
-            <>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span>Loading departments...</span>
-            </>
+            <span>Loading departments...</span>
           ) : departments.length === 0 ? (
             <>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
               <span>
                 {query.trim()
-                  ? 'No departments match your search'
-                  : 'No departments registered yet'}
+                  ? 'No matching departments found.'
+                  : 'No departments registered yet?'}
               </span>
+              <button
+                type="button"
+                onClick={onCreateDepartment}
+                data-testid="open-create-department-btn"
+                className="inline-flex items-center gap-0.5 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
+              >
+                <span>Register now</span>
+                <Plus className="w-3 h-3" />
+              </button>
             </>
           ) : (
             <>
+              <span className="tabular-nums">
+                {departments.length}{' '}
+                {departments.length === 1
+                  ? 'department registered'
+                  : 'departments registered'}
+              </span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
               </span>
-              <span className="tabular-nums">
-                {departments.length}{' '}
-                {departments.length === 1 ? 'department' : 'departments'}
-              </span>
+              <button
+                type="button"
+                onClick={onCreateDepartment}
+                data-testid="open-create-department-btn"
+                className="inline-flex items-center gap-0.5 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
+              >
+                <span>Register new</span>
+                <Plus className="w-3 h-3" />
+              </button>
             </>
           )}
         </div>

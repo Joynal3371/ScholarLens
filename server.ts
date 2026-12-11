@@ -10222,6 +10222,11 @@ app.get('/api/scholar/analyze', async (req, res) => {
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
+  // Ensure unmatched /api/* requests always return JSON instead of SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
