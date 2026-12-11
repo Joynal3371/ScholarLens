@@ -171,6 +171,7 @@ export default function App() {
   const [analyzingTarget, setAnalyzingTarget] = useState<{
     scholarUserId?: string;
     label?: string;
+    isDepartment?: boolean;
   } | null>(null);
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const popStateHandlerRef = useRef<() => void>(() => {});
@@ -602,6 +603,7 @@ export default function App() {
       setAnalyzingTarget({
         scholarUserId: cleanId,
         label: undefined,
+        isDepartment: true,
       });
     }
 
@@ -1568,11 +1570,12 @@ export default function App() {
             />
           )}
 
-          {/* Interactive Loading Visualization (shown on initial load and when switching profiles) */}
-          {isAnalyzing && isProfileAnalyticsView && (
+          {/* Full-Screen Antigravity Chromatic Loading Visualization (Researcher & Department) */}
+          {isAnalyzing && (
             <ScholarProfileLoadingVisualizer
               targetLabel={analyzingTarget?.label}
               scholarUserId={analyzingTarget?.scholarUserId}
+              isDepartment={Boolean(analyzingTarget?.isDepartment)}
               onCancel={handleCancelProfileLoading}
             />
           )}

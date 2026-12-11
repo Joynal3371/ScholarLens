@@ -153,6 +153,27 @@
   animation: scholarPhaseFade 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.scholar-rail-chromatic {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #2563eb 24%,
+    #7c3aed 44%,
+    #ec4899 64%,
+    #f97316 82%,
+    transparent 100%
+  );
+}
+
+.antigravity-center-veil {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(255, 255, 255, 0.72) 48%,
+    rgba(255, 255, 255, 0) 78%
+  );
+}
+
 @keyframes searchBorderSpin {
   0% {
     transform: translate(-50%, -50%) rotate(0deg);
@@ -162,24 +183,38 @@
   }
 }
 
-/* Smoothly orbiting obsidian border ring around primary search bars */
+/* Smoothly orbiting colorful prismatic border ring & colorful hover shadow around primary search bars */
 .search-bar-orbit {
   position: relative;
   border-radius: 1rem;
-  padding: 1.5px;
+  padding: 1.75px;
   overflow: hidden;
-  background-color: #d8e0ec;
+  background-color: #e4eaf3;
   box-shadow:
-    0 2px 10px -4px rgba(11, 17, 32, 0.06),
-    0 12px 32px -18px rgba(11, 17, 32, 0.1);
-  transition: box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    -6px -2px 18px -8px rgba(59, 130, 246, 0.22),
+    6px 4px 18px -8px rgba(236, 72, 153, 0.18),
+    0 6px 20px -10px rgba(249, 115, 22, 0.16);
+  transition:
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.search-bar-orbit:hover {
+  box-shadow:
+    -12px -4px 28px -6px rgba(59, 130, 246, 0.36),
+    12px -4px 28px -6px rgba(236, 72, 153, 0.32),
+    10px 10px 30px -6px rgba(249, 115, 22, 0.3),
+    -10px 10px 30px -6px rgba(139, 92, 246, 0.32),
+    0 0 22px -4px rgba(6, 182, 212, 0.22);
 }
 
 .search-bar-orbit:focus-within {
   box-shadow:
-    0 0 0 3px rgba(11, 17, 32, 0.055),
-    0 4px 16px -6px rgba(11, 17, 32, 0.1),
-    0 16px 36px -18px rgba(11, 17, 32, 0.14);
+    -14px -5px 32px -6px rgba(37, 99, 235, 0.42),
+    14px -5px 32px -6px rgba(236, 72, 153, 0.38),
+    12px 12px 34px -6px rgba(249, 115, 22, 0.34),
+    -12px 12px 34px -6px rgba(124, 58, 237, 0.38),
+    0 0 26px -4px rgba(14, 165, 233, 0.26);
 }
 
 .search-bar-orbit::before {
@@ -187,19 +222,21 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 680px;
-  height: 680px;
+  width: 720px;
+  height: 720px;
   background: conic-gradient(
     from 0deg,
     transparent 0deg,
-    transparent 215deg,
-    rgba(30, 58, 138, 0.28) 265deg,
-    #1e3a8a 305deg,
-    #0b1120 338deg,
-    #0b1120 356deg,
+    transparent 130deg,
+    rgba(6, 182, 212, 0.45) 175deg,
+    #2563eb 215deg,
+    #7c3aed 255deg,
+    #ec4899 292deg,
+    #f97316 325deg,
+    #facc15 348deg,
     transparent 360deg
   );
-  animation: searchBorderSpin 4.2s linear infinite;
+  animation: searchBorderSpin 4.4s linear infinite;
   pointer-events: none;
   will-change: transform;
 }
