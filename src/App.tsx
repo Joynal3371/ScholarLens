@@ -13,8 +13,6 @@ import {
   ArrowRight,
   ExternalLink,
   User,
-  Award,
-  TrendingUp,
   Building2,
 } from 'lucide-react';
 import {
@@ -1353,29 +1351,27 @@ export default function App() {
             </div>
           )}
 
-          {/* Profile Analytics Navigator Panel: Shown inside Profile view so users can analyze & generate PDF reports */}
+          {/* Profile Analytics Navigator Strip (open hairline tab bar, zero floating boxes) */}
           {!isAnalyzing && activeProfile && isProfileAnalyticsView && (
             <div className="shrink-0 space-y-2.5">
-              <div className="flex flex-col lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center gap-3">
-                <div className="flex items-center justify-start">
-                  <button
-                    type="button"
-                    onClick={handleGoBack}
-                    data-testid="header-back-button"
-                    aria-label="Go back"
-                    title="Back"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white hover:bg-[#F5F7FA] text-slate-700 hover:text-[#0B1120] border border-[#DCE3EE] hover:border-[#B9C7DC] text-xs font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                    <span>Back</span>
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDE4EE]">
+                <button
+                  type="button"
+                  onClick={handleGoBack}
+                  data-testid="header-back-button"
+                  aria-label="Go back"
+                  title="Back"
+                  className="inline-flex items-center gap-1.5 py-2.5 text-xs font-medium text-slate-500 hover:text-[#0B1120] transition-colors cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>Back</span>
+                </button>
 
-                <div className="w-full overflow-x-auto pb-0.5 flex justify-start lg:justify-center">
+                <div className="overflow-x-auto flex-1 flex justify-start sm:justify-center">
                   <nav
                     data-testid="profile-navigator-panel"
                     aria-label="Profile Analytics Navigation"
-                    className="inline-flex items-center gap-1 bg-white border border-[#DCE3EE] p-1 rounded-xl shadow-2xs shrink-0"
+                    className="inline-flex items-center gap-1 sm:gap-5 shrink-0"
                   >
                     {PAGE_METADATA.map((item) => {
                       const Icon = item.icon;
@@ -1386,37 +1382,39 @@ export default function App() {
                           type="button"
                           onClick={() => navigateToPage(item.id)}
                           aria-current={isActive ? 'page' : undefined}
-                          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
+                          className={`relative inline-flex items-center gap-1.5 px-2.5 sm:px-1 py-2.5 text-xs transition-colors whitespace-nowrap cursor-pointer ${
                             isActive
-                              ? 'bg-[#0B1120] text-white font-semibold shadow-xs'
-                              : 'text-slate-600 hover:text-[#0B1120] hover:bg-[#F1F5F9]'
+                              ? 'text-[#0B1120] font-semibold'
+                              : 'text-slate-500 hover:text-[#0B1120] font-medium'
                           }`}
                         >
                           <Icon className="w-3.5 h-3.5 shrink-0" />
                           <span>{item.shortLabel}</span>
+                          {isActive && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-x-0 -bottom-px h-[2px] bg-[#0B1120] rounded-full"
+                            />
+                          )}
                         </button>
                       );
                     })}
-
-                    <div className="w-px h-4 bg-[#E2E7F0] mx-0.5 shrink-0" aria-hidden="true" />
-
-                    <button
-                      type="button"
-                      disabled={!activeProfile}
-                      onClick={handleRequestPdfReport}
-                      className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-[#1E3A8A] hover:bg-[#EFF4FF] transition-all whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:hover:bg-transparent disabled:cursor-not-allowed"
-                    >
-                      {authUser || !REQUIRE_AUTH_FOR_EXPORT ? (
-                        <FileDown className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <Lock className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span>PDF Report</span>
-                    </button>
                   </nav>
                 </div>
 
-                <div className="hidden lg:block" aria-hidden="true" />
+                <button
+                  type="button"
+                  disabled={!activeProfile}
+                  onClick={handleRequestPdfReport}
+                  className="inline-flex items-center gap-1.5 py-2.5 text-xs font-semibold text-[#1E3A8A] hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {authUser || !REQUIRE_AUTH_FOR_EXPORT ? (
+                    <FileDown className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>PDF Report</span>
+                </button>
               </div>
 
               {urlError && (
@@ -1431,7 +1429,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Author / Department Header (when a profile or department is loaded on overview) */}
+          {/* Open Editorial Masthead (when a profile or department is loaded on overview) */}
           {!isAnalyzing && activeProfile && activePage === 'overview' && (
             <section
               aria-label={
@@ -1439,126 +1437,117 @@ export default function App() {
                   ? 'University Department Profile Header'
                   : 'Google Scholar Profile Header'
               }
-              className="surface-card rounded-2xl p-6 sm:p-7 md:p-8 bg-gradient-to-br from-white via-white to-[#F4F7FC]"
+              className="pt-2 pb-8 border-b border-[#DDE4EE]"
             >
               {activeDepartment ? (
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                  <div className="flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-5 sm:gap-7 min-w-0">
-                    <div
-                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl flex items-center justify-center shadow-sm shrink-0 overflow-hidden ${
-                        activeDepartment.department.logoUrl
-                          ? 'bg-white border border-[#DCE3EE]'
-                          : 'bg-gradient-to-br from-[#0B1120] to-[#1E3A8A] text-white'
-                      }`}
+                <div className="flex flex-col sm:flex-row items-center sm:items-center text-center sm:text-left gap-5 sm:gap-7 min-w-0">
+                  <div
+                    className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl flex items-center justify-center shrink-0 overflow-hidden ${
+                      activeDepartment.department.logoUrl
+                        ? 'bg-transparent'
+                        : 'bg-[#0B1120] text-white'
+                    }`}
+                  >
+                    {activeDepartment.department.logoUrl ? (
+                      <img
+                        src={activeDepartment.department.logoUrl}
+                        alt={`${activeDepartment.department.departmentName} logo`}
+                        data-testid="active-department-logo"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <Building2 className="w-9 h-9" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h1
+                      data-testid="active-department-name"
+                      className="font-display text-2xl sm:text-3xl md:text-[2.15rem] font-bold text-[#0B1120] tracking-[-0.03em] leading-[1.12] break-words"
                     >
-                      {activeDepartment.department.logoUrl ? (
-                        <img
-                          src={activeDepartment.department.logoUrl}
-                          alt={`${activeDepartment.department.departmentName} logo`}
-                          data-testid="active-department-logo"
-                          className="w-full h-full object-contain p-2.5"
-                        />
-                      ) : (
-                        <Building2 className="w-11 h-11" />
-                      )}
+                      {activeDepartment.department.departmentName}
+                    </h1>
+                    <div className="text-sm sm:text-[15px] text-slate-600 font-medium break-words mt-1.5 leading-snug">
+                      {activeDepartment.department.universityName}
+                      {[
+                        activeDepartment.department.city,
+                        activeDepartment.department.country,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')
+                        ? ` · ${[
+                            activeDepartment.department.city,
+                            activeDepartment.department.country,
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}`
+                        : ''}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-medium text-[#1E3A8A] mb-1">
-                        University Department Dossier
-                      </div>
-                      <h1
-                        data-testid="active-department-name"
-                        className="font-display text-2xl sm:text-3xl md:text-[2.15rem] font-bold text-[#0B1120] tracking-[-0.025em] leading-[1.15] break-words"
-                      >
-                        {activeDepartment.department.departmentName}
-                      </h1>
-                      <div className="text-sm sm:text-base text-slate-600 font-medium break-words mt-1.5 leading-snug">
-                        {activeDepartment.department.universityName}
-                        {[
-                          activeDepartment.department.city,
-                          activeDepartment.department.country,
-                        ]
-                          .filter(Boolean)
-                          .join(', ')
-                          ? ` · ${[
-                              activeDepartment.department.city,
-                              activeDepartment.department.country,
-                            ]
-                              .filter(Boolean)
-                              .join(', ')}`
-                          : ''}
-                      </div>
 
-                      <div className="mt-3.5 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs text-slate-600">
-                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#0B1120] tabular-nums">
-                          <Users className="w-3.5 h-3.5 text-[#1E3A8A]" />
-                          <span>
-                            {activeDepartment.metrics.facultyCount}{' '}
-                            {activeDepartment.metrics.facultyCount === 1
-                              ? 'Faculty Member'
-                              : 'Faculty Members'}
-                          </span>
-                        </span>
-                        {activeDepartment.department.website && (
-                          <>
-                            <span aria-hidden="true" className="text-slate-300">·</span>
-                            <a
-                              href={activeDepartment.department.website}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-semibold text-[#1E3A8A] hover:text-[#0B1120] hover:underline transition-colors"
-                            >
-                              <span>Official Website</span>
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          </>
-                        )}
-                      </div>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-slate-500">
+                      <span className="font-mono font-medium text-[#0B1120] tabular-nums">
+                        {activeDepartment.metrics.facultyCount}{' '}
+                        {activeDepartment.metrics.facultyCount === 1
+                          ? 'faculty member'
+                          : 'faculty members'}
+                      </span>
+                      {activeDepartment.department.website && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <a
+                            href={activeDepartment.department.website}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-[#1E3A8A] hover:text-[#0B1120] hover:underline transition-colors"
+                          >
+                            <span>Official Website</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                  <div className="flex flex-col sm:flex-row items-center sm:items-start text-center sm:text-left gap-5 sm:gap-7 min-w-0">
-                    <ScholarProfileAvatar
-                      scholarUserId={activeProfile.scholarUserId}
-                      name={activeProfile.name}
-                      avatarUrl={
-                        authUser?.scholarUserId &&
-                        authUser.scholarUserId === activeProfile.scholarUserId &&
-                        authUser.photoURL?.trim()
-                          ? authUser.photoURL.trim()
-                          : activeProfile.avatarUrl
-                      }
-                      className="w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32"
-                    />
-                    <div className="min-w-0 flex-1 flex flex-col justify-center">
-                      <h1
-                        data-testid="active-researcher-name"
-                        className="font-display text-2xl sm:text-3xl md:text-[2.2rem] font-bold text-[#0B1120] tracking-[-0.028em] leading-[1.12] break-words"
-                      >
-                        {activeProfile.name}
-                      </h1>
-                      <div className="text-sm sm:text-base text-slate-600 font-medium break-words mt-1.5 leading-snug max-w-3xl">
-                        {activeProfile.affiliation}
-                      </div>
+                <div className="flex flex-col sm:flex-row items-center sm:items-center text-center sm:text-left gap-5 sm:gap-7 min-w-0">
+                  <ScholarProfileAvatar
+                    scholarUserId={activeProfile.scholarUserId}
+                    name={activeProfile.name}
+                    avatarUrl={
+                      authUser?.scholarUserId &&
+                      authUser.scholarUserId === activeProfile.scholarUserId &&
+                      authUser.photoURL?.trim()
+                        ? authUser.photoURL.trim()
+                        : activeProfile.avatarUrl
+                    }
+                    className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h1
+                      data-testid="active-researcher-name"
+                      className="font-display text-2xl sm:text-3xl md:text-[2.25rem] font-bold text-[#0B1120] tracking-[-0.03em] leading-[1.1] break-words"
+                    >
+                      {activeProfile.name}
+                    </h1>
+                    <div className="text-sm sm:text-[15px] text-slate-600 font-medium break-words mt-1.5 leading-snug max-w-3xl">
+                      {activeProfile.affiliation}
+                    </div>
 
-                      <div className="mt-4 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-2 text-xs">
-                        <a
-                          href={activeProfile.scholarUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 font-semibold text-[#1E3A8A] hover:text-[#0B1120] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] px-3.5 py-1.5 rounded-lg transition-colors"
-                        >
-                          <span>Google Scholar Profile</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                        {activeProfile.homeCountry && (
-                          <span className="text-slate-500 font-medium">
-                            {activeProfile.homeCountry}
-                          </span>
-                        )}
-                      </div>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-slate-500">
+                      <a
+                        href={activeProfile.scholarUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-[#1E3A8A] hover:text-[#0B1120] hover:underline transition-colors"
+                      >
+                        <span>Google Scholar Profile</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                      {activeProfile.homeCountry && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span>{activeProfile.homeCountry}</span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1590,32 +1579,27 @@ export default function App() {
             />
           )}
 
-          {/* PAGE 1: OVERVIEW */}
+          {/* PAGE 1: OVERVIEW (Open Swiss Institutional Dossier — zero stacked card boxes) */}
           {!isAnalyzing && activeProfile && stats && activePage === 'overview' && (
-            <div className="space-y-6">
-              {/* Row 1: Unified Architectural Core Scholar Metrics Ledger */}
+            <div className="space-y-0">
+              {/* Row 1: Open 4-Column Executive Metrics Ledger */}
               <section
                 aria-label="Core Profile Metrics"
-                className="surface-card rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#E8EDF5]"
+                className="py-8 border-b border-[#DDE4EE] grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-7 lg:gap-x-0 lg:divide-x lg:divide-[#DDE4EE]"
               >
                 {/* 1. Verified Publications */}
-                <div className="p-5 sm:p-6 flex flex-col justify-between hover:bg-[#FAFBFD] transition-colors">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      Verified Publications
-                    </span>
-                    <div className="w-7 h-7 rounded-lg bg-[#EFF4FF] text-[#1E3A8A] flex items-center justify-center shrink-0">
-                      <BookOpen className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-                  <div className="mt-3">
+                <div className="lg:pr-8 flex flex-col justify-between">
+                  <span className="text-xs font-medium text-slate-500">
+                    Verified Publications
+                  </span>
+                  <div className="mt-2.5">
                     <div
                       data-testid="kpi-total-papers"
-                      className="text-2xl sm:text-3xl font-bold font-mono text-[#0B1120] tracking-tight tabular-nums"
+                      className="text-3xl sm:text-[2.15rem] font-semibold font-mono text-[#0B1120] tracking-[-0.03em] tabular-nums leading-none"
                     >
                       {stats.totalPapers}
                     </div>
-                    <div className="text-xs text-slate-500 mt-1">
+                    <div className="text-xs text-slate-400 mt-2">
                       {activeDepartment
                         ? 'Unique department publications'
                         : 'Peer-reviewed corpus'}
@@ -1624,380 +1608,384 @@ export default function App() {
                 </div>
 
                 {/* 2. Cumulative Citations */}
-                <div className="p-5 sm:p-6 flex flex-col justify-between hover:bg-[#FAFBFD] transition-colors">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      Cumulative Citations
-                    </span>
-                    <div className="w-7 h-7 rounded-lg bg-[#ECFDF5] text-[#0F766E] flex items-center justify-center shrink-0">
-                      <Award className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-                  <div className="mt-3">
+                <div className="lg:px-8 flex flex-col justify-between">
+                  <span className="text-xs font-medium text-slate-500">
+                    Cumulative Citations
+                  </span>
+                  <div className="mt-2.5">
                     <div
                       data-testid="kpi-total-citations"
-                      className="text-2xl sm:text-3xl font-bold font-mono text-[#0B1120] tracking-tight tabular-nums"
+                      className="text-3xl sm:text-[2.15rem] font-semibold font-mono text-[#0B1120] tracking-[-0.03em] tabular-nums leading-none"
                     >
                       {stats.totalCitations.toLocaleString()}
                     </div>
-                    <div className="text-xs text-slate-500 mt-1 tabular-nums">
+                    <div className="text-xs text-slate-400 mt-2 tabular-nums">
                       ~{stats.meanCitationsPerPaper} citations per paper
                     </div>
                   </div>
                 </div>
 
                 {/* 3. Citation Indices (h-index & i10-index) */}
-                <div className="p-5 sm:p-6 flex flex-col justify-between hover:bg-[#FAFBFD] transition-colors">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      h-index / i10-index
-                    </span>
-                    <div className="w-7 h-7 rounded-lg bg-[#EEF2FF] text-[#4338CA] flex items-center justify-center shrink-0">
-                      <TrendingUp className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <div className="text-2xl sm:text-3xl font-bold font-mono text-[#0B1120] tracking-tight tabular-nums flex items-baseline gap-1.5">
+                <div className="lg:px-8 flex flex-col justify-between">
+                  <span className="text-xs font-medium text-slate-500">
+                    h-index / i10-index
+                  </span>
+                  <div className="mt-2.5">
+                    <div className="text-3xl sm:text-[2.15rem] font-semibold font-mono text-[#0B1120] tracking-[-0.03em] tabular-nums leading-none flex items-baseline gap-1.5">
                       <span>{stats.hIndex}</span>
-                      <span className="text-base font-normal text-slate-300">/</span>
-                      <span className="text-xl sm:text-2xl text-slate-600">{stats.i10Index}</span>
+                      <span className="text-lg font-normal text-slate-300">/</span>
+                      <span className="text-xl sm:text-2xl text-slate-500 font-medium">
+                        {stats.i10Index}
+                      </span>
                     </div>
-                    <div className="text-xs text-slate-500 mt-1 tabular-nums">
+                    <div className="text-xs text-slate-400 mt-2 tabular-nums">
                       {stats.i10Index} papers with 10+ citations
                     </div>
                   </div>
                 </div>
 
                 {/* 4. Institutional Network */}
-                <div className="p-5 sm:p-6 flex flex-col justify-between hover:bg-[#FAFBFD] transition-colors">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-500">
-                      Institutional Network
-                    </span>
-                    <div className="w-7 h-7 rounded-lg bg-[#FEF3C7]/70 text-[#B45309] flex items-center justify-center shrink-0">
-                      <Globe2 className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <div className="text-2xl sm:text-3xl font-bold font-mono text-[#0B1120] tracking-tight tabular-nums">
+                <div className="lg:pl-8 flex flex-col justify-between">
+                  <span className="text-xs font-medium text-slate-500">
+                    Institutional Network
+                  </span>
+                  <div className="mt-2.5">
+                    <div className="text-3xl sm:text-[2.15rem] font-semibold font-mono text-[#0B1120] tracking-[-0.03em] tabular-nums leading-none">
                       {universities.length}
                     </div>
-                    <div className="text-xs text-slate-500 mt-1 tabular-nums">
+                    <div className="text-xs text-slate-400 mt-2 tabular-nums">
                       Across {countries.length} collaborating nations
                     </div>
                   </div>
                 </div>
               </section>
 
-              {/* Row 2: Separate Q1, Q2, Q3, Q4, Conference & Others Percentage Breakdown */}
+              {/* Row 2: Open Journal Quartile & Indexing Distribution (Proportional Bar + Borderless Interactive Legend) */}
               <section
                 aria-label="Publication Indexing and Quartile Distribution"
-                className="surface-card rounded-2xl p-5 sm:p-6 space-y-5"
+                className="py-8 border-b border-[#DDE4EE] space-y-6"
               >
-                <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#EAEFF6]">
-                  <h2 className="text-sm font-bold text-[#0B1120] tracking-tight">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
                     Journal Quartile &amp; Indexing Distribution
                   </h2>
-                  <span className="text-xs text-slate-500 font-medium hidden sm:inline">
+                  <span className="text-xs text-slate-400">
                     Select any tier to filter publications
                   </span>
                 </div>
 
-                {/* 6 Category Interactive Cards with Top Accent Rule */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                  {/* 1. Q1 */}
+                {/* Proportional Segmented Track Leading the Distribution */}
+                <div
+                  aria-label="100% Portfolio Distribution Bar"
+                  className="h-2 w-full rounded-full bg-[#E4E9F2] overflow-hidden flex gap-[2px]"
+                >
+                  {stats.portfolioDistribution.Q1.percentage > 0 && (
+                    <div
+                      style={{
+                        width: `${stats.portfolioDistribution.Q1.percentage}%`,
+                      }}
+                      className="bg-[#1E40AF] h-full rounded-full"
+                      title={`Q1 Journals: ${stats.portfolioDistribution.Q1.percentage}% (${stats.portfolioDistribution.Q1.count} papers)`}
+                    />
+                  )}
+                  {stats.portfolioDistribution.Q2.percentage > 0 && (
+                    <div
+                      style={{
+                        width: `${stats.portfolioDistribution.Q2.percentage}%`,
+                      }}
+                      className="bg-[#0F766E] h-full rounded-full"
+                      title={`Q2 Journals: ${stats.portfolioDistribution.Q2.percentage}% (${stats.portfolioDistribution.Q2.count} papers)`}
+                    />
+                  )}
+                  {stats.portfolioDistribution.Q3.percentage > 0 && (
+                    <div
+                      style={{
+                        width: `${stats.portfolioDistribution.Q3.percentage}%`,
+                      }}
+                      className="bg-[#C27803] h-full rounded-full"
+                      title={`Q3 Journals: ${stats.portfolioDistribution.Q3.percentage}% (${stats.portfolioDistribution.Q3.count} papers)`}
+                    />
+                  )}
+                  {stats.portfolioDistribution.Q4.percentage > 0 && (
+                    <div
+                      style={{
+                        width: `${stats.portfolioDistribution.Q4.percentage}%`,
+                      }}
+                      className="bg-[#BE123C] h-full rounded-full"
+                      title={`Q4 Journals: ${stats.portfolioDistribution.Q4.percentage}% (${stats.portfolioDistribution.Q4.count} papers)`}
+                    />
+                  )}
+                  {stats.portfolioDistribution.Conference.percentage > 0 && (
+                    <div
+                      style={{
+                        width: `${stats.portfolioDistribution.Conference.percentage}%`,
+                      }}
+                      className="bg-[#4338CA] h-full rounded-full"
+                      title={`Conference: ${stats.portfolioDistribution.Conference.percentage}% (${stats.portfolioDistribution.Conference.count} papers)`}
+                    />
+                  )}
+                  {stats.portfolioDistribution['Non-Indexed'].percentage > 0 && (
+                    <div
+                      style={{
+                        width: `${stats.portfolioDistribution['Non-Indexed'].percentage}%`,
+                      }}
+                      className="bg-[#64748B] h-full rounded-full"
+                      title={`Others: ${stats.portfolioDistribution['Non-Indexed'].percentage}% (${stats.portfolioDistribution['Non-Indexed'].count} papers)`}
+                    />
+                  )}
+                </div>
+
+                {/* Unboxed 6-Column Interactive Legend */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-6 gap-y-5">
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q1')}
-                    className="relative overflow-hidden text-left p-3.5 rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] hover:bg-[#EFF4FF]/60 hover:border-[#93B4EE] transition-all cursor-pointer group"
+                    className="group text-left py-1.5 -mx-2 px-2 rounded-lg hover:bg-white/75 transition-colors cursor-pointer"
                   >
-                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] bg-[#1E40AF]" />
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#1E3A8A]">
-                      Q1 Journals
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className="w-3 h-[3px] rounded-full bg-[#1E40AF] shrink-0" />
+                      <span className="text-xs font-medium text-slate-500 group-hover:text-[#0B1120] transition-colors">
+                        Q1 Journals
+                      </span>
                     </div>
                     <div
                       data-testid="kpi-q1-percentage"
-                      className="text-xl font-bold font-mono text-[#0B1120] group-hover:text-[#1E40AF] tabular-nums mt-1.5"
+                      className="mt-2 text-xl sm:text-2xl font-semibold font-mono text-[#0B1120] group-hover:text-[#1E40AF] tabular-nums leading-none transition-colors"
                     >
                       {stats.portfolioDistribution.Q1.percentage}%
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                    <div className="mt-1 text-xs font-mono text-slate-400 tabular-nums">
                       {stats.portfolioDistribution.Q1.count} papers
                     </div>
                   </button>
 
-                  {/* 2. Q2 */}
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q2')}
-                    className="relative overflow-hidden text-left p-3.5 rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] hover:bg-[#ECFDF5]/60 hover:border-[#6EE7B7] transition-all cursor-pointer group"
+                    className="group text-left py-1.5 -mx-2 px-2 rounded-lg hover:bg-white/75 transition-colors cursor-pointer"
                   >
-                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] bg-[#0F766E]" />
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0F766E]">
-                      Q2 Journals
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className="w-3 h-[3px] rounded-full bg-[#0F766E] shrink-0" />
+                      <span className="text-xs font-medium text-slate-500 group-hover:text-[#0B1120] transition-colors">
+                        Q2 Journals
+                      </span>
                     </div>
                     <div
                       data-testid="kpi-q2-percentage"
-                      className="text-xl font-bold font-mono text-[#0B1120] group-hover:text-[#0F766E] tabular-nums mt-1.5"
+                      className="mt-2 text-xl sm:text-2xl font-semibold font-mono text-[#0B1120] group-hover:text-[#0F766E] tabular-nums leading-none transition-colors"
                     >
                       {stats.portfolioDistribution.Q2.percentage}%
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                    <div className="mt-1 text-xs font-mono text-slate-400 tabular-nums">
                       {stats.portfolioDistribution.Q2.count} papers
                     </div>
                   </button>
 
-                  {/* 3. Q3 */}
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q3')}
-                    className="relative overflow-hidden text-left p-3.5 rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] hover:bg-[#FFFBEB]/80 hover:border-[#FCD34D] transition-all cursor-pointer group"
+                    className="group text-left py-1.5 -mx-2 px-2 rounded-lg hover:bg-white/75 transition-colors cursor-pointer"
                   >
-                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] bg-[#C27803]" />
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#92400E]">
-                      Q3 Journals
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className="w-3 h-[3px] rounded-full bg-[#C27803] shrink-0" />
+                      <span className="text-xs font-medium text-slate-500 group-hover:text-[#0B1120] transition-colors">
+                        Q3 Journals
+                      </span>
                     </div>
                     <div
                       data-testid="kpi-q3-percentage"
-                      className="text-xl font-bold font-mono text-[#0B1120] group-hover:text-[#B45309] tabular-nums mt-1.5"
+                      className="mt-2 text-xl sm:text-2xl font-semibold font-mono text-[#0B1120] group-hover:text-[#B45309] tabular-nums leading-none transition-colors"
                     >
                       {stats.portfolioDistribution.Q3.percentage}%
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                    <div className="mt-1 text-xs font-mono text-slate-400 tabular-nums">
                       {stats.portfolioDistribution.Q3.count} papers
                     </div>
                   </button>
 
-                  {/* 4. Q4 */}
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Q4')}
-                    className="relative overflow-hidden text-left p-3.5 rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] hover:bg-[#FFF1F2]/70 hover:border-[#FDA4AF] transition-all cursor-pointer group"
+                    className="group text-left py-1.5 -mx-2 px-2 rounded-lg hover:bg-white/75 transition-colors cursor-pointer"
                   >
-                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] bg-[#BE123C]" />
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#9F1239]">
-                      Q4 Journals
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className="w-3 h-[3px] rounded-full bg-[#BE123C] shrink-0" />
+                      <span className="text-xs font-medium text-slate-500 group-hover:text-[#0B1120] transition-colors">
+                        Q4 Journals
+                      </span>
                     </div>
                     <div
                       data-testid="kpi-q4-percentage"
-                      className="text-xl font-bold font-mono text-[#0B1120] group-hover:text-[#BE123C] tabular-nums mt-1.5"
+                      className="mt-2 text-xl sm:text-2xl font-semibold font-mono text-[#0B1120] group-hover:text-[#BE123C] tabular-nums leading-none transition-colors"
                     >
                       {stats.portfolioDistribution.Q4.percentage}%
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                    <div className="mt-1 text-xs font-mono text-slate-400 tabular-nums">
                       {stats.portfolioDistribution.Q4.count} papers
                     </div>
                   </button>
 
-                  {/* 5. Conference */}
                   <button
                     type="button"
                     onClick={() => handleQuickFilterType('Conference')}
-                    className="relative overflow-hidden text-left p-3.5 rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] hover:bg-[#EEF2FF]/70 hover:border-[#A5B4FC] transition-all cursor-pointer group"
+                    className="group text-left py-1.5 -mx-2 px-2 rounded-lg hover:bg-white/75 transition-colors cursor-pointer"
                   >
-                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] bg-[#4338CA]" />
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#3730A3]">
-                      Conference
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className="w-3 h-[3px] rounded-full bg-[#4338CA] shrink-0" />
+                      <span className="text-xs font-medium text-slate-500 group-hover:text-[#0B1120] transition-colors">
+                        Conference
+                      </span>
                     </div>
                     <div
                       data-testid="kpi-conference-percentage"
-                      className="text-xl font-bold font-mono text-[#0B1120] group-hover:text-[#4338CA] tabular-nums mt-1.5"
+                      className="mt-2 text-xl sm:text-2xl font-semibold font-mono text-[#0B1120] group-hover:text-[#4338CA] tabular-nums leading-none transition-colors"
                     >
                       {stats.portfolioDistribution.Conference.percentage}%
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                    <div className="mt-1 text-xs font-mono text-slate-400 tabular-nums">
                       {stats.portfolioDistribution.Conference.count} papers
                     </div>
                   </button>
 
-                  {/* 6. Others / Non-Indexed */}
                   <button
                     type="button"
                     onClick={() => handleQuickFilterQuartile('Unranked')}
-                    className="relative overflow-hidden text-left p-3.5 rounded-xl border border-[#E2E7F0] bg-[#FAFBFD] hover:bg-[#F1F5F9] hover:border-[#CBD5E1] transition-all cursor-pointer group"
+                    className="group text-left py-1.5 -mx-2 px-2 rounded-lg hover:bg-white/75 transition-colors cursor-pointer"
                   >
-                    <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[3px] bg-[#64748B]" />
-                    <div className="text-xs font-semibold text-slate-600 group-hover:text-[#0B1120]">
-                      Others
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className="w-3 h-[3px] rounded-full bg-[#64748B] shrink-0" />
+                      <span className="text-xs font-medium text-slate-500 group-hover:text-[#0B1120] transition-colors">
+                        Others
+                      </span>
                     </div>
                     <div
                       data-testid="kpi-others-percentage"
-                      className="text-xl font-bold font-mono text-[#0B1120] tabular-nums mt-1.5"
+                      className="mt-2 text-xl sm:text-2xl font-semibold font-mono text-[#0B1120] tabular-nums leading-none transition-colors"
                     >
                       {stats.portfolioDistribution['Non-Indexed'].percentage}%
                     </div>
-                    <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
+                    <div className="mt-1 text-xs font-mono text-slate-400 tabular-nums">
                       {stats.portfolioDistribution['Non-Indexed'].count} papers
                     </div>
                   </button>
                 </div>
-
-                {/* Sleek Segmented Distribution Track */}
-                <div
-                  aria-label="100% Portfolio Distribution Bar"
-                  className="h-2.5 w-full rounded-full bg-[#EEF2F7] overflow-hidden flex gap-0.5 p-0.5"
-                >
-                  <div
-                    style={{
-                      width: `${stats.portfolioDistribution.Q1.percentage}%`,
-                    }}
-                    className="bg-[#1E40AF] h-full rounded-full"
-                    title={`Q1 Journals: ${stats.portfolioDistribution.Q1.percentage}% (${stats.portfolioDistribution.Q1.count} papers)`}
-                  />
-                  <div
-                    style={{
-                      width: `${stats.portfolioDistribution.Q2.percentage}%`,
-                    }}
-                    className="bg-[#0F766E] h-full rounded-full"
-                    title={`Q2 Journals: ${stats.portfolioDistribution.Q2.percentage}% (${stats.portfolioDistribution.Q2.count} papers)`}
-                  />
-                  <div
-                    style={{
-                      width: `${stats.portfolioDistribution.Q3.percentage}%`,
-                    }}
-                    className="bg-[#C27803] h-full rounded-full"
-                    title={`Q3 Journals: ${stats.portfolioDistribution.Q3.percentage}% (${stats.portfolioDistribution.Q3.count} papers)`}
-                  />
-                  <div
-                    style={{
-                      width: `${stats.portfolioDistribution.Q4.percentage}%`,
-                    }}
-                    className="bg-[#BE123C] h-full rounded-full"
-                    title={`Q4 Journals: ${stats.portfolioDistribution.Q4.percentage}% (${stats.portfolioDistribution.Q4.count} papers)`}
-                  />
-                  <div
-                    style={{
-                      width: `${stats.portfolioDistribution.Conference.percentage}%`,
-                    }}
-                    className="bg-[#4338CA] h-full rounded-full"
-                    title={`Conference: ${stats.portfolioDistribution.Conference.percentage}% (${stats.portfolioDistribution.Conference.count} papers)`}
-                  />
-                  <div
-                    style={{
-                      width: `${stats.portfolioDistribution['Non-Indexed'].percentage}%`,
-                    }}
-                    className="bg-[#64748B] h-full rounded-full"
-                    title={`Others: ${stats.portfolioDistribution['Non-Indexed'].percentage}% (${stats.portfolioDistribution['Non-Indexed'].count} papers)`}
-                  />
-                </div>
               </section>
 
-              {/* Row 3: Flattened Global Collaboration Map */}
-              <FlatWorldCollaborationMap
-                profile={activeProfile}
-                universities={universities}
-                onSelectUniversity={handleInspectUniversityOnGlobe}
-              />
+              {/* Row 3: Open Global Collaboration Map */}
+              <div className="py-8 border-b border-[#DDE4EE]">
+                <FlatWorldCollaborationMap
+                  profile={activeProfile}
+                  universities={universities}
+                  onSelectUniversity={handleInspectUniversityOnGlobe}
+                />
+              </div>
 
               {/* Department Faculty Roster & Live Management Panel */}
               {activeDepartment && (
-                <DepartmentFacultyPanel
-                  dashboard={activeDepartment}
-                  onDepartmentUpdated={applyDepartmentPayload}
-                  onDepartmentDeleted={() => {
-                    setActiveDepartment(null);
-                    setActiveProfile(null);
-                    navigateToPage('departments');
-                  }}
-                  onOpenEditModal={() => {
-                    setEditingDepartment(activeDepartment.department);
-                    setIsDeptModalOpen(true);
-                  }}
-                  onInspectFacultyProfile={handleOpenResearcherProfile}
-                  onRequireSignIn={() => {
-                    setPendingExport(null);
-                    setIsAuthModalOpen(true);
-                  }}
-                />
+                <div className="py-8 border-b border-[#DDE4EE]">
+                  <DepartmentFacultyPanel
+                    dashboard={activeDepartment}
+                    onDepartmentUpdated={applyDepartmentPayload}
+                    onDepartmentDeleted={() => {
+                      setActiveDepartment(null);
+                      setActiveProfile(null);
+                      navigateToPage('departments');
+                    }}
+                    onOpenEditModal={() => {
+                      setEditingDepartment(activeDepartment.department);
+                      setIsDeptModalOpen(true);
+                    }}
+                    onInspectFacultyProfile={handleOpenResearcherProfile}
+                    onRequireSignIn={() => {
+                      setPendingExport(null);
+                      setIsAuthModalOpen(true);
+                    }}
+                  />
+                </div>
               )}
 
-              {/* Quick Navigation Cards to Dedicated Pages */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {/* Open Hairline Section Index Strip */}
+              <div className="border-b border-[#DDE4EE] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#DDE4EE]">
                 <button
                   type="button"
                   onClick={() => navigateToPage('charts')}
-                  className="surface-card-interactive text-left rounded-xl p-4 flex items-center justify-between group cursor-pointer"
+                  className="py-4 lg:pr-6 flex items-center justify-between gap-3 text-left group cursor-pointer"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-[#EFF4FF] text-[#1E3A8A] flex items-center justify-center shrink-0">
-                      <BarChart3 className="w-4 h-4" />
-                    </div>
-                    <div className="text-sm font-semibold text-[#0B1120]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <BarChart3 className="w-4 h-4 text-slate-400 group-hover:text-[#0B1120] transition-colors shrink-0" />
+                    <span className="text-xs sm:text-sm font-medium text-[#0B1120] group-hover:text-[#1E3A8A] transition-colors truncate">
                       Bibliometric Analytics
-                    </div>
+                    </span>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] group-hover:translate-x-0.5 transition-all shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0B1120] group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigateToPage('map')}
-                  className="surface-card-interactive text-left rounded-xl p-4 flex items-center justify-between group cursor-pointer"
+                  className="py-4 pl-4 lg:px-6 flex items-center justify-between gap-3 text-left group cursor-pointer"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-[#ECFEFF] text-[#0E7490] flex items-center justify-center shrink-0">
-                      <Globe2 className="w-4 h-4" />
-                    </div>
-                    <div className="text-sm font-semibold text-[#0B1120]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Globe2 className="w-4 h-4 text-slate-400 group-hover:text-[#0B1120] transition-colors shrink-0" />
+                    <span className="text-xs sm:text-sm font-medium text-[#0B1120] group-hover:text-[#1E3A8A] transition-colors truncate">
                       Collaboration Network
-                    </div>
+                    </span>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] group-hover:translate-x-0.5 transition-all shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0B1120] group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigateToPage('publications')}
-                  className="surface-card-interactive text-left rounded-xl p-4 flex items-center justify-between group cursor-pointer"
+                  className="py-4 lg:px-6 flex items-center justify-between gap-3 text-left group cursor-pointer"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-[#EEF2FF] text-[#4338CA] flex items-center justify-center shrink-0">
-                      <BookOpen className="w-4 h-4" />
-                    </div>
-                    <div className="text-sm font-semibold text-[#0B1120]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <BookOpen className="w-4 h-4 text-slate-400 group-hover:text-[#0B1120] transition-colors shrink-0" />
+                    <span className="text-xs sm:text-sm font-medium text-[#0B1120] group-hover:text-[#1E3A8A] transition-colors truncate">
                       Publication Portfolio
-                    </div>
+                    </span>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] group-hover:translate-x-0.5 transition-all shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0B1120] group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigateToPage('directories')}
-                  className="surface-card-interactive text-left rounded-xl p-4 flex items-center justify-between group cursor-pointer"
+                  className="py-4 pl-4 lg:pl-6 flex items-center justify-between gap-3 text-left group cursor-pointer"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-[#ECFDF5] text-[#0F766E] flex items-center justify-center shrink-0">
-                      <Users className="w-4 h-4" />
-                    </div>
-                    <div className="text-sm font-semibold text-[#0B1120]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Users className="w-4 h-4 text-slate-400 group-hover:text-[#0B1120] transition-colors shrink-0" />
+                    <span className="text-xs sm:text-sm font-medium text-[#0B1120] group-hover:text-[#1E3A8A] transition-colors truncate">
                       Institutional Registry
-                    </div>
+                    </span>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#1E3A8A] group-hover:translate-x-0.5 transition-all shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0B1120] group-hover:translate-x-0.5 transition-all shrink-0" />
                 </button>
               </div>
 
-              {/* Overview Summary Split: Leading Partner Institutions & Most Cited Publications */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="surface-card rounded-2xl p-5 sm:p-6">
-                  <div className="flex items-center justify-between pb-3 mb-1 border-b border-[#EAEFF6]">
-                    <h3 className="text-sm font-bold text-[#0B1120]">
-                      Leading Collaborating Institutions ({universities.length})
+              {/* Open Two-Column Editorial Ledger: Leading Partner Institutions & Most Cited Publications */}
+              <div className="pt-8 pb-4 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-12">
+                <div>
+                  <div className="flex items-baseline justify-between pb-3 border-b border-[#0B1120]/15">
+                    <h3 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
+                      Leading Collaborating Institutions{' '}
+                      <span className="font-mono text-xs font-normal text-slate-400 tabular-nums">
+                        ({universities.length})
+                      </span>
                     </h3>
                     <button
                       type="button"
                       onClick={() => navigateToPage('map')}
-                      className="text-xs font-semibold text-[#1E3A8A] hover:text-[#0B1120] cursor-pointer transition-colors"
+                      className="text-xs font-medium text-[#1E3A8A] hover:text-[#0B1120] cursor-pointer transition-colors"
                     >
                       Network Map →
                     </button>
                   </div>
-                  <div className="divide-y divide-[#F0F3F8]">
+                  <div className="divide-y divide-[#E4E9F2]">
                     {universities.slice(0, 5).map((uni, idx) => (
                       <div
                         key={`${uni.universityId}-${idx}`}
-                        className="py-3 flex items-center justify-between gap-3"
+                        className="py-3.5 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0 flex-1 pr-2">
                           <div className="text-xs font-semibold text-[#0B1120] truncate flex items-center gap-2">
@@ -2015,8 +2003,8 @@ export default function App() {
                               : 'co-authors'}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <span className="text-xs font-mono font-semibold text-[#0B1120] tabular-nums whitespace-nowrap">
+                        <div className="flex items-center gap-3.5 shrink-0">
+                          <span className="text-xs font-mono font-medium text-[#0B1120] tabular-nums whitespace-nowrap">
                             {uni.paperCount}{' '}
                             {uni.paperCount === 1 ? 'paper' : 'papers'}
                           </span>
@@ -2025,9 +2013,9 @@ export default function App() {
                             onClick={() =>
                               handleInspectUniversityOnGlobe(uni.universityId)
                             }
-                            className="px-2.5 py-1 text-xs font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] rounded-md cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                            className="text-xs font-medium text-slate-500 hover:text-[#1E3A8A] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                           >
-                            Locate
+                            Locate →
                           </button>
                         </div>
                       </div>
@@ -2035,26 +2023,26 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="surface-card rounded-2xl p-5 sm:p-6">
-                  <div className="flex items-center justify-between pb-3 mb-1 border-b border-[#EAEFF6]">
-                    <h3 className="text-sm font-bold text-[#0B1120]">
+                <div>
+                  <div className="flex items-baseline justify-between pb-3 border-b border-[#0B1120]/15">
+                    <h3 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
                       Most Cited Publications
                     </h3>
                     <button
                       type="button"
                       onClick={() => navigateToPage('publications')}
-                      className="text-xs font-semibold text-[#1E3A8A] hover:text-[#0B1120] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                      className="text-xs font-medium text-[#1E3A8A] hover:text-[#0B1120] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                     >
                       Full Portfolio ({stats.totalPapers}) →
                     </button>
                   </div>
-                  <div className="divide-y divide-[#F0F3F8]">
+                  <div className="divide-y divide-[#E4E9F2]">
                     {activeProfile.publications.slice(0, 5).map((pub) => {
                       const cat = getPublicationPortfolioCategory(pub);
                       return (
                         <div
                           key={pub.id}
-                          className="py-3 flex items-center justify-between gap-3"
+                          className="py-3.5 flex items-center justify-between gap-3"
                         >
                           <div className="min-w-0 flex-1 pr-3 overflow-hidden">
                             <a
@@ -2063,20 +2051,23 @@ export default function App() {
                               rel="noopener noreferrer"
                               className="text-xs font-semibold text-[#0B1120] hover:text-[#1E3A8A] hover:underline flex items-center gap-1.5 w-full min-w-0 group"
                             >
-                              <span className="block truncate flex-1 min-w-0">{pub.title}</span>
+                              <span className="block truncate flex-1 min-w-0">
+                                {pub.title}
+                              </span>
                               <ExternalLink className="w-3 h-3 shrink-0 text-slate-400 group-hover:text-[#1E3A8A]" />
                             </a>
                             <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                              {pub.venue}{pub.year > 0 ? ` · ${pub.year}` : ''} ·{' '}
-                              <span className="font-semibold text-slate-700">
+                              {pub.venue}
+                              {pub.year > 0 ? ` · ${pub.year}` : ''} ·{' '}
+                              <span className="font-medium text-slate-700">
                                 {cat === 'Non-Indexed' ? 'Others' : cat}
                               </span>
                             </div>
                           </div>
                           <div className="shrink-0 text-right">
-                            <span className="text-xs font-mono font-bold text-[#0B1120] tabular-nums whitespace-nowrap">
+                            <span className="text-xs font-mono font-semibold text-[#0B1120] tabular-nums whitespace-nowrap">
                               {pub.citations.toLocaleString()}{' '}
-                              <span className="font-sans font-normal text-slate-500">
+                              <span className="font-sans font-normal text-slate-400">
                                 {pub.citations === 1 ? 'cite' : 'cites'}
                               </span>
                             </span>

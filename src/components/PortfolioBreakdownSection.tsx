@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ImageDown, Award, Users } from 'lucide-react';
+import { ImageDown } from 'lucide-react';
 import {
   ProfileStatistics,
   Quartile,
@@ -136,17 +136,17 @@ export const PortfolioBreakdownSection: React.FC<
     <section
       id="charts"
       aria-label="Bibliometric Analytics Charts"
-      className="scroll-mt-20 space-y-6"
+      className="scroll-mt-20 space-y-0"
     >
       {/* Row 1: Quartile & Indexing Donut Chart + Document Type Classification + Citation Impact Distribution */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      <div className="py-8 border-b border-[#DDE4EE] grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
         {/* Chart 1: 6-Category Portfolio Distribution Donut Chart (100% Total) */}
         <div
           id="chart-quartile-donut"
-          className="lg:col-span-4 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+          className="lg:col-span-4 flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EAEFF6]">
-            <h2 className="text-sm font-bold text-[#0B1120]">
+          <div className="flex items-baseline justify-between gap-2 pb-3 mb-3 border-b border-[#0B1120]/15">
+            <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
               Quartile &amp; Indexing Distribution
             </h2>
             <button
@@ -159,7 +159,7 @@ export const PortfolioBreakdownSection: React.FC<
                 )
               }
               aria-label="Export Quartile Distribution chart as PNG"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageDown className="w-3.5 h-3.5" />
               <span>PNG</span>
@@ -277,10 +277,10 @@ export const PortfolioBreakdownSection: React.FC<
         {/* Chart 2: Document Type Classification */}
         <div
           id="chart-pub-types"
-          className="lg:col-span-4 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+          className="lg:col-span-4 flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EAEFF6]">
-            <h2 className="text-sm font-bold text-[#0B1120]">
+          <div className="flex items-baseline justify-between gap-2 pb-3 mb-3 border-b border-[#0B1120]/15">
+            <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
               Document Type Classification
             </h2>
             <button
@@ -293,7 +293,7 @@ export const PortfolioBreakdownSection: React.FC<
                 )
               }
               aria-label="Export Document Type Classification chart as PNG"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageDown className="w-3.5 h-3.5" />
               <span>PNG</span>
@@ -369,10 +369,10 @@ export const PortfolioBreakdownSection: React.FC<
         {/* Chart 3: Citation Impact Distribution */}
         <div
           id="chart-citation-brackets"
-          className="lg:col-span-4 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+          className="lg:col-span-4 flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EAEFF6]">
-            <h2 className="text-sm font-bold text-[#0B1120]">
+          <div className="flex items-baseline justify-between gap-2 pb-3 mb-3 border-b border-[#0B1120]/15">
+            <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
               Citation Impact Distribution
             </h2>
             <button
@@ -385,7 +385,7 @@ export const PortfolioBreakdownSection: React.FC<
                 )
               }
               aria-label="Export Citation Impact Distribution chart as PNG"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageDown className="w-3.5 h-3.5" />
               <span>PNG</span>
@@ -458,14 +458,14 @@ export const PortfolioBreakdownSection: React.FC<
       </div>
 
       {/* Row 2: Annual Citation & Publication Trajectory + Quartile Composition by Year + Leading Collaborating Nations */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      <div className="py-8 border-b border-[#DDE4EE] grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
         {/* Chart 4: Annual Citation & Publication Trajectory */}
         <div
           id="chart-yearly-trend"
-          className="lg:col-span-5 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+          className="lg:col-span-5 flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EAEFF6]">
-            <h2 className="text-sm font-bold text-[#0B1120]">
+          <div className="flex items-baseline justify-between gap-2 pb-3 mb-3 border-b border-[#0B1120]/15">
+            <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
               Annual Citation &amp; Publication Trajectory
             </h2>
             <button
@@ -478,7 +478,7 @@ export const PortfolioBreakdownSection: React.FC<
                 )
               }
               aria-label="Export Annual Trajectory chart as PNG"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageDown className="w-3.5 h-3.5" />
               <span>PNG</span>
@@ -575,10 +575,10 @@ export const PortfolioBreakdownSection: React.FC<
         {/* Chart 5: Quartile Composition by Year (Q1, Q2, Q3, Q4, Conference, Others) */}
         <div
           id="chart-quartile-yearly"
-          className="lg:col-span-4 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+          className="lg:col-span-4 flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EAEFF6]">
-            <h2 className="text-sm font-bold text-[#0B1120]">
+          <div className="flex items-baseline justify-between gap-2 pb-3 mb-3 border-b border-[#0B1120]/15">
+            <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
               Quartile Composition by Year
             </h2>
             <button
@@ -591,7 +591,7 @@ export const PortfolioBreakdownSection: React.FC<
                 )
               }
               aria-label="Export Quartile Composition by Year chart as PNG"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageDown className="w-3.5 h-3.5" />
               <span>PNG</span>
@@ -801,10 +801,10 @@ export const PortfolioBreakdownSection: React.FC<
         {/* Chart 6: Leading Collaborating Nations */}
         <div
           id="chart-top-countries"
-          className="lg:col-span-3 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+          className="lg:col-span-3 flex flex-col justify-between"
         >
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-[#EAEFF6]">
-            <h2 className="text-sm font-bold text-[#0B1120]">
+          <div className="flex items-baseline justify-between gap-2 pb-3 mb-3 border-b border-[#0B1120]/15">
+            <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
               Leading Collaborating Nations
             </h2>
             <button
@@ -817,7 +817,7 @@ export const PortfolioBreakdownSection: React.FC<
                 )
               }
               aria-label="Export Leading Collaborating Nations chart as PNG"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ImageDown className="w-3.5 h-3.5" />
               <span>PNG</span>
@@ -886,17 +886,12 @@ export const PortfolioBreakdownSection: React.FC<
         {topImpactJournals.length > 0 && (
           <div
             id="chart-top-impact-journals"
-            className="lg:col-span-6 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+            className="lg:col-span-6 pt-2 flex flex-col justify-between"
           >
-            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[#EAEFF6]">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 bg-[#EFF4FF] text-[#1E3A8A] rounded-lg">
-                  <Award className="w-4 h-4" />
-                </div>
-                <h2 className="text-sm font-bold text-[#0B1120]">
-                  High-Impact Publishing Venues
-                </h2>
-              </div>
+            <div className="flex items-baseline justify-between gap-2 pb-3 mb-4 border-b border-[#0B1120]/15">
+              <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
+                High-Impact Publishing Venues
+              </h2>
               <button
                 type="button"
                 onClick={() =>
@@ -907,7 +902,7 @@ export const PortfolioBreakdownSection: React.FC<
                   )
                 }
                 aria-label="Export High-Impact Publishing Venues chart as PNG"
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ImageDown className="w-3.5 h-3.5" />
                 <span>PNG</span>
@@ -1036,17 +1031,12 @@ export const PortfolioBreakdownSection: React.FC<
         {topCoAuthors.length > 0 && (
           <div
             id="chart-leading-coauthors"
-            className="lg:col-span-6 surface-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between"
+            className="lg:col-span-6 pt-2 flex flex-col justify-between"
           >
-            <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[#EAEFF6]">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 bg-[#ECFDF5] text-[#0F766E] rounded-lg">
-                  <Users className="w-4 h-4" />
-                </div>
-                <h2 className="text-sm font-bold text-[#0B1120]">
-                  Leading Co-Authors
-                </h2>
-              </div>
+            <div className="flex items-baseline justify-between gap-2 pb-3 mb-4 border-b border-[#0B1120]/15">
+              <h2 className="font-display text-sm font-semibold text-[#0B1120] tracking-[-0.015em]">
+                Leading Co-Authors
+              </h2>
               <button
                 type="button"
                 onClick={() =>
@@ -1057,7 +1047,7 @@ export const PortfolioBreakdownSection: React.FC<
                   )
                 }
                 aria-label="Export Leading Co-Authors chart as PNG"
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-[#0B1120] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ImageDown className="w-3.5 h-3.5" />
                 <span>PNG</span>
