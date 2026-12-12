@@ -389,6 +389,12 @@ export async function generateResearcherPdfReport(params: {
 }): Promise<void> {
   const { profile, stats, universities, coAuthors, countries, journals } =
     params;
+  const isDepartmentReport = String(profile.id || '').startsWith('dept-');
+  const deptOnlyAuthors = isDepartmentReport
+    ? coAuthors.filter((a) => a.isDepartmentFaculty)
+    : coAuthors;
+  const reportAuthors =
+    deptOnlyAuthors.length > 0 ? deptOnlyAuthors : coAuthors;
 
   const avatarPngUrl = await loadCircularAvatarPngDataUrl(profile);
 
@@ -476,12 +482,16 @@ export async function generateResearcherPdfReport(params: {
     contentW
   );
 
+  const collaboratingUniversities = isDepartmentReport
+    ? universities.filter((u) => !u.isHomeInstitution)
+    : universities;
+
   // 1. Top Row: 4 Primary Metric Cards (Matching Web Highlight Cards)
   const metricCards = [
     {
       label: 'VERIFIED PUBLICATIONS',
       value: String(stats.totalPapers),
-      sub: 'Peer-reviewed corpus',
+      sub: isDepartmentReport ? 'Unique department corpus' : 'Peer-reviewed corpus',
     },
     {
       label: 'CUMULATIVE CITATIONS',
@@ -495,7 +505,7 @@ export async function generateResearcherPdfReport(params: {
     },
     {
       label: 'INSTITUTIONAL NETWORK',
-      value: String(universities.length),
+      value: String(collaboratingUniversities.length),
       sub: `Across ${countries.length} collaborating nations`,
     },
   ];
@@ -804,7 +814,6 @@ export async function generateResearcherPdfReport(params: {
   });
 
   // Card 3: Top 4 Research Authors / Co-Authors
-  const isDepartmentReport = String(profile.id || '').startsWith('dept-');
   const c3X = margin + (p1ColW + 2.5) * 2;
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(226, 232, 240);
@@ -818,7 +827,7 @@ export async function generateResearcherPdfReport(params: {
     p1CardY + 5.0
   );
 
-  const p1Authors = coAuthors.slice(0, 4);
+  const p1Authors = reportAuthors.slice(0, 4);
   const p1MaxAuthorPapers = Math.max(1, ...p1Authors.map((a) => a.paperCount));
   p1Authors.forEach((a, idx) => {
     const ry = p1CardY + 7.5 + idx * 12.0;
@@ -980,7 +989,7 @@ export async function generateResearcherPdfReport(params: {
 
   const halfW = (contentW - 4) / 2;
   const top10Countries = countries.slice(0, 10);
-  const top10CoAuthors = coAuthors.slice(0, 10);
+  const top10CoAuthors = reportAuthors.slice(0, 10);
   const maxTopCountryPapers = Math.max(
     1,
     ...top10Countries.map((c) => c.paperCount)
@@ -1113,7 +1122,9 @@ export async function generateResearcherPdfReport(params: {
     contentW
   );
 
-  const top10Unis = universities.slice(0, 10);
+  const top10Unis = (
+    collaboratingUniversities.length > 0 ? collaboratingUniversities : universities
+  ).slice(0, 10);
   const top10Journals = journals.slice(0, 10);
   const maxUniPapers = Math.max(1, ...top10Unis.map((u) => u.paperCount));
   const maxJournalPapers = Math.max(

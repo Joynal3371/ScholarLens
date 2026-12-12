@@ -760,29 +760,46 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
                         </a>
                       </div>
                       <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-1.5">
-                        {pub.coAuthors.map((ca, idx) => (
-                          <React.Fragment key={`${pub.id}-${ca.name}-${idx}`}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onSelectResearcher
-                                  ? onSelectResearcher(ca.name, ca.scholarUserId)
-                                  : onInspectUniversityOnGlobe(ca.universityId)
-                              }
-                              title={`View ${ca.name} in ScholarLens`}
-                              className={`hover:text-[#1E3A8A] hover:underline transition-colors cursor-pointer ${
-                                isDepartment && ca.isHomeInstitution
-                                  ? 'font-medium text-[#9A3412]'
-                                  : ''
-                              }`}
-                            >
-                              {ca.name} ({ca.universityName})
-                            </button>
-                            {idx < pub.coAuthors.length - 1 && (
-                              <span aria-hidden="true">·</span>
-                            )}
-                          </React.Fragment>
-                        ))}
+                        {pub.coAuthors.map((ca, idx) => {
+                          const hasInstitution = Boolean(
+                            ca.universityName &&
+                              !/unlisted/i.test(ca.universityName)
+                          );
+                          const isDeptAuthor = isDepartment && Boolean(ca.isDepartmentFaculty);
+                          return (
+                            <React.Fragment key={`${pub.id}-${ca.name}-${idx}`}>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSelectResearcher
+                                    ? onSelectResearcher(ca.name, ca.scholarUserId)
+                                    : onInspectUniversityOnGlobe(ca.universityId)
+                                }
+                                title={`View ${ca.name} in ScholarLens`}
+                                className="hover:text-[#1E3A8A] hover:underline transition-colors cursor-pointer"
+                              >
+                                <span
+                                  className={
+                                    isDeptAuthor
+                                      ? 'font-semibold text-[#C2410C]'
+                                      : ''
+                                  }
+                                >
+                                  {ca.name}
+                                </span>
+                                {hasInstitution && (
+                                  <span className="text-slate-500 font-normal">
+                                    {' '}
+                                    ({ca.universityName})
+                                  </span>
+                                )}
+                              </button>
+                              {idx < pub.coAuthors.length - 1 && (
+                                <span aria-hidden="true">·</span>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
                       </div>
                     </td>
 

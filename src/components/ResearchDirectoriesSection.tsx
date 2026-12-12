@@ -181,15 +181,18 @@ export const ResearchDirectoriesSection: React.FC<
             </thead>
             <tbody className="divide-y divide-[#F0F3F8] text-xs">
               {filteredCoAuthors.map((ca) => {
-                const highlightUniAuthor = isDepartment && Boolean(ca.isHomeInstitution);
+                const highlightDeptAuthor =
+                  isDepartment && Boolean(ca.isDepartmentFaculty);
+                const displayUniversity =
+                  ca.universityName && !/unlisted/i.test(ca.universityName)
+                    ? ca.universityName
+                    : '—';
+                const displayCountry =
+                  ca.country && !/unlisted/i.test(ca.country) ? ca.country : '—';
                 return (
                 <tr
                   key={ca.name}
-                  className={
-                    highlightUniAuthor
-                      ? 'bg-[#FFFBF5] hover:bg-[#FFF5E8] transition-colors'
-                      : 'hover:bg-[#F5F8FD] transition-colors'
-                  }
+                  className="hover:bg-[#F5F8FD] transition-colors"
                 >
                   <td className="py-3 pl-5 pr-3 font-semibold text-[#0B1120]">
                     <button
@@ -203,9 +206,9 @@ export const ResearchDirectoriesSection: React.FC<
                       <img
                         src={
                           (ca.avatarUrl && ca.avatarUrl.trim()) ||
-                          `/api/scholar/avatar?v=4&name=${encodeURIComponent(
+                          `/api/scholar/avatar?v=5&name=${encodeURIComponent(
                             ca.name
-                          )}&uni=${encodeURIComponent(ca.universityName)}${
+                          )}&uni=${encodeURIComponent(ca.universityName || '')}${
                             ca.orcid ? `&orcid=${encodeURIComponent(ca.orcid)}` : ''
                           }${
                             ca.scholarUserId
@@ -218,24 +221,34 @@ export const ResearchDirectoriesSection: React.FC<
                         referrerPolicy="no-referrer"
                         onError={(e) => {
                           const target = e.currentTarget;
-                          const fallbackUrl = `/api/scholar/avatar?v=4&name=${encodeURIComponent(
+                          const fallbackWithId = `/api/scholar/avatar?v=5&name=${encodeURIComponent(
                             ca.name
-                          )}&uni=${encodeURIComponent(ca.universityName)}${
+                          )}&uni=${encodeURIComponent(ca.universityName || '')}${
+                            ca.orcid ? `&orcid=${encodeURIComponent(ca.orcid)}` : ''
+                          }${
+                            ca.scholarUserId
+                              ? `&userId=${encodeURIComponent(ca.scholarUserId)}`
+                              : ''
+                          }`;
+                          const fallbackNoId = `/api/scholar/avatar?v=5&name=${encodeURIComponent(
+                            ca.name
+                          )}&uni=${encodeURIComponent(ca.universityName || '')}${
                             ca.orcid ? `&orcid=${encodeURIComponent(ca.orcid)}` : ''
                           }`;
-                          if (!target.src.endsWith(fallbackUrl)) {
-                            target.src = fallbackUrl;
+                          if (
+                            ca.scholarUserId &&
+                            !target.src.includes('/api/scholar/avatar')
+                          ) {
+                            target.src = fallbackWithId;
+                          } else if (!target.src.endsWith(fallbackNoId)) {
+                            target.src = fallbackNoId;
                           }
                         }}
-                        className={`w-7 h-7 rounded-full object-cover bg-[#F5F7FA] shrink-0 group-hover:ring-2 group-hover:ring-[#1E3A8A]/35 transition-all ${
-                          highlightUniAuthor
-                            ? 'border border-[#FB923C]'
-                            : 'border border-[#DCE3EE]'
-                        }`}
+                        className="w-7 h-7 rounded-full object-cover bg-[#F5F7FA] shrink-0 border border-[#DCE3EE] group-hover:ring-2 group-hover:ring-[#1E3A8A]/35 transition-all"
                       />
                       <span
                         className={`truncate group-hover:text-[#1E3A8A] group-hover:underline transition-colors ${
-                          highlightUniAuthor ? 'text-[#7C2D12]' : 'text-[#0B1120]'
+                          highlightDeptAuthor ? 'text-[#C2410C]' : 'text-[#0B1120]'
                         }`}
                       >
                         {ca.name}
@@ -243,16 +256,12 @@ export const ResearchDirectoriesSection: React.FC<
                     </button>
                   </td>
                   <td
-                    className={`py-3 px-3 truncate ${
-                      highlightUniAuthor
-                        ? 'text-[#C2410C] font-medium'
-                        : 'text-slate-700'
-                    }`}
-                    title={ca.universityName}
+                    className="py-3 px-3 truncate text-slate-700"
+                    title={displayUniversity}
                   >
-                    {ca.universityName}
+                    {displayUniversity}
                   </td>
-                  <td className="py-3 px-3 text-slate-600 truncate" title={ca.country}>{ca.country}</td>
+                  <td className="py-3 px-3 text-slate-600 truncate" title={displayCountry}>{displayCountry}</td>
                   <td className="py-3 px-3 text-right font-mono font-semibold text-[#0B1120] tabular-nums">
                     {ca.paperCount}
                   </td>

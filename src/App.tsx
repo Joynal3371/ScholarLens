@@ -1952,7 +1952,7 @@ export default function App() {
                 journals={journals}
                 coAuthors={coAuthors}
                 isDepartment={Boolean(activeDepartment)}
-                departmentUniversityName={activeDepartment?.department.universityName}
+                departmentFaculty={activeDepartment?.facultyAnalytics}
                 onQuickFilterQuartile={handleQuickFilterQuartile}
                 onQuickFilterType={handleQuickFilterType}
                 onExportChartPng={handleRequestChartPng}

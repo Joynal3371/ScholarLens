@@ -387,7 +387,7 @@ test('DepartmentStore blocks duplicate department registration until existing re
   }
 });
 
-test('aggregateDepartmentResearcherProfiles includes department faculty as highlighted home-university Leading Authors', async () => {
+test('aggregateDepartmentResearcherProfiles tags department faculty with isDepartmentFaculty while preserving historical paper institutions', async () => {
   const { aggregateCoAuthors } = await import('./scholarAnalytics');
 
   const ulabDept: DepartmentSummary = {
@@ -410,6 +410,18 @@ test('aggregateDepartmentResearcherProfiles includes department faculty as highl
       type: 'Journal',
       authorshipRole: 'First Author',
       openAccess: true,
+      authorAffiliation: {
+        name: 'ASM Shihavuddin',
+        universityId: 'ulab',
+        universityName: 'University of Liberal Arts Bangladesh',
+        city: 'Dhaka',
+        country: 'Bangladesh',
+        countryCode: 'BD',
+        continent: 'Asia',
+        lat: 23.75,
+        lng: 90.37,
+        isHomeInstitution: true,
+      },
       coAuthors: [
         {
           name: 'Dr. External Collaborator',
@@ -440,13 +452,25 @@ test('aggregateDepartmentResearcherProfiles includes department faculty as highl
     {
       id: 'l3',
       title: 'Wind Turbine Anomaly Detection',
-      year: 2023,
+      year: 2019,
       citations: 30,
       venue: 'Renewable Energy',
       quartile: 'Q1',
       type: 'Journal',
       authorshipRole: 'First Author',
       openAccess: false,
+      authorAffiliation: {
+        name: 'ASM Shihavuddin',
+        universityId: 'dtu-dk',
+        universityName: 'Technical University of Denmark',
+        city: 'Kongens Lyngby',
+        country: 'Denmark',
+        countryCode: 'DK',
+        continent: 'Europe',
+        lat: 55.78,
+        lng: 12.52,
+        isHomeInstitution: true,
+      },
       coAuthors: [
         {
           name: 'Dr. External Collaborator',
@@ -509,6 +533,31 @@ test('aggregateDepartmentResearcherProfiles includes department faculty as highl
     null
   );
 
+  // Verify historical paper affiliation is NOT overwritten by the professor's current department university
+  const windPaper = dashboard.aggregatedProfile.publications.find((p) =>
+    /Wind Turbine Anomaly Detection/i.test(p.title)
+  );
+  assert.ok(windPaper, 'Historical 2019 paper should exist in aggregated profile');
+  assert.equal(
+    windPaper.authorAffiliation?.universityName,
+    'Technical University of Denmark',
+    'Historical paper institution must remain Technical University of Denmark'
+  );
+  assert.equal(
+    windPaper.authorAffiliation?.isHomeInstitution,
+    false,
+    'Historical institution must not become home university orange dot'
+  );
+  assert.equal(
+    windPaper.authorAffiliation?.isDepartmentFaculty,
+    true,
+    'Department author on historical paper must still be tagged isDepartmentFaculty=true'
+  );
+  const windLeadCoAuthor = windPaper.coAuthors.find((ca) => /ASM Shihavuddin/i.test(ca.name));
+  assert.equal(windLeadCoAuthor?.universityName, 'Technical University of Denmark');
+  assert.equal(windLeadCoAuthor?.isDepartmentFaculty, true);
+  assert.equal(windLeadCoAuthor?.isHomeInstitution, false);
+
   const authors = aggregateCoAuthors(
     dashboard.aggregatedProfile.publications,
     dashboard.aggregatedProfile.name
@@ -518,20 +567,23 @@ test('aggregateDepartmentResearcherProfiles includes department faculty as highl
   const secondAuthor = authors.find((a) => a.name === 'Second Faculty');
   const extAuthor = authors.find((a) => a.name === 'External Collaborator');
 
-  assert.ok(leadAuthor, 'Department lead faculty must appear in Leading Authors');
+  assert.ok(leadAuthor, 'Department lead faculty must appear in aggregated authors');
   assert.equal(authors[0].name, 'ASM Shihavuddin', 'Top department author should rank #1');
   assert.equal(leadAuthor.paperCount, 3, 'Department author should count all 3 authored papers');
   assert.equal(leadAuthor.totalCitations, 120);
-  assert.equal(leadAuthor.isHomeInstitution, true, 'Department faculty must be marked isHomeInstitution=true');
+  assert.equal(leadAuthor.isDepartmentFaculty, true, 'Department faculty must be marked isDepartmentFaculty=true');
+  assert.equal(leadAuthor.isHomeInstitution, true, 'Current home paper marks isHomeInstitution=true');
   assert.match(leadAuthor.universityName, /University of Liberal Arts Bangladesh/i);
 
-  assert.ok(secondAuthor, 'Second department faculty must appear in Leading Authors');
-  assert.equal(secondAuthor.isHomeInstitution, true);
+  assert.ok(secondAuthor, 'Second department faculty must appear in aggregated authors');
+  assert.equal(secondAuthor.isDepartmentFaculty, true);
   assert.equal(secondAuthor.paperCount, 1);
 
-  assert.ok(extAuthor, 'External collaborator should still appear');
+  assert.ok(extAuthor, 'External collaborator should still appear in coAuthors list');
+  assert.equal(Boolean(extAuthor.isDepartmentFaculty), false, 'External collaborator must NOT be marked isDepartmentFaculty');
   assert.equal(Boolean(extAuthor.isHomeInstitution), false, 'External collaborator must not be highlighted as home university');
   assert.equal(extAuthor.paperCount, 2);
 });
+
 
 

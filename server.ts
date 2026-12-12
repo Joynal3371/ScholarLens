@@ -1893,15 +1893,12 @@ async function scrapeGoogleScholarFullProfile(
         const colleaguesUrl = `https://scholar.google.com/citations?view_op=list_colleagues&hl=en&user=${encodeURIComponent(
           userId
         )}`;
-        const collHtml = await fetchScholarPageHtml(colleaguesUrl, false);
+        const collHtml = await fetchScholarPageHtml(colleaguesUrl, true);
         if (collHtml) {
-          const collBlocks = [
-            ...collHtml.matchAll(
-              /<div class="gs_ai gs_scl[^"]*">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>/gi
-            ),
-          ];
-          for (const cb of collBlocks) {
-            const bHtml = cb[1];
+          const collChunks = collHtml
+            .split(/<div class="gs_ai gs_scl[^"]*">/i)
+            .slice(1);
+          for (const bHtml of collChunks) {
             const uMatch = bHtml.match(/user=([a-zA-Z0-9_-]+)/i);
             const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
             const imgMatch = bHtml.match(/<img[^>]*src="([^"]+)"/i);
@@ -1936,6 +1933,7 @@ async function scrapeGoogleScholarFullProfile(
               }
             }
           }
+          crawledColleaguesAt.set(userId.trim(), Date.now());
         }
       } catch {
         // Ignore optional colleague list scrape failure
@@ -7036,7 +7034,7 @@ const avatarBufferCache = new Map<
   { contentType: string; buffer: Buffer; timestamp: number }
 >();
 
-// Runtime-only colleague & portrait directory populated dynamically from live Google Scholar scrapes for all scholars equally
+// Persistent & runtime colleague directory populated from live Google Scholar scrapes across all scholars
 const scholarColleagueList: Array<{ u: string; n: string }> = [];
 
 const coAuthorPortraitDirectory = new Map<
@@ -7045,11 +7043,42 @@ const coAuthorPortraitDirectory = new Map<
 >();
 
 const runtimeRegisteredColleagueKeys = new Set<string>();
+const crawledColleaguesAt = new Map<string, number>();
+const inflightColleagueCrawls = new Set<string>();
+const SCHOLAR_COLLEAGUES_CACHE_FILE = path.resolve(
+  process.cwd(),
+  'src/data/scholarColleaguesCache.json'
+);
+let colleaguePersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersistScholarColleagues(): void {
+  if (process.env.VERCEL || process.env.READ_ONLY_FS === 'true') return;
+  if (colleaguePersistTimer) return;
+  colleaguePersistTimer = setTimeout(() => {
+    colleaguePersistTimer = null;
+    try {
+      const dir = path.dirname(SCHOLAR_COLLEAGUES_CACHE_FILE);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const snapshot = scholarColleagueList.slice(-4000);
+      const tmp = `${SCHOLAR_COLLEAGUES_CACHE_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ colleagues: snapshot }), 'utf8');
+      fs.renameSync(tmp, SCHOLAR_COLLEAGUES_CACHE_FILE);
+    } catch {
+      // Safe to skip if filesystem is read-only
+    }
+  }, 500);
+  if (typeof colleaguePersistTimer.unref === 'function') {
+    colleaguePersistTimer.unref();
+  }
+}
 
 function registerScholarColleague(
   name: string,
   userId: string,
-  hasCustomPhoto: boolean = true
+  hasCustomPhoto: boolean = true,
+  persist: boolean = true
 ): void {
   const cleanName = name.trim();
   const cleanUser = userId.trim();
@@ -7057,18 +7086,70 @@ function registerScholarColleague(
   const lower = cleanName.toLowerCase();
   runtimeRegisteredColleagueKeys.add(lower);
   const existing = coAuthorPortraitDirectory.get(lower);
+  let changed = false;
   if (hasCustomPhoto) {
-    coAuthorPortraitDirectory.set(lower, {
-      ...(existing || {}),
-      u: cleanUser,
-    });
+    if (!existing || existing.u !== cleanUser) {
+      coAuthorPortraitDirectory.set(lower, {
+        ...(existing || {}),
+        u: cleanUser,
+      });
+      changed = true;
+    }
     if (!scholarColleagueList.some((c) => c.u === cleanUser)) {
       const entry = { u: cleanUser, n: cleanName };
       scholarColleagueList.push(entry);
       indexColleagueEntryByTokens(entry);
+      negativeColleagueLookupCache.clear();
+      changed = true;
     }
   } else if (!existing) {
     coAuthorPortraitDirectory.set(lower, { u: cleanUser });
+    if (!scholarColleagueList.some((c) => c.u === cleanUser)) {
+      const entry = { u: cleanUser, n: cleanName };
+      scholarColleagueList.push(entry);
+      indexColleagueEntryByTokens(entry);
+      negativeColleagueLookupCache.clear();
+      changed = true;
+    }
+  }
+  if (changed && persist) {
+    schedulePersistScholarColleagues();
+  }
+}
+
+function hydrateColleagueDirectoryAtStartup(): void {
+  try {
+    if (fs.existsSync(SCHOLAR_COLLEAGUES_CACHE_FILE)) {
+      const raw = fs.readFileSync(SCHOLAR_COLLEAGUES_CACHE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        colleagues?: Array<{ u?: string; n?: string }>;
+      };
+      for (const item of parsed?.colleagues || []) {
+        if (item?.u && item?.n && isValidScholarId(item.u)) {
+          registerScholarColleague(item.n, item.u, true, false);
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupt colleague cache file
+  }
+  try {
+    for (const cached of dailyAnalysisCache.listFreshProfiles()) {
+      const p = cached?.profile;
+      if (!p) continue;
+      if (p.scholarUserId && p.name && isValidScholarId(p.scholarUserId)) {
+        registerScholarColleague(p.name, p.scholarUserId, true, false);
+      }
+      for (const pub of p.publications || []) {
+        for (const ca of pub.coAuthors || []) {
+          if (ca.scholarUserId && ca.name && isValidScholarId(ca.scholarUserId)) {
+            registerScholarColleague(ca.name, ca.scholarUserId, true, false);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore cache seed failures
   }
 }
 
@@ -7259,13 +7340,16 @@ function isStrictSameResearcherForAvatar(nameA: string, nameB: string): boolean 
     return true;
   }
 
-  // Handle omitted middle name when first name and surname match and at least one is distinctive
+  // Handle omitted middle name(s) when first name and surname match and at least one is distinctive
+  // (e.g., "Redwan A. Ananta" <-> "Redwan Al Mahmud Bin Asad Ananta")
   const [shorter, longer] =
-    noMdA.length <= noMdB.length ? [noMdA, noMdB] : [noMdB, noMdA];
+    noMidInitA.length <= noMidInitB.length
+      ? [noMidInitA, noMidInitB]
+      : [noMidInitB, noMidInitA];
   if (
     shorter.length === 2 &&
     longer.length >= 3 &&
-    longer.length <= 4 &&
+    longer.length <= 6 &&
     shorter.every((w) => w.length >= 3)
   ) {
     const firstSame = shorter[0] === longer[0];
@@ -7310,9 +7394,7 @@ function indexColleagueEntryByTokens(col: { u: string; n: string }): void {
   }
 }
 
-for (const col of scholarColleagueList) {
-  indexColleagueEntryByTokens(col);
-}
+hydrateColleagueDirectoryAtStartup();
 
 function lookupColleagueAvatarMeta(
   name: string,
@@ -7351,7 +7433,8 @@ function lookupColleagueAvatarMeta(
   const direct = coAuthorPortraitDirectory.get(lower);
   if (
     direct?.u &&
-    ((runtimeRegisteredColleagueKeys.has(lower) && !allStrictCommon) ||
+    ((runtimeRegisteredColleagueKeys.has(lower) &&
+      (!allStrictCommon || fullWordCount >= 3)) ||
       allowStaticDirectory)
   ) {
     return { userId: direct.u };
@@ -7383,16 +7466,18 @@ function lookupColleagueAvatarMeta(
     const colLower = col.n.toLowerCase().trim();
     const isRuntime = runtimeRegisteredColleagueKeys.has(colLower);
     if (!isRuntime && !allowStaticDirectory) {
-      // If all tokens are common (e.g., "Muhammad Abul Hasan"), allow exact full name match only when no extra prefix was added/dropped
       if (!(allStrictCommon && colLower === lower)) {
         continue;
       }
+    }
+    if (isRuntime && allStrictCommon && fullWordCount < 3 && colLower !== lower) {
+      continue;
     }
     if (isStrictSameResearcherForAvatar(clean, col.n)) {
       if (isRuntime) {
         runtimeRegisteredColleagueKeys.add(lower);
       }
-      if (!allStrictCommon) {
+      if (!allStrictCommon || fullWordCount >= 3) {
         coAuthorPortraitDirectory.set(lower, { u: col.u });
       }
       return { userId: col.u };
@@ -7532,9 +7617,12 @@ async function fetchScholarAvatarWithQueue(
         )}`
       );
 
-      let allConfirmedDefault = candidateUrls.length > 0;
+      let triedAnyCandidate = false;
+      let sawNonDefaultFailure = false;
 
       for (const gsCdnUrl of candidateUrls) {
+        triedAnyCandidate = true;
+        let thisCandidateConfirmedDefault = false;
         for (let attempt = 0; attempt < 2; attempt++) {
           const res = await fetchScholarPhotoBuffer(
             gsCdnUrl,
@@ -7552,46 +7640,47 @@ async function fetchScholarAvatarWithQueue(
           }
           if (res?.isDefaultAvatar) {
             // Do NOT abort loop on medium_photo default redirect: smaller photos often exist at view_photo/small_photo or with citpid!
+            thisCandidateConfirmedDefault = true;
             break;
           }
-          allConfirmedDefault = false;
           if (attempt === 0) {
             await new Promise((r) => setTimeout(r, 140));
           }
         }
+        if (!thisCandidateConfirmedDefault) {
+          sawNonDefaultFailure = true;
+        }
       }
 
-      // Fallback: if direct CDN endpoints failed (e.g. photo requires citpid or is hosted on lh*.googleusercontent.com),
-      // fetch the public Google Scholar profile HTML (with relay fallback allowed) to extract exact portrait URLs.
-      if (!hasFreshHtmlExtraction) {
-        const profileHtml = await fetchScholarPageHtml(
-          `https://scholar.google.com/citations?user=${encodeURIComponent(
-            cleanId
-          )}&hl=en`,
-          true
-        );
-        if (profileHtml) {
-          const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
-          if (extracted.isExplicitDefault) {
-            negativeScholarPhotoCache.set(cleanId, Date.now());
-            return null;
-          }
-          for (const extraUrl of extracted.urls) {
-            if (seenUrls.has(extraUrl)) continue;
-            seenUrls.add(extraUrl);
-            const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
-            if (res && res.status === 200 && res.buffer.length > 250) {
-              avatarBufferCache.set(cleanId, {
-                contentType: res.contentType,
-                buffer: res.buffer,
-                timestamp: Date.now(),
-              });
-              negativeScholarPhotoCache.delete(cleanId);
-              return { contentType: res.contentType, buffer: res.buffer };
-            }
+      // Always verify against the live Google Scholar profile HTML when CDN endpoints failed
+      // without an explicit default-avatar confirmation (handles citpid/lh*.googleusercontent URLs & burst 429s).
+      const profileHtml = await fetchScholarPageHtml(
+        `https://scholar.google.com/citations?user=${encodeURIComponent(
+          cleanId
+        )}&hl=en`,
+        true
+      );
+      if (profileHtml) {
+        const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
+        if (extracted.isExplicitDefault) {
+          negativeScholarPhotoCache.set(cleanId, Date.now());
+          return null;
+        }
+        for (const extraUrl of extracted.urls) {
+          if (seenUrls.has(extraUrl)) continue;
+          seenUrls.add(extraUrl);
+          const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
+          if (res && res.status === 200 && res.buffer.length > 250) {
+            avatarBufferCache.set(cleanId, {
+              contentType: res.contentType,
+              buffer: res.buffer,
+              timestamp: Date.now(),
+            });
+            negativeScholarPhotoCache.delete(cleanId);
+            return { contentType: res.contentType, buffer: res.buffer };
           }
         }
-      } else if (allConfirmedDefault) {
+      } else if (hasFreshHtmlExtraction && triedAnyCandidate && !sawNonDefaultFailure) {
         negativeScholarPhotoCache.set(cleanId, Date.now());
       }
 
@@ -8136,38 +8225,104 @@ async function resolveCoAuthorPhotoBuffer(params: {
   return job;
 }
 
+async function expandColleagueGraphFromSeedIds(
+  seedIds: string[],
+  maxSeeds: number = 14
+): Promise<number> {
+  const now = Date.now();
+  const candidates = [...new Set(seedIds.map((s) => s.trim()).filter(isValidScholarId))]
+    .filter((id) => {
+      if (inflightColleagueCrawls.has(id)) return false;
+      const last = crawledColleaguesAt.get(id);
+      return !last || now - last > 24 * 60 * 60 * 1000;
+    })
+    .slice(0, maxSeeds);
+
+  if (candidates.length === 0) return 0;
+  let added = 0;
+
+  for (let i = 0; i < candidates.length; i += 3) {
+    const chunk = candidates.slice(i, i + 3);
+    await Promise.all(
+      chunk.map(async (uid) => {
+        inflightColleagueCrawls.add(uid);
+        try {
+          const url = `https://scholar.google.com/citations?view_op=list_colleagues&hl=en&user=${encodeURIComponent(
+            uid
+          )}`;
+          const html = await fetchScholarPageHtml(url, true);
+          crawledColleaguesAt.set(uid, Date.now());
+          if (!html) return;
+          const chunks = html.split(/<div class="gs_ai gs_scl[^"]*">/i).slice(1);
+          for (const bHtml of chunks) {
+            const uMatch = bHtml.match(/user=([a-zA-Z0-9_-]+)/i);
+            const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
+            const imgMatch = bHtml.match(/<img[^>]*src="([^"]+)"/i);
+            if (uMatch?.[1] && nMatch?.[1]) {
+              const cName = decodeHtmlEntities(nMatch[1])
+                .replace(/,\s*(PhD|SMIEEE|MIEEE|FIEEE|Dr\.|Prof\.)/gi, '')
+                .trim();
+              const imgSrc = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : '';
+              const hasCustomPhoto =
+                Boolean(imgSrc) &&
+                !imgSrc.includes('avatar_scholar') &&
+                !imgSrc.includes('cleardot');
+              registerScholarColleague(cName, uMatch[1], hasCustomPhoto);
+              added++;
+            }
+          }
+        } catch {
+          // Ignore individual colleague crawl failure
+        } finally {
+          inflightColleagueCrawls.delete(uid);
+        }
+      })
+    );
+  }
+  return added;
+}
+
+function applyColleagueDirectoryToPublications(publications: Publication[]): Publication[] {
+  return publications.map((pub) => ({
+    ...pub,
+    coAuthors: (pub.coAuthors || []).map((ca) => {
+      if (ca.scholarUserId) return ca;
+      const meta = lookupColleagueAvatarMeta(ca.name, ca.countryCode);
+      return meta?.userId ? { ...ca, scholarUserId: meta.userId } : ca;
+    }),
+  }));
+}
+
 function enrichAndPrewarmProfileCoAuthors(publications: Publication[]): Publication[] {
   const coAuthorCounts = new Map<string, number>();
   const unresolvedCoAuthorStats = new Map<
     string,
     { name: string; university: string; orcid?: string; count: number }
   >();
-  const enriched = publications.map((pub) => ({
-    ...pub,
-    coAuthors: (pub.coAuthors || []).map((ca) => {
-      const meta = !ca.scholarUserId
-        ? lookupColleagueAvatarMeta(ca.name, ca.countryCode)
-        : null;
-      const resolvedId = ca.scholarUserId || meta?.userId;
-      if (resolvedId) {
-        coAuthorCounts.set(resolvedId, (coAuthorCounts.get(resolvedId) || 0) + 1);
-        return { ...ca, scholarUserId: resolvedId };
+  const enriched = applyColleagueDirectoryToPublications(publications);
+  for (const pub of enriched) {
+    for (const ca of pub.coAuthors || []) {
+      if (ca.scholarUserId) {
+        coAuthorCounts.set(
+          ca.scholarUserId,
+          (coAuthorCounts.get(ca.scholarUserId) || 0) + 1
+        );
+      } else {
+        const cleanKey = ca.name.trim().toLowerCase();
+        if (cleanKey && cleanKey.split(/\s+/).length >= 2) {
+          const prev = unresolvedCoAuthorStats.get(cleanKey);
+          unresolvedCoAuthorStats.set(cleanKey, {
+            name: ca.name.trim(),
+            university: ca.universityName || '',
+            orcid: ca.orcid || prev?.orcid,
+            count: (prev?.count || 0) + 1,
+          });
+        }
       }
-      const cleanKey = ca.name.trim().toLowerCase();
-      if (cleanKey && cleanKey.split(/\s+/).length >= 2) {
-        const prev = unresolvedCoAuthorStats.get(cleanKey);
-        unresolvedCoAuthorStats.set(cleanKey, {
-          name: ca.name.trim(),
-          university: ca.universityName || '',
-          orcid: ca.orcid || prev?.orcid,
-          count: (prev?.count || 0) + 1,
-        });
-      }
-      return ca;
-    }),
-  }));
+    }
+  }
 
-  // Background pre-warm top co-author avatars into avatarBufferCache via the polite concurrency queue
+  // Background pre-warm top co-author avatars + expand 2nd-hop colleague graph for unresolved co-authors
   const sortedIds = [...coAuthorCounts.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 80)
@@ -8177,12 +8332,26 @@ function enrichAndPrewarmProfileCoAuthors(publications: Publication[]): Publicat
     .slice(0, 15);
 
   setTimeout(async () => {
+    if (topUnresolved.length > 0 && sortedIds.length > 0) {
+      await expandColleagueGraphFromSeedIds(sortedIds, 14).catch(() => 0);
+    }
     for (const id of sortedIds) {
       if (!avatarBufferCache.has(id) && !negativeScholarPhotoCache.has(id)) {
         await fetchScholarAvatarWithQueue(id);
       }
     }
     for (const ca of topUnresolved) {
+      const newlyDiscovered = lookupColleagueAvatarMeta(ca.name);
+      if (newlyDiscovered?.userId) {
+        const img = await fetchScholarAvatarWithQueue(newlyDiscovered.userId);
+        if (img) {
+          avatarBufferCache.set(`name::${ca.name.toLowerCase()}`, {
+            ...img,
+            timestamp: Date.now(),
+          });
+          continue;
+        }
+      }
       const nameKey = `name::${ca.name.toLowerCase()}`;
       if (!avatarBufferCache.has(nameKey)) {
         await resolveCoAuthorPhotoBuffer({
@@ -10246,6 +10415,38 @@ async function buildLiveDepartmentDashboardPayload(
             .catch(() => {});
         }
 
+        // Expand 2nd-hop Google Scholar colleague graph synchronously for top co-authors
+        // that lack scholarUserId, then apply newly discovered IDs before caching.
+        const seedCoAuthorCounts = new Map<string, number>();
+        for (const r of results) {
+          for (const pub of r.profile?.publications || []) {
+            for (const ca of pub.coAuthors || []) {
+              if (ca.scholarUserId && isValidScholarId(ca.scholarUserId)) {
+                seedCoAuthorCounts.set(
+                  ca.scholarUserId,
+                  (seedCoAuthorCounts.get(ca.scholarUserId) || 0) + 1
+                );
+              }
+            }
+          }
+        }
+        const topDeptCoAuthorSeeds = [...seedCoAuthorCounts.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([id]) => id)
+          .slice(0, 12);
+        if (topDeptCoAuthorSeeds.length > 0) {
+          await expandColleagueGraphFromSeedIds(topDeptCoAuthorSeeds, 12).catch(
+            () => 0
+          );
+          for (const r of results) {
+            if (r.profile?.publications) {
+              r.profile.publications = applyColleagueDirectoryToPublications(
+                r.profile.publications
+              );
+            }
+          }
+        }
+
         const aggregated = aggregateDepartmentResearcherProfiles(
           department,
           results,
@@ -10990,10 +11191,37 @@ app.get('/api/scholar/avatar', async (req, res) => {
     }
   }
 
-  // 3. Resolve verified Google Scholar userId from colleague graph (safe check)
-  const colleagueMeta =
-    !userId && nameKey ? lookupColleagueAvatarMeta(rawName) : null;
-  const effectiveUserId = userId || colleagueMeta?.userId || '';
+  // 3. Resolve verified Google Scholar userId from colleague graph or cached researchers/faculty
+  let resolvedFallbackId = '';
+  if (!userId && nameKey) {
+    const colleagueMeta = lookupColleagueAvatarMeta(rawName);
+    if (colleagueMeta?.userId) {
+      resolvedFallbackId = colleagueMeta.userId;
+    } else {
+      for (const cachedEntry of dailyAnalysisCache.listFreshProfiles()) {
+        const p = cachedEntry?.profile;
+        if (p?.scholarUserId && p.name && isSameResearcherName(p.name, rawName)) {
+          resolvedFallbackId = p.scholarUserId;
+          registerScholarColleague(p.name, p.scholarUserId, true);
+          break;
+        }
+      }
+      if (!resolvedFallbackId) {
+        const depts = await getDepartmentStore().listDepartments().catch(() => []);
+        for (const dept of depts) {
+          for (const fac of dept.faculty || []) {
+            if (fac.scholarUserId && fac.name && isSameResearcherName(fac.name, rawName)) {
+              resolvedFallbackId = fac.scholarUserId;
+              registerScholarColleague(fac.name, fac.scholarUserId, true);
+              break;
+            }
+          }
+          if (resolvedFallbackId) break;
+        }
+      }
+    }
+  }
+  const effectiveUserId = userId || resolvedFallbackId || '';
 
   // 4. Fetch custom photo from Google Scholar's static CDN via concurrency-controlled queue
   if (effectiveUserId) {
@@ -11026,6 +11254,9 @@ app.get('/api/scholar/avatar', async (req, res) => {
     });
     if (resolvedPhoto) {
       if (resolvedPhoto.resolvedScholarId) {
+        if (rawName) {
+          registerScholarColleague(rawName, resolvedPhoto.resolvedScholarId, true);
+        }
         avatarBufferCache.set(resolvedPhoto.resolvedScholarId, {
           contentType: resolvedPhoto.contentType,
           buffer: resolvedPhoto.buffer,

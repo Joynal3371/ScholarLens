@@ -238,6 +238,13 @@ function isGenericVenueName(venue?: string): boolean {
   );
 }
 
+function hasValidInstitutionName(uniName?: string, uniId?: string): boolean {
+  const clean = String(uniName || '').trim();
+  if (!clean || /unlisted|independent\s*\/\s*unlisted/i.test(clean)) return false;
+  if (uniId && uniId.toLowerCase() === 'unlisted') return false;
+  return true;
+}
+
 function mergeCoAuthors(
   existing: CoAuthorAffiliation[],
   incoming: CoAuthorAffiliation[]
@@ -255,11 +262,11 @@ function mergeCoAuthors(
       merged.push(cand);
     } else {
       const cur = merged[dupIdx];
-      const preferCandUni =
-        (cand.isHomeInstitution && !cur.isHomeInstitution) ||
-        (!cur.isHomeInstitution &&
-          (!cur.universityName || /unlisted/i.test(cur.universityName)) &&
-          Boolean(cand.universityName && !/unlisted/i.test(cand.universityName)));
+      const curHasValidUni = hasValidInstitutionName(cur.universityName, cur.universityId);
+      const candHasValidUni = hasValidInstitutionName(cand.universityName, cand.universityId);
+      // Preserve whichever record already carries the paper's real historical institution;
+      // only replace missing/unlisted affiliation metadata.
+      const preferCandUni = !curHasValidUni && candHasValidUni;
       merged[dupIdx] = {
         ...cur,
         ...(preferCandUni
@@ -272,9 +279,12 @@ function mergeCoAuthors(
               continent: cand.continent,
               lat: cand.lat,
               lng: cand.lng,
+              isHomeInstitution: Boolean(cand.isHomeInstitution),
             }
           : {}),
-        isHomeInstitution: Boolean(cur.isHomeInstitution || cand.isHomeInstitution),
+        isDepartmentFaculty: Boolean(
+          cur.isDepartmentFaculty || cand.isDepartmentFaculty
+        ),
         scholarUserId: cur.scholarUserId || cand.scholarUserId,
         orcid: cur.orcid || cand.orcid,
         avatarUrl: cur.avatarUrl || cand.avatarUrl,
@@ -448,6 +458,40 @@ export function aggregateDepartmentResearcherProfiles(
     );
   };
 
+  // Pre-index all registered department faculty so any appearance across publications
+  // is accurately tagged with isDepartmentFaculty without altering historical paper affiliations.
+  const deptFacultyLookup: Array<{
+    scholarUserIdLower: string;
+    scholarUserId: string;
+    name: string;
+    avatarUrl?: string;
+    orcid?: string;
+  }> = facultyEntries.map((fe) => ({
+    scholarUserIdLower: String(fe.record.scholarUserId || '').trim().toLowerCase(),
+    scholarUserId: String(fe.record.scholarUserId || '').trim(),
+    name: fe.profile?.name || fe.record.name || '',
+    avatarUrl: fe.profile?.avatarUrl || fe.record.avatarUrl || undefined,
+    orcid: fe.profile?.orcid || undefined,
+  }));
+
+  const findRegisteredDepartmentFaculty = (
+    name?: string,
+    scholarUserId?: string
+  ) => {
+    const idLower = String(scholarUserId || '').trim().toLowerCase();
+    if (idLower) {
+      const byId = deptFacultyLookup.find(
+        (f) => f.scholarUserIdLower && f.scholarUserIdLower === idLower
+      );
+      if (byId) return byId;
+    }
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return undefined;
+    return deptFacultyLookup.find(
+      (f) => f.name && isSameResearcherName(f.name, cleanName)
+    );
+  };
+
   for (const entry of facultyEntries) {
     const rec = entry.record;
     const prof = entry.profile;
@@ -484,17 +528,19 @@ export function aggregateDepartmentResearcherProfiles(
       prof.officialMetrics?.i10Index ??
       pubs.filter((p) => (p.citations || 0) >= 10).length;
 
-    const facultyAuthorEntry: CoAuthorAffiliation = {
-      name: prof.name || rec.name,
-      universityId: deptHomeUniversityId,
-      universityName: deptHomeUniversity,
-      city: deptHomeCity,
-      country: deptHomeCountry,
-      countryCode: deptHomeCountryCode,
+    const facultyDisplayName = prof.name || rec.name;
+    const facultyUnlistedAffiliation: CoAuthorAffiliation = {
+      name: facultyDisplayName,
+      universityId: 'unlisted',
+      universityName: '',
+      city: '',
+      country: '',
+      countryCode: 'UN',
       continent: deptHomeContinent,
-      lat: deptHomeLat,
-      lng: deptHomeLng,
-      isHomeInstitution: true,
+      lat: 0,
+      lng: 0,
+      isHomeInstitution: false,
+      isDepartmentFaculty: true,
       scholarUserId: rec.scholarUserId,
       ...(prof.orcid ? { orcid: prof.orcid } : {}),
       ...(prof.avatarUrl || rec.avatarUrl
@@ -512,24 +558,75 @@ export function aggregateDepartmentResearcherProfiles(
       else if (cat === 'Q2') q2Count++;
       else if (cat === 'Conference') conferenceCount++;
 
-      // Normalize co-authors so ONLY the department's university is marked as home institution,
-      // and ensure the department faculty member themselves is included in the paper's author list
+      // Normalize co-authors while preserving every paper's original historical institution name.
+      // Only mark isHomeInstitution=true when the paper's actual institution matches the department's university,
+      // and tag any registered department faculty member with isDepartmentFaculty=true.
       const normalizedExternalCoAuthors: CoAuthorAffiliation[] = (pub.coAuthors || []).map(
         (ca) => {
           const matchesHomeUni = isDepartmentHomeUniversity(ca.universityName);
-          return matchesHomeUni
-            ? {
-                ...ca,
-                universityId: deptHomeUniversityId,
-                universityName: deptHomeUniversity,
-                isHomeInstitution: true,
-              }
-            : {
-                ...ca,
-                isHomeInstitution: false,
-              };
+          const matchedFaculty = findRegisteredDepartmentFaculty(
+            ca.name,
+            ca.scholarUserId
+          );
+          return {
+            ...ca,
+            ...(matchesHomeUni ? { universityId: deptHomeUniversityId } : {}),
+            isHomeInstitution: matchesHomeUni,
+            ...(matchedFaculty
+              ? {
+                  isDepartmentFaculty: true,
+                  scholarUserId: ca.scholarUserId || matchedFaculty.scholarUserId,
+                  ...(matchedFaculty.avatarUrl && !ca.avatarUrl
+                    ? { avatarUrl: matchedFaculty.avatarUrl }
+                    : {}),
+                  ...(matchedFaculty.orcid && !ca.orcid
+                    ? { orcid: matchedFaculty.orcid }
+                    : {}),
+                }
+              : {}),
+          };
         }
       );
+
+      // Build this faculty author's entry for THIS specific paper, strictly preserving
+      // the institution recorded on the paper itself (pub.authorAffiliation or matching coAuthor)
+      // because professors change institutions over their careers.
+      const existingSelfOnPaper = normalizedExternalCoAuthors.find(
+        (ca) =>
+          (rec.scholarUserId &&
+            ca.scholarUserId &&
+            ca.scholarUserId.toLowerCase() === rec.scholarUserId.toLowerCase()) ||
+          isSameResearcherName(ca.name, facultyDisplayName)
+      );
+      const paperAffSource = hasValidInstitutionName(
+        pub.authorAffiliation?.universityName,
+        pub.authorAffiliation?.universityId
+      )
+        ? pub.authorAffiliation!
+        : existingSelfOnPaper &&
+            hasValidInstitutionName(
+              existingSelfOnPaper.universityName,
+              existingSelfOnPaper.universityId
+            )
+          ? existingSelfOnPaper
+          : facultyUnlistedAffiliation;
+      const paperAffMatchesDept = isDepartmentHomeUniversity(
+        paperAffSource.universityName
+      );
+      const paperFacultyAuthorEntry: CoAuthorAffiliation = {
+        ...paperAffSource,
+        name: facultyDisplayName,
+        ...(paperAffMatchesDept ? { universityId: deptHomeUniversityId } : {}),
+        isHomeInstitution: paperAffMatchesDept,
+        isDepartmentFaculty: true,
+        scholarUserId: rec.scholarUserId,
+        ...(prof.orcid || paperAffSource.orcid
+          ? { orcid: prof.orcid || paperAffSource.orcid }
+          : {}),
+        ...(prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl
+          ? { avatarUrl: prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl }
+          : {}),
+      };
 
       const pubWithFacultyAuthor: Publication = {
         ...pub,
@@ -537,11 +634,17 @@ export function aggregateDepartmentResearcherProfiles(
           ? {
               authorAffiliation: {
                 ...pub.authorAffiliation,
-                isHomeInstitution: false,
+                ...(isDepartmentHomeUniversity(pub.authorAffiliation.universityName)
+                  ? { universityId: deptHomeUniversityId, isHomeInstitution: true }
+                  : { isHomeInstitution: false }),
+                isDepartmentFaculty: true,
               },
             }
           : {}),
-        coAuthors: mergeCoAuthors([facultyAuthorEntry], normalizedExternalCoAuthors),
+        coAuthors: mergeCoAuthors(
+          [paperFacultyAuthorEntry],
+          normalizedExternalCoAuthors
+        ),
       };
 
       const doiKey = normalizeDoiKey(pub.doi);
@@ -675,14 +778,19 @@ export function aggregateDepartmentResearcherProfiles(
   }
 
   // Ensure ONLY the department's own university renders as the home institution (single orange map marker)
+  // while preserving every paper's original historical institution name.
   for (const pub of dedupedPublications) {
     if (pub.authorAffiliation) {
-      pub.authorAffiliation = { ...pub.authorAffiliation, isHomeInstitution: false };
+      pub.authorAffiliation = {
+        ...pub.authorAffiliation,
+        isHomeInstitution: isDepartmentHomeUniversity(
+          pub.authorAffiliation.universityName
+        ),
+      };
     }
     pub.coAuthors = (pub.coAuthors || []).map((ca) => ({
       ...ca,
-      isHomeInstitution:
-        Boolean(ca.isHomeInstitution) && isDepartmentHomeUniversity(ca.universityName),
+      isHomeInstitution: isDepartmentHomeUniversity(ca.universityName),
     }));
   }
 

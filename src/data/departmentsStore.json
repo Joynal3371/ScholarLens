@@ -13,20 +13,6 @@
       "facultyCount": 16,
       "createdAt": "2026-12-11T20:36:07.974Z",
       "updatedAt": "2026-12-11T21:49:23.365Z"
-    },
-    "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_ucc49": {
-      "departmentId": "dept_university_of_liberal_arts_banglades_department_of_electrical_and_electro_ucc49",
-      "departmentName": "Department of Electrical and Electronic Engineering (EEE)",
-      "universityName": "University of Liberal Arts Bangladesh (ULAB)",
-      "logoUrl": "https://eee.ulab.edu.bd/sites/all/themes/sloth/img/ulab-logo-new-1.svg",
-      "country": "Bangladesh",
-      "city": "Dhaka",
-      "website": "https://eee.ulab.edu.bd/people/eee-faculty",
-      "ownerUid": "qyswngTMSoY97qWQNlLLQjVWq7E2",
-      "ownerName": "Joynal Abadin",
-      "facultyCount": 16,
-      "createdAt": "2026-12-11T21:56:20.533Z",
-      "updatedAt": "2026-12-11T21:56:20.533Z"
     }
   },
   "faculty": {

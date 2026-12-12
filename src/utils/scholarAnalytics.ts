@@ -37,6 +37,7 @@ export interface CoAuthorAffiliation {
   lat: number;
   lng: number;
   isHomeInstitution?: boolean;
+  isDepartmentFaculty?: boolean;
   scholarUserId?: string;
   orcid?: string;
   avatarUrl?: string;
@@ -667,6 +668,7 @@ export interface CoAuthorSummary {
   orcid?: string;
   avatarUrl?: string;
   isHomeInstitution?: boolean;
+  isDepartmentFaculty?: boolean;
 }
 
 export interface CountryCollaboration {
@@ -2199,16 +2201,30 @@ export function aggregateCoAuthors(
           matchedKey,
           cleanedCaName
         );
+        const existingHasRealUni = Boolean(
+          existing.meta.universityId &&
+            existing.meta.universityId !== 'unlisted' &&
+            existing.meta.universityName &&
+            !/unlisted/i.test(existing.meta.universityName)
+        );
+        const incomingHasRealUni = Boolean(
+          ca.universityId &&
+            ca.universityId !== 'unlisted' &&
+            ca.universityName &&
+            !/unlisted/i.test(ca.universityName)
+        );
         if (
-          (ca.isHomeInstitution && !existing.meta.isHomeInstitution) ||
-          (existing.meta.universityId === 'unlisted' &&
-            ca.universityId !== 'unlisted')
+          (!existingHasRealUni && incomingHasRealUni) ||
+          (ca.isHomeInstitution && !existing.meta.isHomeInstitution && !existingHasRealUni)
         ) {
           existing.meta = {
             ...ca,
             name: preferredName,
             isHomeInstitution: Boolean(
               ca.isHomeInstitution || existing.meta.isHomeInstitution
+            ),
+            isDepartmentFaculty: Boolean(
+              ca.isDepartmentFaculty || existing.meta.isDepartmentFaculty
             ),
             scholarUserId: ca.scholarUserId || existing.meta.scholarUserId,
             orcid: ca.orcid || existing.meta.orcid,
@@ -2218,6 +2234,9 @@ export function aggregateCoAuthors(
           existing.meta.name = preferredName;
           if (ca.isHomeInstitution) {
             existing.meta.isHomeInstitution = true;
+          }
+          if (ca.isDepartmentFaculty) {
+            existing.meta.isDepartmentFaculty = true;
           }
           if (!existing.meta.scholarUserId && ca.scholarUserId) {
             existing.meta.scholarUserId = ca.scholarUserId;
@@ -2267,6 +2286,7 @@ export function aggregateCoAuthors(
         ...(data.meta.orcid ? { orcid: data.meta.orcid } : {}),
         ...(data.meta.avatarUrl ? { avatarUrl: data.meta.avatarUrl } : {}),
         ...(data.meta.isHomeInstitution ? { isHomeInstitution: true } : {}),
+        ...(data.meta.isDepartmentFaculty ? { isDepartmentFaculty: true } : {}),
       };
     })
     .sort(
