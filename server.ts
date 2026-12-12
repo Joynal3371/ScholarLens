@@ -8541,10 +8541,22 @@ async function ensurePreRegisteredDepartments(): Promise<void> {
         const match = existingDepts.find((d) =>
           isSameDepartmentIdentity(d, designated)
         );
-        if (match && match.ownerUid !== designated.ownerUid) {
+        if (!match) continue;
+        if (designated.ownerUid && match.ownerUid !== designated.ownerUid) {
           await store.transferDepartmentOwnership(
             match.departmentId,
             designated.ownerUid,
+            designated.ownerName
+          );
+          dailyAnalysisCache.invalidateDepartment(match.departmentId);
+        } else if (
+          !designated.ownerUid &&
+          designated.pendingOwnerUid &&
+          designated.previousOwnerUids?.includes(match.ownerUid)
+        ) {
+          await store.transferDepartmentOwnership(
+            match.departmentId,
+            designated.pendingOwnerUid,
             designated.ownerName
           );
           dailyAnalysisCache.invalidateDepartment(match.departmentId);
@@ -8796,7 +8808,13 @@ async function verifySessionUserFromRequest(
             const lookup = await getOrcidStore().getUserLookupResult(safeUid);
             const resolvedUser: AuthenticatedResearcherRecord =
               lookup.status === 'FOUND'
-                ? lookup.user
+                ? {
+                    ...lookup.user,
+                    emailOrId:
+                      lookup.user.emailOrId && lookup.user.emailOrId.includes('@')
+                        ? lookup.user.emailOrId
+                        : fbUser.email || lookup.user.emailOrId,
+                  }
                 : {
                     uid: safeUid,
                     name: fbUser.displayName || fbUser.email || 'Researcher',

@@ -644,9 +644,16 @@ export default function App() {
     if (!forceRefresh && !options?.silent) {
       const cachedDepartment = clientDailyCache.getDepartment(
         cleanId,
-        authUser?.uid || null
+        authUser?.uid || auth.currentUser?.uid || null
       );
-      if (cachedDepartment) {
+      const hasActiveAuth = Boolean(authUser || auth.currentUser);
+      const needsPendingClaimSync = Boolean(
+        cachedDepartment &&
+          !cachedDepartment.isOwner &&
+          hasActiveAuth &&
+          cachedDepartment.department.ownerUid.startsWith('pending_')
+      );
+      if (cachedDepartment && !needsPendingClaimSync) {
         if (analyzeAbortRef.current) {
           analyzeAbortRef.current.abort();
           analyzeAbortRef.current = null;
@@ -684,7 +691,7 @@ export default function App() {
     }
 
     try {
-      const headers = authUser ? await getAuthorizedHeaders(false) : {};
+      const headers = await getAuthorizedHeaders(false);
       const url = `/api/departments/${encodeURIComponent(cleanId)}${
         forceRefresh ? '?refresh=1' : ''
       }`;
@@ -783,6 +790,29 @@ export default function App() {
       void fetchProfileFromServer(initialUser, undefined, false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!authUser?.uid || !activeDepartment) return;
+    if (
+      activeDepartment.department.ownerUid === authUser.uid &&
+      !activeDepartment.isOwner
+    ) {
+      setActiveDepartment((prev) =>
+        prev ? { ...prev, isOwner: true } : prev
+      );
+      return;
+    }
+    if (
+      !activeDepartment.isOwner &&
+      activeDepartment.department.ownerUid.startsWith('pending_')
+    ) {
+      void fetchDepartmentFromServer(
+        activeDepartment.department.departmentId,
+        false,
+        { silent: true }
+      );
+    }
+  }, [authUser?.uid, activeDepartment?.department.departmentId, activeDepartment?.department.ownerUid, activeDepartment?.isOwner]);
 
   const stats = useMemo(
     () =>

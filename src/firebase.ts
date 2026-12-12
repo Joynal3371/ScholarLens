@@ -183,6 +183,7 @@ export async function syncOrFetchGoogleUserProfile(
         await setDoc(userRef, {
           uid: safeUid,
           displayName: initialData.displayName,
+          ...(user.email ? { email: user.email.slice(0, 320) } : {}),
           photoURL: initialData.photoURL.slice(0, 140000),
           ...(initialData.scholarUrl
             ? { scholarUrl: initialData.scholarUrl.slice(0, 500) }
