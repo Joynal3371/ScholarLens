@@ -86,7 +86,7 @@ export const ResearchDirectoriesSection: React.FC<
       aria-labelledby="directories-heading"
       className="scroll-mt-20 surface-card rounded-2xl overflow-hidden flex flex-col lg:flex-1 lg:min-h-0"
     >
-      <div className="px-5 sm:px-6 py-4 border-b border-[#E2E7F0] flex flex-wrap items-center justify-between gap-4 shrink-0 bg-[#FAFBFD] z-10">
+      <div className="px-5 sm:px-6 py-4 border-b border-[#E7E5DD] flex flex-wrap items-center justify-between gap-4 shrink-0 bg-[#F9F8F4] z-10">
         <div className="flex flex-wrap items-center gap-1.5">
           <h2 id="directories-heading" className="sr-only">
             {isDepartment
@@ -99,7 +99,7 @@ export const ResearchDirectoriesSection: React.FC<
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'coauthors'
                 ? 'bg-[#0B1120] text-white shadow-xs'
-                : 'bg-white border border-[#DCE3EE] text-slate-600 hover:text-[#0B1120] hover:bg-[#F1F5F9]'
+                : 'bg-white border border-[#E7E5DD] text-slate-600 hover:text-[#0B1120] hover:bg-[#F3F1EB]'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
@@ -114,7 +114,7 @@ export const ResearchDirectoriesSection: React.FC<
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'universities'
                 ? 'bg-[#0B1120] text-white shadow-xs'
-                : 'bg-white border border-[#DCE3EE] text-slate-600 hover:text-[#0B1120] hover:bg-[#F1F5F9]'
+                : 'bg-white border border-[#E7E5DD] text-slate-600 hover:text-[#0B1120] hover:bg-[#F3F1EB]'
             }`}
           >
             <Building2 className="w-3.5 h-3.5" />
@@ -127,7 +127,7 @@ export const ResearchDirectoriesSection: React.FC<
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'countries'
                 ? 'bg-[#0B1120] text-white shadow-xs'
-                : 'bg-white border border-[#DCE3EE] text-slate-600 hover:text-[#0B1120] hover:bg-[#F1F5F9]'
+                : 'bg-white border border-[#E7E5DD] text-slate-600 hover:text-[#0B1120] hover:bg-[#F3F1EB]'
             }`}
           >
             <Globe2 className="w-3.5 h-3.5" />
@@ -140,7 +140,7 @@ export const ResearchDirectoriesSection: React.FC<
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'journals'
                 ? 'bg-[#0B1120] text-white shadow-xs'
-                : 'bg-white border border-[#DCE3EE] text-slate-600 hover:text-[#0B1120] hover:bg-[#F1F5F9]'
+                : 'bg-white border border-[#E7E5DD] text-slate-600 hover:text-[#0B1120] hover:bg-[#F3F1EB]'
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
@@ -158,7 +158,7 @@ export const ResearchDirectoriesSection: React.FC<
             value={directorySearch}
             onChange={(e) => setDirectorySearch(e.target.value)}
             placeholder="Filter directory..."
-            className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15 transition-colors"
+            className="w-full px-3 py-1.5 text-xs bg-white border border-[#E7E5DD] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15 transition-colors"
           />
         </div>
       </div>
@@ -167,19 +167,19 @@ export const ResearchDirectoriesSection: React.FC<
       {activeTab === 'coauthors' && (
         <div className="overflow-x-auto overflow-y-auto flex-1 min-h-0">
           <table className="w-full min-w-[680px] lg:min-w-0 lg:table-fixed text-left border-collapse">
-            <thead className="sticky top-0 z-20 bg-[#FAFBFD] border-b border-[#E2E7F0]">
-              <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
-                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[26%]">
+            <thead className="sticky top-0 z-20 bg-[#F9F8F4] border-b border-[#E7E5DD]">
+              <tr className="bg-[#F9F8F4] text-[11px] font-semibold text-slate-500">
+                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[26%]">
                   {isDepartment ? 'Author' : 'Co-Author'}
                 </th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[32%]">University</th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[14%]">Country</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[8%]">Papers</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Citations</th>
-                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Action</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[32%]">University</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[14%]">Country</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[8%]">Papers</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[10%]">Citations</th>
+                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[10%]">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F0F3F8] text-xs">
+            <tbody className="divide-y divide-[#EBE9E1] text-xs">
               {filteredCoAuthors.map((ca) => {
                 const highlightDeptAuthor =
                   isDepartment && Boolean(ca.isDepartmentFaculty);
@@ -192,7 +192,7 @@ export const ResearchDirectoriesSection: React.FC<
                 return (
                 <tr
                   key={ca.name}
-                  className="hover:bg-[#F5F8FD] transition-colors"
+                  className="hover:bg-[#F9F8F4] transition-colors"
                 >
                   <td className="py-3 pl-5 pr-3 font-semibold text-[#0B1120]">
                     <button
@@ -244,7 +244,7 @@ export const ResearchDirectoriesSection: React.FC<
                             target.src = fallbackNoId;
                           }
                         }}
-                        className="w-7 h-7 rounded-full object-cover bg-[#F5F7FA] shrink-0 border border-[#DCE3EE] group-hover:ring-2 group-hover:ring-[#1E3A8A]/35 transition-all"
+                        className="w-7 h-7 rounded-full object-cover bg-[#F3F1EB] shrink-0 border border-[#E7E5DD] group-hover:ring-2 group-hover:ring-[#1E3A8A]/35 transition-all"
                       />
                       <span
                         className={`truncate group-hover:text-[#1E3A8A] group-hover:underline transition-colors ${
@@ -289,26 +289,26 @@ export const ResearchDirectoriesSection: React.FC<
       {activeTab === 'universities' && (
         <div className="overflow-x-auto overflow-y-auto flex-1 min-h-0">
           <table className="w-full min-w-[700px] lg:min-w-0 lg:table-fixed text-left border-collapse">
-            <thead className="sticky top-0 z-20 bg-[#FAFBFD] border-b border-[#E2E7F0]">
-              <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
-                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[28%]">University</th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[14%]">Country</th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[27%]">
+            <thead className="sticky top-0 z-20 bg-[#F9F8F4] border-b border-[#E7E5DD]">
+              <tr className="bg-[#F9F8F4] text-[11px] font-semibold text-slate-500">
+                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[28%]">University</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[14%]">Country</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[27%]">
                   {isDepartment ? 'Authors' : 'Co-Authors'}
                 </th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[7%]">Papers</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[6%]">Q1</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[9%]">Citations</th>
-                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[9%]">Action</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[7%]">Papers</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[6%]">Q1</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[9%]">Citations</th>
+                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[9%]">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F0F3F8] text-xs">
+            <tbody className="divide-y divide-[#EBE9E1] text-xs">
               {filteredUniversities.map((u) => {
                 const coAuthorNames = u.coAuthors.map((a) => a.name).join(', ');
                 return (
                 <tr
                   key={u.universityId}
-                  className="hover:bg-[#F5F8FD] transition-colors"
+                  className="hover:bg-[#F9F8F4] transition-colors"
                 >
                   <td className="py-3 pl-5 pr-3 font-semibold text-[#0B1120] truncate" title={u.universityName}>
                     {u.universityName}
@@ -347,26 +347,26 @@ export const ResearchDirectoriesSection: React.FC<
       {activeTab === 'countries' && (
         <div className="overflow-x-auto overflow-y-auto flex-1 min-h-0">
           <table className="w-full min-w-[700px] lg:min-w-0 lg:table-fixed text-left border-collapse">
-            <thead className="sticky top-0 z-20 bg-[#FAFBFD] border-b border-[#E2E7F0]">
-              <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
-                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[17%]">Country</th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[39%]">Universities</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">
+            <thead className="sticky top-0 z-20 bg-[#F9F8F4] border-b border-[#E7E5DD]">
+              <tr className="bg-[#F9F8F4] text-[11px] font-semibold text-slate-500">
+                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[17%]">Country</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[39%]">Universities</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[10%]">
                   {isDepartment ? 'Authors' : 'Co-Authors'}
                 </th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[8%]">Papers</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[7%]">Share</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Citations</th>
-                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[9%]">Action</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[8%]">Papers</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[7%]">Share</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[10%]">Citations</th>
+                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[9%]">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F0F3F8] text-xs">
+            <tbody className="divide-y divide-[#EBE9E1] text-xs">
               {filteredCountries.map((c) => {
                 const uniList = c.universities.join(' · ');
                 return (
                 <tr
                   key={c.country}
-                  className="hover:bg-[#F5F8FD] transition-colors"
+                  className="hover:bg-[#F9F8F4] transition-colors"
                 >
                   <td className="py-3 pl-5 pr-3 font-semibold text-[#0B1120] truncate" title={c.country}>
                     {c.country}
@@ -407,21 +407,21 @@ export const ResearchDirectoriesSection: React.FC<
       {activeTab === 'journals' && (
         <div className="overflow-x-auto overflow-y-auto flex-1 min-h-0">
           <table className="w-full min-w-[660px] lg:min-w-0 lg:table-fixed text-left border-collapse">
-            <thead className="sticky top-0 z-20 bg-[#FAFBFD] border-b border-[#E2E7F0]">
-              <tr className="bg-[#FAFBFD] text-[11px] font-semibold text-slate-500">
-                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[44%]">Journal / Conference Venue</th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[13%]">Type</th>
-                <th className="py-3 px-3 whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Quartile</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Papers</th>
-                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[13%]">Total Citations</th>
-                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#FAFBFD] lg:w-[10%]">Action</th>
+            <thead className="sticky top-0 z-20 bg-[#F9F8F4] border-b border-[#E7E5DD]">
+              <tr className="bg-[#F9F8F4] text-[11px] font-semibold text-slate-500">
+                <th className="py-3 pl-5 pr-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[44%]">Journal / Conference Venue</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[13%]">Type</th>
+                <th className="py-3 px-3 whitespace-nowrap bg-[#F9F8F4] lg:w-[10%]">Quartile</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[10%]">Papers</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[13%]">Total Citations</th>
+                <th className="py-3 pl-3 pr-5 text-right whitespace-nowrap bg-[#F9F8F4] lg:w-[10%]">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#F0F3F8] text-xs">
+            <tbody className="divide-y divide-[#EBE9E1] text-xs">
               {filteredJournals.map((j) => (
                 <tr
                   key={j.venue}
-                  className="hover:bg-[#F5F8FD] transition-colors"
+                  className="hover:bg-[#F9F8F4] transition-colors"
                 >
                   <td className="py-3 pl-5 pr-3 font-semibold text-[#0B1120] truncate" title={j.venue}>
                     {j.venue}

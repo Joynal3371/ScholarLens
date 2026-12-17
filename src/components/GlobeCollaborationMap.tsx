@@ -195,7 +195,7 @@ export const FlatWorldCollaborationMap: React.FC<
       aria-label="Global Collaboration Map"
       className="surface-card rounded-2xl p-5 sm:p-6 space-y-4"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-[#EAEFF6]">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-[#E7E5DD]">
         <h2 className="font-display text-[15px] font-semibold text-[#0B1120] tracking-[-0.015em]">
           Global Collaboration Map
         </h2>
@@ -1354,7 +1354,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
       </h2>
 
       {/* Main Split Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#E2E7F0] items-stretch lg:flex-1 lg:min-h-0">
+      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#E7E5DD] items-stretch lg:flex-1 lg:min-h-0">
         {/* Left 7 Columns: Clean Globe Viewport */}
         <div
           id="chart-collaboration-globe"
@@ -1747,7 +1747,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
         <div className="lg:col-span-5 p-4 sm:p-5 bg-white flex flex-col lg:h-full lg:min-h-0 lg:overflow-hidden">
           {selectedUni ? (
             <div className="flex flex-col gap-3.5 lg:h-full lg:min-h-0">
-              <div ref={uniDropdownRef} className="relative border-b border-[#E2E7F0] pb-3.5 shrink-0">
+              <div ref={uniDropdownRef} className="relative border-b border-[#E7E5DD] pb-3.5 shrink-0">
                 <div className="flex items-start justify-between gap-3">
                   <div className="relative min-w-0 flex-1">
                     <button
@@ -1849,7 +1849,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-[#EAEFF6]">
+                <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-[#E7E5DD]">
                   <div>
                     <div className="text-[11px] text-slate-500">Papers</div>
                     <div
@@ -1903,11 +1903,11 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                     />
                   </div>
                 </div>
-                <div className="divide-y divide-[#F0F3F8] border border-[#E2E7F0] rounded-xl h-[180px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-y-auto">
+                <div className="divide-y divide-[#EBE9E1] border border-[#E7E5DD] rounded-xl h-[180px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-y-auto">
                   {filteredSelectedCoAuthors.map((author) => (
                     <div
                       key={author.name}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-[#FAFBFD] hover:bg-[#F3F6FC] transition-colors"
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-[#F9F8F4] hover:bg-[#F3F1EB] transition-colors"
                     >
                       <button
                         type="button"
@@ -1957,7 +1957,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                               target.src = fallbackUrl;
                             }
                           }}
-                          className="w-7 h-7 rounded-full object-cover border border-[#DCE3EE] bg-slate-100 shrink-0 shadow-2xs group-hover:ring-2 group-hover:ring-[#1E3A8A]/30 transition-all"
+                          className="w-7 h-7 rounded-full object-cover border border-[#E7E5DD] bg-slate-100 shrink-0 shadow-2xs group-hover:ring-2 group-hover:ring-[#1E3A8A]/30 transition-all"
                         />
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-[#0B1120] group-hover:text-[#1E3A8A] group-hover:underline truncate transition-colors">
@@ -1973,7 +1973,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                       <button
                         type="button"
                         onClick={() => onFilterByCoAuthor(author.name)}
-                        className="px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-[#1E3A8A] bg-white border border-[#DCE3EE] hover:border-[#B9C7DC] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="px-2.5 py-1 text-xs font-medium text-slate-700 hover:text-[#1E3A8A] bg-white border border-[#E7E5DD] hover:border-[#B9C7DC] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         Papers
                       </button>

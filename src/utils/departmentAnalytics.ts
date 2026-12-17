@@ -54,6 +54,8 @@ export interface DepartmentSummary {
   createdAt: string;
   updatedAt: string;
   faculty?: DepartmentFacultyRecord[];
+  cacheUpdatedAt?: string;
+  cacheExpiresAt?: number;
 }
 
 export interface DepartmentDashboardPayload {

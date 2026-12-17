@@ -409,7 +409,7 @@ export const ScholarProfileLoadingVisualizer: React.FC<
       // Crisp outer white architectural ring to separate cleanly from the rail
       ctx.beginPath();
       ctx.arc(proj.x, proj.y, r + 1.05, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(245, 247, 250, ${(frontOnly ? 0.92 : 0.55).toFixed(2)})`;
+      ctx.fillStyle = `rgba(249, 248, 244, ${(frontOnly ? 0.92 : 0.55).toFixed(2)})`;
       ctx.fill();
 
       // Solid machined sapphire/obsidian jewel dot
@@ -770,7 +770,7 @@ export const ScholarProfileLoadingVisualizer: React.FC<
           // Subtle porcelain ring knockout so vertices sit cleanly on glass intersections
           ctx.beginPath();
           ctx.arc(v.x, v.y, r + 0.7, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(248, 250, 252, ${(depthT * 0.75).toFixed(3)})`;
+          ctx.fillStyle = `rgba(249, 248, 244, ${(depthT * 0.75).toFixed(3)})`;
           ctx.fill();
         }
 

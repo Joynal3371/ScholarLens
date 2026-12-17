@@ -573,6 +573,12 @@ export default function App() {
     }
   };
 
+  const activeDepartmentIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeDepartmentIdRef.current =
+      activeDepartment?.department.departmentId || null;
+  }, [activeDepartment?.department.departmentId]);
+
   const applyDepartmentPayload = useCallback(
     (
       payload: DepartmentDashboardPayload,
@@ -580,6 +586,7 @@ export default function App() {
         fromPopState?: boolean;
         expiresAt?: number;
         skipClientCacheWrite?: boolean;
+        preserveViewState?: boolean;
       }
     ) => {
       const normalizedProfile: ResearcherProfile = {
@@ -597,6 +604,9 @@ export default function App() {
       }
       setActiveDepartment(normalizedPayload);
       setActiveProfile(normalizedProfile);
+      if (options?.preserveViewState) {
+        return;
+      }
       setFilter(DEFAULT_FILTER_STATE);
 
       try {
@@ -642,10 +652,11 @@ export default function App() {
     setUrlError(null);
 
     if (!forceRefresh && !options?.silent) {
-      const cachedDepartment = clientDailyCache.getDepartment(
+      const cachedMeta = clientDailyCache.getDepartmentWithMeta(
         cleanId,
         authUser?.uid || auth.currentUser?.uid || null
       );
+      const cachedDepartment = cachedMeta?.data || null;
       const hasActiveAuth = Boolean(authUser || auth.currentUser);
       const needsPendingClaimSync = Boolean(
         cachedDepartment &&
@@ -666,6 +677,44 @@ export default function App() {
         });
         if (!options?.fromPopState) {
           setActivePage('overview');
+        }
+        // Silently check the server if local copy is older than 5 minutes so users see
+        // newly synced daily updates without any loading delay.
+        if (cachedMeta && Date.now() - cachedMeta.cachedAt > 5 * 60 * 1000) {
+          void (async () => {
+            try {
+              const headers = await getAuthorizedHeaders(false);
+              const bgRes = await fetch(
+                `/api/departments/${encodeURIComponent(cleanId)}`,
+                { credentials: 'same-origin', headers }
+              );
+              if (!bgRes.ok) return;
+              const bgExpiresAt = Number(
+                bgRes.headers.get('X-Cache-Expires-At') || ''
+              );
+              const bgData = (await bgRes.json()) as DepartmentDashboardPayload;
+              if (!bgData?.department || !bgData?.aggregatedProfile) return;
+              const validExpires =
+                Number.isFinite(bgExpiresAt) && bgExpiresAt > Date.now()
+                  ? bgExpiresAt
+                  : undefined;
+              const serverIsNewer =
+                bgData.lastUpdatedAt !== cachedDepartment.lastUpdatedAt ||
+                bgData.isOwner !== cachedDepartment.isOwner;
+              if (serverIsNewer) {
+                clientDailyCache.setDepartment(bgData, validExpires);
+                if (activeDepartmentIdRef.current === cleanId) {
+                  applyDepartmentPayload(bgData, {
+                    fromPopState: true,
+                    expiresAt: validExpires,
+                    preserveViewState: true,
+                  });
+                }
+              }
+            } catch {
+              // Silent background freshness check
+            }
+          })();
         }
         return;
       }
@@ -1277,7 +1326,7 @@ export default function App() {
       }`}
     >
       {/* Top Bar: Brand Logo and Right Actions */}
-      <header className="sticky top-0 z-40 bg-white/88 backdrop-blur-md border-b border-[#E2E7F0] px-4 sm:px-6 py-3 shrink-0">
+      <header className="sticky top-0 z-40 bg-[#F9F8F4]/92 backdrop-blur-md border-b border-[#E7E5DD] px-4 sm:px-6 py-3 shrink-0">
         <div className="max-w-[1760px] mx-auto flex items-center justify-between gap-4">
           {/* Left: Brand Logo */}
           <div className="flex items-center min-w-0 shrink-0">
@@ -1343,7 +1392,7 @@ export default function App() {
                 data-testid="corner-profile-button"
                 aria-label="Open profile settings"
                 title="Profile Settings"
-                className="flex items-center gap-2 pl-1.5 pr-3 py-1 bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-full transition-colors cursor-pointer"
+                className="flex items-center gap-2 pl-1.5 pr-3 py-1 bg-white hover:bg-[#F3F1EB] border border-[#E7E5DD] rounded-full transition-colors cursor-pointer"
               >
                 {(() => {
                   const authUserAvatarUrl =
@@ -1460,7 +1509,7 @@ export default function App() {
                 data-testid="header-back-button"
                 aria-label="Go back"
                 title="Back"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white hover:bg-[#F5F7FA] text-slate-700 hover:text-[#0B1120] border border-[#DCE3EE] hover:border-[#B9C7DC] text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white hover:bg-[#F3F1EB] text-slate-700 hover:text-[#0B1120] border border-[#E7E5DD] hover:border-[#D6D3C7] text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                 <span>Back</span>
@@ -1471,7 +1520,7 @@ export default function App() {
           {/* Profile Analytics Navigator Strip (open hairline tab bar, zero floating boxes) */}
           {!isAnalyzing && activeProfile && isProfileAnalyticsView && (
             <div className="shrink-0 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DDE4EE]">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E7E5DD]">
                 <button
                   type="button"
                   onClick={handleGoBack}
@@ -1561,7 +1610,7 @@ export default function App() {
                   <div
                     className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl flex items-center justify-center shrink-0 overflow-hidden ${
                       activeDepartment.department.logoUrl
-                        ? 'bg-white border border-[#E2E7F0] p-1.5'
+                        ? 'bg-white border border-[#E7E5DD] p-1.5'
                         : 'bg-[#0B1120] text-white'
                     }`}
                   >
@@ -1601,7 +1650,7 @@ export default function App() {
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-2.5 text-xs">
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#F1F5F9] border border-[#DCE3EE] font-mono font-semibold text-[#0B1120] tabular-nums">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#F9F8F4] border border-[#E7E5DD] font-mono font-semibold text-[#0B1120] tabular-nums">
                         {activeDepartment.metrics.facultyCount}{' '}
                         {activeDepartment.metrics.facultyCount === 1
                           ? 'faculty member'
@@ -1658,7 +1707,7 @@ export default function App() {
                         {activeProfile.fields.map((field) => (
                           <span
                             key={field}
-                            className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium text-slate-600 bg-[#F4F6FA] border border-[#E2E7F0]"
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium text-slate-600 bg-[#F9F8F4] border border-[#E7E5DD]"
                           >
                             {field}
                           </span>
@@ -1951,7 +2000,7 @@ export default function App() {
                             </div>
                           </div>
                           <div className="shrink-0 text-right">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F1F5F9] text-xs font-mono font-semibold text-[#0B1120] tabular-nums whitespace-nowrap">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F3F1EB] text-xs font-mono font-semibold text-[#0B1120] tabular-nums whitespace-nowrap">
                               {pub.citations.toLocaleString()}{' '}
                               <span className="font-sans font-normal text-slate-500 ml-1">
                                 {pub.citations === 1 ? 'cite' : 'cites'}

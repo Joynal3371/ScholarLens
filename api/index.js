@@ -2374,6 +2374,12 @@ function isGenericVenueName(venue) {
   const v = String(venue || "").trim().toLowerCase();
   return !v || v === "google scholar" || v === "peer-reviewed publication" || v === "peer-reviewed research" || v === "unknown venue" || v === "preprint";
 }
+function hasValidInstitutionName(uniName, uniId) {
+  const clean = String(uniName || "").trim();
+  if (!clean || /unlisted|independent\s*\/\s*unlisted/i.test(clean)) return false;
+  if (uniId && uniId.toLowerCase() === "unlisted") return false;
+  return true;
+}
 function mergeCoAuthors(existing, incoming) {
   const merged = [...existing];
   for (const cand of incoming) {
@@ -2384,7 +2390,9 @@ function mergeCoAuthors(existing, incoming) {
       merged.push(cand);
     } else {
       const cur = merged[dupIdx];
-      const preferCandUni = cand.isHomeInstitution && !cur.isHomeInstitution || !cur.isHomeInstitution && (!cur.universityName || /unlisted/i.test(cur.universityName)) && Boolean(cand.universityName && !/unlisted/i.test(cand.universityName));
+      const curHasValidUni = hasValidInstitutionName(cur.universityName, cur.universityId);
+      const candHasValidUni = hasValidInstitutionName(cand.universityName, cand.universityId);
+      const preferCandUni = !curHasValidUni && candHasValidUni;
       merged[dupIdx] = {
         ...cur,
         ...preferCandUni ? {
@@ -2395,9 +2403,12 @@ function mergeCoAuthors(existing, incoming) {
           countryCode: cand.countryCode,
           continent: cand.continent,
           lat: cand.lat,
-          lng: cand.lng
+          lng: cand.lng,
+          isHomeInstitution: Boolean(cand.isHomeInstitution)
         } : {},
-        isHomeInstitution: Boolean(cur.isHomeInstitution || cand.isHomeInstitution),
+        isDepartmentFaculty: Boolean(
+          cur.isDepartmentFaculty || cand.isDepartmentFaculty
+        ),
         scholarUserId: cur.scholarUserId || cand.scholarUserId,
         orcid: cur.orcid || cand.orcid,
         avatarUrl: cur.avatarUrl || cand.avatarUrl
@@ -2501,6 +2512,27 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       norm && normDeptUni && (norm === normDeptUni || norm.includes(normDeptUni) || normDeptUni.includes(norm))
     );
   };
+  const deptFacultyLookup = facultyEntries.map((fe) => ({
+    scholarUserIdLower: String(fe.record.scholarUserId || "").trim().toLowerCase(),
+    scholarUserId: String(fe.record.scholarUserId || "").trim(),
+    name: fe.profile?.name || fe.record.name || "",
+    avatarUrl: fe.profile?.avatarUrl || fe.record.avatarUrl || void 0,
+    orcid: fe.profile?.orcid || void 0
+  }));
+  const findRegisteredDepartmentFaculty = (name, scholarUserId) => {
+    const idLower = String(scholarUserId || "").trim().toLowerCase();
+    if (idLower) {
+      const byId = deptFacultyLookup.find(
+        (f) => f.scholarUserIdLower && f.scholarUserIdLower === idLower
+      );
+      if (byId) return byId;
+    }
+    const cleanName = String(name || "").trim();
+    if (!cleanName) return void 0;
+    return deptFacultyLookup.find(
+      (f) => f.name && isSameResearcherName(f.name, cleanName)
+    );
+  };
   for (const entry of facultyEntries) {
     const rec = entry.record;
     const prof = entry.profile;
@@ -2528,17 +2560,19 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
     facultyCombinedCitations += facultyTotalCitations;
     const facultyHIndex = prof.officialMetrics?.hIndex ?? calculateHIndex(pubs.map((p) => p.citations || 0));
     const facultyI10Index = prof.officialMetrics?.i10Index ?? pubs.filter((p) => (p.citations || 0) >= 10).length;
-    const facultyAuthorEntry = {
-      name: prof.name || rec.name,
-      universityId: deptHomeUniversityId,
-      universityName: deptHomeUniversity,
-      city: deptHomeCity,
-      country: deptHomeCountry,
-      countryCode: deptHomeCountryCode,
+    const facultyDisplayName = prof.name || rec.name;
+    const facultyUnlistedAffiliation = {
+      name: facultyDisplayName,
+      universityId: "unlisted",
+      universityName: "",
+      city: "",
+      country: "",
+      countryCode: "UN",
       continent: deptHomeContinent,
-      lat: deptHomeLat,
-      lng: deptHomeLng,
-      isHomeInstitution: true,
+      lat: 0,
+      lng: 0,
+      isHomeInstitution: false,
+      isDepartmentFaculty: true,
       scholarUserId: rec.scholarUserId,
       ...prof.orcid ? { orcid: prof.orcid } : {},
       ...prof.avatarUrl || rec.avatarUrl ? { avatarUrl: prof.avatarUrl || rec.avatarUrl } : {}
@@ -2554,26 +2588,59 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       const normalizedExternalCoAuthors = (pub.coAuthors || []).map(
         (ca) => {
           const matchesHomeUni = isDepartmentHomeUniversity(ca.universityName);
-          return matchesHomeUni ? {
+          const matchedFaculty = findRegisteredDepartmentFaculty(
+            ca.name,
+            ca.scholarUserId
+          );
+          return {
             ...ca,
-            universityId: deptHomeUniversityId,
-            universityName: deptHomeUniversity,
-            isHomeInstitution: true
-          } : {
-            ...ca,
-            isHomeInstitution: false
+            ...matchesHomeUni ? { universityId: deptHomeUniversityId } : {},
+            isHomeInstitution: matchesHomeUni,
+            ...matchedFaculty ? {
+              isDepartmentFaculty: true,
+              scholarUserId: ca.scholarUserId || matchedFaculty.scholarUserId,
+              ...matchedFaculty.avatarUrl && !ca.avatarUrl ? { avatarUrl: matchedFaculty.avatarUrl } : {},
+              ...matchedFaculty.orcid && !ca.orcid ? { orcid: matchedFaculty.orcid } : {}
+            } : {}
           };
         }
       );
+      const existingSelfOnPaper = normalizedExternalCoAuthors.find(
+        (ca) => rec.scholarUserId && ca.scholarUserId && ca.scholarUserId.toLowerCase() === rec.scholarUserId.toLowerCase() || isSameResearcherName(ca.name, facultyDisplayName)
+      );
+      const paperAffSource = hasValidInstitutionName(
+        pub.authorAffiliation?.universityName,
+        pub.authorAffiliation?.universityId
+      ) ? pub.authorAffiliation : existingSelfOnPaper && hasValidInstitutionName(
+        existingSelfOnPaper.universityName,
+        existingSelfOnPaper.universityId
+      ) ? existingSelfOnPaper : facultyUnlistedAffiliation;
+      const paperAffMatchesDept = isDepartmentHomeUniversity(
+        paperAffSource.universityName
+      );
+      const paperFacultyAuthorEntry = {
+        ...paperAffSource,
+        name: facultyDisplayName,
+        ...paperAffMatchesDept ? { universityId: deptHomeUniversityId } : {},
+        isHomeInstitution: paperAffMatchesDept,
+        isDepartmentFaculty: true,
+        scholarUserId: rec.scholarUserId,
+        ...prof.orcid || paperAffSource.orcid ? { orcid: prof.orcid || paperAffSource.orcid } : {},
+        ...prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl ? { avatarUrl: prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl } : {}
+      };
       const pubWithFacultyAuthor = {
         ...pub,
         ...pub.authorAffiliation ? {
           authorAffiliation: {
             ...pub.authorAffiliation,
-            isHomeInstitution: false
+            ...isDepartmentHomeUniversity(pub.authorAffiliation.universityName) ? { universityId: deptHomeUniversityId, isHomeInstitution: true } : { isHomeInstitution: false },
+            isDepartmentFaculty: true
           }
         } : {},
-        coAuthors: mergeCoAuthors([facultyAuthorEntry], normalizedExternalCoAuthors)
+        coAuthors: mergeCoAuthors(
+          [paperFacultyAuthorEntry],
+          normalizedExternalCoAuthors
+        )
       };
       const doiKey = normalizeDoiKey(pub.doi);
       const tKey = normalizeTitleKey(pub.title);
@@ -2681,11 +2748,16 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
   }
   for (const pub of dedupedPublications) {
     if (pub.authorAffiliation) {
-      pub.authorAffiliation = { ...pub.authorAffiliation, isHomeInstitution: false };
+      pub.authorAffiliation = {
+        ...pub.authorAffiliation,
+        isHomeInstitution: isDepartmentHomeUniversity(
+          pub.authorAffiliation.universityName
+        )
+      };
     }
     pub.coAuthors = (pub.coAuthors || []).map((ca) => ({
       ...ca,
-      isHomeInstitution: Boolean(ca.isHomeInstitution) && isDepartmentHomeUniversity(ca.universityName)
+      isHomeInstitution: isDepartmentHomeUniversity(ca.universityName)
     }));
   }
   const bestLocation = resolvedHomeLocation;
@@ -3413,9 +3485,11 @@ var DESIGNATED_DEPARTMENT_OWNERS = [
   {
     universityName: "University of Liberal Arts Bangladesh",
     departmentName: "Department of Electrical and Electronic Engineering",
-    ownerEmail: "mdsaimon3371@gmail.com",
-    ownerUid: "qyswngTMSoY97qWQNlLLQjVWq7E2",
-    ownerName: "Joynal Abadin"
+    ownerEmail: "shihav.uddin@ulab.edu.bd",
+    ownerUid: "",
+    pendingOwnerUid: "pending_shihav_uddin_ulab_edu_bd",
+    previousOwnerUids: ["qyswngTMSoY97qWQNlLLQjVWq7E2"],
+    ownerName: "ASM Shihavuddin"
   }
 ];
 var PRE_REGISTERED_DEPARTMENTS = [];
@@ -3424,7 +3498,8 @@ var PRE_REGISTERED_DEPARTMENTS = [];
 import fs3 from "fs";
 import path3 from "path";
 var DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
-var CACHE_SCHEMA_VERSION = 3;
+var STALE_DEPARTMENT_RETENTION_MS = 7 * DAILY_CACHE_TTL_MS;
+var CACHE_SCHEMA_VERSION = 4;
 var DEFAULT_MAX_PROFILES = 250;
 var DEFAULT_MAX_DEPARTMENTS = 60;
 function normalizeLookupKey(raw) {
@@ -3530,7 +3605,7 @@ var DailyAnalysisCache = class {
       }
     }
     for (const [deptId, entry] of this.departments.entries()) {
-      if (currentNow >= entry.expiresAt) {
+      if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
         this.departments.delete(deptId);
         removed++;
       }
@@ -3671,6 +3746,14 @@ var DailyAnalysisCache = class {
     }
     return list;
   }
+  buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid) {
+    const effectiveOwnerUid = currentOwnerUid || entry.data.department.ownerUid;
+    return {
+      ...entry.data,
+      department: currentOwnerUid && currentOwnerUid !== entry.data.department.ownerUid ? { ...entry.data.department, ownerUid: currentOwnerUid } : entry.data.department,
+      isOwner: Boolean(viewerUid && effectiveOwnerUid === viewerUid)
+    };
+  }
   getDepartment(departmentId, viewerUid, currentOwnerUid) {
     const cleanId = String(departmentId || "").trim();
     if (!cleanId) return null;
@@ -3678,20 +3761,30 @@ var DailyAnalysisCache = class {
     if (!entry) return null;
     const currentNow = this.now();
     if (currentNow >= entry.expiresAt) {
+      return null;
+    }
+    return {
+      data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
+      cachedAt: entry.cachedAt,
+      expiresAt: entry.expiresAt
+    };
+  }
+  getDepartmentWithStatus(departmentId, viewerUid, currentOwnerUid) {
+    const cleanId = String(departmentId || "").trim();
+    if (!cleanId) return null;
+    const entry = this.departments.get(cleanId);
+    if (!entry) return null;
+    const currentNow = this.now();
+    if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
       this.departments.delete(cleanId);
       this.schedulePersist();
       return null;
     }
-    const effectiveOwnerUid = currentOwnerUid || entry.data.department.ownerUid;
-    const viewerSafePayload = {
-      ...entry.data,
-      department: currentOwnerUid && currentOwnerUid !== entry.data.department.ownerUid ? { ...entry.data.department, ownerUid: currentOwnerUid } : entry.data.department,
-      isOwner: Boolean(viewerUid && effectiveOwnerUid === viewerUid)
-    };
     return {
-      data: viewerSafePayload,
+      data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
       cachedAt: entry.cachedAt,
-      expiresAt: entry.expiresAt
+      expiresAt: entry.expiresAt,
+      isStale: currentNow >= entry.expiresAt
     };
   }
   setDepartment(departmentId, payload) {
@@ -7011,15 +7104,10 @@ async function scrapeGoogleScholarFullProfile(userId) {
         const colleaguesUrl = `https://scholar.google.com/citations?view_op=list_colleagues&hl=en&user=${encodeURIComponent(
           userId
         )}`;
-        const collHtml = await fetchScholarPageHtml(colleaguesUrl, false);
+        const collHtml = await fetchScholarPageHtml(colleaguesUrl, true);
         if (collHtml) {
-          const collBlocks = [
-            ...collHtml.matchAll(
-              /<div class="gs_ai gs_scl[^"]*">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>/gi
-            )
-          ];
-          for (const cb of collBlocks) {
-            const bHtml = cb[1];
+          const collChunks = collHtml.split(/<div class="gs_ai gs_scl[^"]*">/i).slice(1);
+          for (const bHtml of collChunks) {
             const uMatch = bHtml.match(/user=([a-zA-Z0-9_-]+)/i);
             const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
             const imgMatch = bHtml.match(/<img[^>]*src="([^"]+)"/i);
@@ -7047,6 +7135,7 @@ async function scrapeGoogleScholarFullProfile(userId) {
               }
             }
           }
+          crawledColleaguesAt.set(userId.trim(), Date.now());
         }
       } catch {
       }
@@ -10690,25 +10779,100 @@ var avatarBufferCache = /* @__PURE__ */ new Map();
 var scholarColleagueList = [];
 var coAuthorPortraitDirectory = /* @__PURE__ */ new Map();
 var runtimeRegisteredColleagueKeys = /* @__PURE__ */ new Set();
-function registerScholarColleague(name, userId, hasCustomPhoto = true) {
+var crawledColleaguesAt = /* @__PURE__ */ new Map();
+var inflightColleagueCrawls = /* @__PURE__ */ new Set();
+var SCHOLAR_COLLEAGUES_CACHE_FILE = path5.resolve(
+  process.cwd(),
+  "src/data/scholarColleaguesCache.json"
+);
+var colleaguePersistTimer = null;
+function schedulePersistScholarColleagues() {
+  if (process.env.VERCEL || process.env.READ_ONLY_FS === "true") return;
+  if (colleaguePersistTimer) return;
+  colleaguePersistTimer = setTimeout(() => {
+    colleaguePersistTimer = null;
+    try {
+      const dir = path5.dirname(SCHOLAR_COLLEAGUES_CACHE_FILE);
+      if (!fs5.existsSync(dir)) {
+        fs5.mkdirSync(dir, { recursive: true });
+      }
+      const snapshot = scholarColleagueList.slice(-4e3);
+      const tmp = `${SCHOLAR_COLLEAGUES_CACHE_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs5.writeFileSync(tmp, JSON.stringify({ colleagues: snapshot }), "utf8");
+      fs5.renameSync(tmp, SCHOLAR_COLLEAGUES_CACHE_FILE);
+    } catch {
+    }
+  }, 500);
+  if (typeof colleaguePersistTimer.unref === "function") {
+    colleaguePersistTimer.unref();
+  }
+}
+function registerScholarColleague(name, userId, hasCustomPhoto = true, persist = true) {
   const cleanName = name.trim();
   const cleanUser = userId.trim();
   if (!cleanName || !cleanUser) return;
   const lower = cleanName.toLowerCase();
   runtimeRegisteredColleagueKeys.add(lower);
   const existing = coAuthorPortraitDirectory.get(lower);
+  let changed = false;
   if (hasCustomPhoto) {
-    coAuthorPortraitDirectory.set(lower, {
-      ...existing || {},
-      u: cleanUser
-    });
+    if (!existing || existing.u !== cleanUser) {
+      coAuthorPortraitDirectory.set(lower, {
+        ...existing || {},
+        u: cleanUser
+      });
+      changed = true;
+    }
     if (!scholarColleagueList.some((c) => c.u === cleanUser)) {
       const entry = { u: cleanUser, n: cleanName };
       scholarColleagueList.push(entry);
       indexColleagueEntryByTokens(entry);
+      negativeColleagueLookupCache.clear();
+      changed = true;
     }
   } else if (!existing) {
     coAuthorPortraitDirectory.set(lower, { u: cleanUser });
+    if (!scholarColleagueList.some((c) => c.u === cleanUser)) {
+      const entry = { u: cleanUser, n: cleanName };
+      scholarColleagueList.push(entry);
+      indexColleagueEntryByTokens(entry);
+      negativeColleagueLookupCache.clear();
+      changed = true;
+    }
+  }
+  if (changed && persist) {
+    schedulePersistScholarColleagues();
+  }
+}
+function hydrateColleagueDirectoryAtStartup() {
+  try {
+    if (fs5.existsSync(SCHOLAR_COLLEAGUES_CACHE_FILE)) {
+      const raw = fs5.readFileSync(SCHOLAR_COLLEAGUES_CACHE_FILE, "utf8");
+      const parsed = JSON.parse(raw);
+      for (const item of parsed?.colleagues || []) {
+        if (item?.u && item?.n && isValidScholarId(item.u)) {
+          registerScholarColleague(item.n, item.u, true, false);
+        }
+      }
+    }
+  } catch {
+  }
+  try {
+    for (const cached of dailyAnalysisCache.listFreshProfiles()) {
+      const p = cached?.profile;
+      if (!p) continue;
+      if (p.scholarUserId && p.name && isValidScholarId(p.scholarUserId)) {
+        registerScholarColleague(p.name, p.scholarUserId, true, false);
+      }
+      for (const pub of p.publications || []) {
+        for (const ca of pub.coAuthors || []) {
+          if (ca.scholarUserId && ca.name && isValidScholarId(ca.scholarUserId)) {
+            registerScholarColleague(ca.name, ca.scholarUserId, true, false);
+          }
+        }
+      }
+    }
+  } catch {
   }
 }
 var COMMON_RESEARCHER_NAMES = /* @__PURE__ */ new Set([
@@ -11022,8 +11186,8 @@ function isStrictSameResearcherForAvatar(nameA, nameB) {
   if (noMidInitA.length >= 2 && noMidInitA.join(" ") === noMidInitB.join(" ") && noMidInitA.every((w) => w.length >= 3) && noMidInitA.some((w) => !COMMON_RESEARCHER_NAMES.has(w))) {
     return true;
   }
-  const [shorter, longer] = noMdA.length <= noMdB.length ? [noMdA, noMdB] : [noMdB, noMdA];
-  if (shorter.length === 2 && longer.length >= 3 && longer.length <= 4 && shorter.every((w) => w.length >= 3)) {
+  const [shorter, longer] = noMidInitA.length <= noMidInitB.length ? [noMidInitA, noMidInitB] : [noMidInitB, noMidInitA];
+  if (shorter.length === 2 && longer.length >= 3 && longer.length <= 6 && shorter.every((w) => w.length >= 3)) {
     const firstSame = shorter[0] === longer[0];
     const lastSame = shorter[1] === longer[longer.length - 1];
     const secondMatchesMiddle = shorter[1] === longer[1] && !COMMON_RESEARCHER_NAMES.has(shorter[1]);
@@ -11048,9 +11212,7 @@ function indexColleagueEntryByTokens(col) {
     bucket.push(col);
   }
 }
-for (const col of scholarColleagueList) {
-  indexColleagueEntryByTokens(col);
-}
+hydrateColleagueDirectoryAtStartup();
 function lookupColleagueAvatarMeta(name, countryCodeHint) {
   const clean = name.trim();
   if (!clean) return null;
@@ -11065,7 +11227,7 @@ function lookupColleagueAvatarMeta(name, countryCodeHint) {
   const upperCountry = String(countryCodeHint || "").trim().toUpperCase();
   const allowStaticDirectory = (fullWordCount >= 2 || strictTokens.length >= 3 && surnameToken.length >= 6 && !COMMON_RESEARCHER_NAMES.has(surnameToken)) && !allStrictCommon && (!upperCountry || upperCountry === "BD" || upperCountry === "UN" || surnameToken.length >= 4 && !COMMON_RESEARCHER_NAMES.has(surnameToken) || hasDistinctiveNonSurnameToken);
   const direct = coAuthorPortraitDirectory.get(lower);
-  if (direct?.u && (runtimeRegisteredColleagueKeys.has(lower) && !allStrictCommon || allowStaticDirectory)) {
+  if (direct?.u && (runtimeRegisteredColleagueKeys.has(lower) && (!allStrictCommon || fullWordCount >= 3) || allowStaticDirectory)) {
     return { userId: direct.u };
   }
   const negKey = `${lower}::${allowStaticDirectory ? "1" : "0"}`;
@@ -11092,11 +11254,14 @@ function lookupColleagueAvatarMeta(name, countryCodeHint) {
         continue;
       }
     }
+    if (isRuntime && allStrictCommon && fullWordCount < 3 && colLower !== lower) {
+      continue;
+    }
     if (isStrictSameResearcherForAvatar(clean, col.n)) {
       if (isRuntime) {
         runtimeRegisteredColleagueKeys.add(lower);
       }
-      if (!allStrictCommon) {
+      if (!allStrictCommon || fullWordCount >= 3) {
         coAuthorPortraitDirectory.set(lower, { u: col.u });
       }
       return { userId: col.u };
@@ -11208,8 +11373,11 @@ async function fetchScholarAvatarWithQueue(scholarUserId) {
           cleanId
         )}`
       );
-      let allConfirmedDefault = candidateUrls.length > 0;
+      let triedAnyCandidate = false;
+      let sawNonDefaultFailure = false;
       for (const gsCdnUrl of candidateUrls) {
+        triedAnyCandidate = true;
+        let thisCandidateConfirmedDefault = false;
         for (let attempt = 0; attempt < 2; attempt++) {
           const res = await fetchScholarPhotoBuffer(
             gsCdnUrl,
@@ -11226,43 +11394,44 @@ async function fetchScholarAvatarWithQueue(scholarUserId) {
             return { contentType: res.contentType, buffer: res.buffer };
           }
           if (res?.isDefaultAvatar) {
+            thisCandidateConfirmedDefault = true;
             break;
           }
-          allConfirmedDefault = false;
           if (attempt === 0) {
             await new Promise((r) => setTimeout(r, 140));
           }
         }
+        if (!thisCandidateConfirmedDefault) {
+          sawNonDefaultFailure = true;
+        }
       }
-      if (!hasFreshHtmlExtraction) {
-        const profileHtml = await fetchScholarPageHtml(
-          `https://scholar.google.com/citations?user=${encodeURIComponent(
-            cleanId
-          )}&hl=en`,
-          true
-        );
-        if (profileHtml) {
-          const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
-          if (extracted.isExplicitDefault) {
-            negativeScholarPhotoCache.set(cleanId, Date.now());
-            return null;
-          }
-          for (const extraUrl of extracted.urls) {
-            if (seenUrls.has(extraUrl)) continue;
-            seenUrls.add(extraUrl);
-            const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
-            if (res && res.status === 200 && res.buffer.length > 250) {
-              avatarBufferCache.set(cleanId, {
-                contentType: res.contentType,
-                buffer: res.buffer,
-                timestamp: Date.now()
-              });
-              negativeScholarPhotoCache.delete(cleanId);
-              return { contentType: res.contentType, buffer: res.buffer };
-            }
+      const profileHtml = await fetchScholarPageHtml(
+        `https://scholar.google.com/citations?user=${encodeURIComponent(
+          cleanId
+        )}&hl=en`,
+        true
+      );
+      if (profileHtml) {
+        const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
+        if (extracted.isExplicitDefault) {
+          negativeScholarPhotoCache.set(cleanId, Date.now());
+          return null;
+        }
+        for (const extraUrl of extracted.urls) {
+          if (seenUrls.has(extraUrl)) continue;
+          seenUrls.add(extraUrl);
+          const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
+          if (res && res.status === 200 && res.buffer.length > 250) {
+            avatarBufferCache.set(cleanId, {
+              contentType: res.contentType,
+              buffer: res.buffer,
+              timestamp: Date.now()
+            });
+            negativeScholarPhotoCache.delete(cleanId);
+            return { contentType: res.contentType, buffer: res.buffer };
           }
         }
-      } else if (allConfirmedDefault) {
+      } else if (hasFreshHtmlExtraction && triedAnyCandidate && !sawNonDefaultFailure) {
         negativeScholarPhotoCache.set(cleanId, Date.now());
       }
       return null;
@@ -11676,40 +11845,107 @@ async function resolveCoAuthorPhotoBuffer(params) {
   coAuthorResolvedPhotoInflight.set(inflightKey, job);
   return job;
 }
+async function expandColleagueGraphFromSeedIds(seedIds, maxSeeds = 14) {
+  const now = Date.now();
+  const candidates = [...new Set(seedIds.map((s) => s.trim()).filter(isValidScholarId))].filter((id) => {
+    if (inflightColleagueCrawls.has(id)) return false;
+    const last = crawledColleaguesAt.get(id);
+    return !last || now - last > 24 * 60 * 60 * 1e3;
+  }).slice(0, maxSeeds);
+  if (candidates.length === 0) return 0;
+  let added = 0;
+  for (let i = 0; i < candidates.length; i += 3) {
+    const chunk = candidates.slice(i, i + 3);
+    await Promise.all(
+      chunk.map(async (uid) => {
+        inflightColleagueCrawls.add(uid);
+        try {
+          const url = `https://scholar.google.com/citations?view_op=list_colleagues&hl=en&user=${encodeURIComponent(
+            uid
+          )}`;
+          const html = await fetchScholarPageHtml(url, true);
+          crawledColleaguesAt.set(uid, Date.now());
+          if (!html) return;
+          const chunks = html.split(/<div class="gs_ai gs_scl[^"]*">/i).slice(1);
+          for (const bHtml of chunks) {
+            const uMatch = bHtml.match(/user=([a-zA-Z0-9_-]+)/i);
+            const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
+            const imgMatch = bHtml.match(/<img[^>]*src="([^"]+)"/i);
+            if (uMatch?.[1] && nMatch?.[1]) {
+              const cName = decodeHtmlEntities(nMatch[1]).replace(/,\s*(PhD|SMIEEE|MIEEE|FIEEE|Dr\.|Prof\.)/gi, "").trim();
+              const imgSrc = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : "";
+              const hasCustomPhoto = Boolean(imgSrc) && !imgSrc.includes("avatar_scholar") && !imgSrc.includes("cleardot");
+              registerScholarColleague(cName, uMatch[1], hasCustomPhoto);
+              added++;
+            }
+          }
+        } catch {
+        } finally {
+          inflightColleagueCrawls.delete(uid);
+        }
+      })
+    );
+  }
+  return added;
+}
+function applyColleagueDirectoryToPublications(publications) {
+  return publications.map((pub) => ({
+    ...pub,
+    coAuthors: (pub.coAuthors || []).map((ca) => {
+      if (ca.scholarUserId) return ca;
+      const meta = lookupColleagueAvatarMeta(ca.name, ca.countryCode);
+      return meta?.userId ? { ...ca, scholarUserId: meta.userId } : ca;
+    })
+  }));
+}
 function enrichAndPrewarmProfileCoAuthors(publications) {
   const coAuthorCounts = /* @__PURE__ */ new Map();
   const unresolvedCoAuthorStats = /* @__PURE__ */ new Map();
-  const enriched = publications.map((pub) => ({
-    ...pub,
-    coAuthors: (pub.coAuthors || []).map((ca) => {
-      const meta = !ca.scholarUserId ? lookupColleagueAvatarMeta(ca.name, ca.countryCode) : null;
-      const resolvedId = ca.scholarUserId || meta?.userId;
-      if (resolvedId) {
-        coAuthorCounts.set(resolvedId, (coAuthorCounts.get(resolvedId) || 0) + 1);
-        return { ...ca, scholarUserId: resolvedId };
+  const enriched = applyColleagueDirectoryToPublications(publications);
+  for (const pub of enriched) {
+    for (const ca of pub.coAuthors || []) {
+      if (ca.scholarUserId) {
+        coAuthorCounts.set(
+          ca.scholarUserId,
+          (coAuthorCounts.get(ca.scholarUserId) || 0) + 1
+        );
+      } else {
+        const cleanKey = ca.name.trim().toLowerCase();
+        if (cleanKey && cleanKey.split(/\s+/).length >= 2) {
+          const prev = unresolvedCoAuthorStats.get(cleanKey);
+          unresolvedCoAuthorStats.set(cleanKey, {
+            name: ca.name.trim(),
+            university: ca.universityName || "",
+            orcid: ca.orcid || prev?.orcid,
+            count: (prev?.count || 0) + 1
+          });
+        }
       }
-      const cleanKey = ca.name.trim().toLowerCase();
-      if (cleanKey && cleanKey.split(/\s+/).length >= 2) {
-        const prev = unresolvedCoAuthorStats.get(cleanKey);
-        unresolvedCoAuthorStats.set(cleanKey, {
-          name: ca.name.trim(),
-          university: ca.universityName || "",
-          orcid: ca.orcid || prev?.orcid,
-          count: (prev?.count || 0) + 1
-        });
-      }
-      return ca;
-    })
-  }));
+    }
+  }
   const sortedIds = [...coAuthorCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([id]) => id);
   const topUnresolved = [...unresolvedCoAuthorStats.values()].sort((a, b) => b.count - a.count).slice(0, 15);
   setTimeout(async () => {
+    if (topUnresolved.length > 0 && sortedIds.length > 0) {
+      await expandColleagueGraphFromSeedIds(sortedIds, 14).catch(() => 0);
+    }
     for (const id of sortedIds) {
       if (!avatarBufferCache.has(id) && !negativeScholarPhotoCache.has(id)) {
         await fetchScholarAvatarWithQueue(id);
       }
     }
     for (const ca of topUnresolved) {
+      const newlyDiscovered = lookupColleagueAvatarMeta(ca.name);
+      if (newlyDiscovered?.userId) {
+        const img = await fetchScholarAvatarWithQueue(newlyDiscovered.userId);
+        if (img) {
+          avatarBufferCache.set(`name::${ca.name.toLowerCase()}`, {
+            ...img,
+            timestamp: Date.now()
+          });
+          continue;
+        }
+      }
       const nameKey = `name::${ca.name.toLowerCase()}`;
       if (!avatarBufferCache.has(nameKey)) {
         await resolveCoAuthorPhotoBuffer({
@@ -11851,10 +12087,18 @@ async function ensurePreRegisteredDepartments() {
         const match = existingDepts.find(
           (d) => isSameDepartmentIdentity(d, designated)
         );
-        if (match && match.ownerUid !== designated.ownerUid) {
+        if (!match) continue;
+        if (designated.ownerUid && match.ownerUid !== designated.ownerUid) {
           await store.transferDepartmentOwnership(
             match.departmentId,
             designated.ownerUid,
+            designated.ownerName
+          );
+          dailyAnalysisCache.invalidateDepartment(match.departmentId);
+        } else if (!designated.ownerUid && designated.pendingOwnerUid && designated.previousOwnerUids?.includes(match.ownerUid)) {
+          await store.transferDepartmentOwnership(
+            match.departmentId,
+            designated.pendingOwnerUid,
             designated.ownerName
           );
           dailyAnalysisCache.invalidateDepartment(match.departmentId);
@@ -12050,7 +12294,10 @@ async function verifySessionUserFromRequest(req) {
           if (fbUser?.localId && fbUser.emailVerified !== false) {
             const safeUid = fbUser.localId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
             const lookup = await getOrcidStore().getUserLookupResult(safeUid);
-            const resolvedUser = lookup.status === "FOUND" ? lookup.user : {
+            const resolvedUser = lookup.status === "FOUND" ? {
+              ...lookup.user,
+              emailOrId: lookup.user.emailOrId && lookup.user.emailOrId.includes("@") ? lookup.user.emailOrId : fbUser.email || lookup.user.emailOrId
+            } : {
               uid: safeUid,
               name: fbUser.displayName || fbUser.email || "Researcher",
               emailOrId: fbUser.email || safeUid,
@@ -13289,10 +13536,13 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
               const idx = i + offset;
               const syncedAt = (/* @__PURE__ */ new Date()).toISOString();
               try {
-                const live = await resolveCachedOrLiveScholarProfile(
+                let live = await resolveCachedOrLiveScholarProfile(
                   fac.scholarUserId,
                   forceRefresh
                 );
+                if (!live?.profile && forceRefresh) {
+                  live = dailyAnalysisCache.getProfile(fac.scholarUserId)?.data || null;
+                }
                 if (live?.profile) {
                   const p = live.profile;
                   const resolved = {
@@ -13325,6 +13575,32 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
           void getDepartmentStore().syncFacultySnapshots(department.departmentId, snapshotsToSync).catch(() => {
           });
         }
+        const seedCoAuthorCounts = /* @__PURE__ */ new Map();
+        for (const r of results) {
+          for (const pub of r.profile?.publications || []) {
+            for (const ca of pub.coAuthors || []) {
+              if (ca.scholarUserId && isValidScholarId(ca.scholarUserId)) {
+                seedCoAuthorCounts.set(
+                  ca.scholarUserId,
+                  (seedCoAuthorCounts.get(ca.scholarUserId) || 0) + 1
+                );
+              }
+            }
+          }
+        }
+        const topDeptCoAuthorSeeds = [...seedCoAuthorCounts.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, 12);
+        if (topDeptCoAuthorSeeds.length > 0) {
+          await expandColleagueGraphFromSeedIds(topDeptCoAuthorSeeds, 12).catch(
+            () => 0
+          );
+          for (const r of results) {
+            if (r.profile?.publications) {
+              r.profile.publications = applyColleagueDirectoryToPublications(
+                r.profile.publications
+              );
+            }
+          }
+        }
         const aggregated = aggregateDepartmentResearcherProfiles(
           department,
           results,
@@ -13343,6 +13619,97 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
     ...baseDashboard,
     isOwner: Boolean(viewerUid && department.ownerUid === viewerUid)
   };
+}
+var DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 30 * 60 * 1e3;
+var inFlightDailyDepartmentSyncs = /* @__PURE__ */ new Map();
+var dailyDepartmentSweepPromise = null;
+var dailyDepartmentSweepTimer = null;
+function isDepartmentCacheDueForDailyRefresh(dept) {
+  const fresh = dailyAnalysisCache.getDepartment(
+    dept.departmentId,
+    null,
+    dept.ownerUid
+  );
+  if (!fresh) return true;
+  if (fresh.data.department.updatedAt !== dept.updatedAt) return true;
+  const cachedFacCount = fresh.data.department.faculty?.length ?? fresh.data.metrics.facultyCount;
+  const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
+  if (cachedFacCount !== currentFacCount) return true;
+  return false;
+}
+async function refreshRegisteredDepartmentById(departmentOrId, forceFacultyRefresh = true) {
+  const cleanId = typeof departmentOrId === "string" ? departmentOrId.trim() : String(departmentOrId.departmentId || "").trim();
+  if (!cleanId) return;
+  const existing = inFlightDailyDepartmentSyncs.get(cleanId);
+  if (existing) {
+    return existing;
+  }
+  const job = (async () => {
+    try {
+      const fullDept = typeof departmentOrId !== "string" && Array.isArray(departmentOrId.faculty) ? departmentOrId : await getDepartmentStore().getDepartment(cleanId);
+      if (!fullDept) return;
+      await buildLiveDepartmentDashboardPayload(fullDept, {
+        forceRefresh: forceFacultyRefresh,
+        viewerUid: null
+      });
+    } catch (err) {
+      console.warn(
+        `[ScholarLens DailySync] Failed to refresh department "${cleanId}":`,
+        err instanceof Error ? err.message : err
+      );
+    } finally {
+      inFlightDailyDepartmentSyncs.delete(cleanId);
+    }
+  })();
+  inFlightDailyDepartmentSyncs.set(cleanId, job);
+  return job;
+}
+function refreshDueRegisteredDepartments() {
+  if (dailyDepartmentSweepPromise) {
+    return dailyDepartmentSweepPromise;
+  }
+  dailyDepartmentSweepPromise = (async () => {
+    try {
+      await ensurePreRegisteredDepartments();
+      const departments = await getDepartmentStore().listDepartments();
+      const dueDepartments = departments.filter(
+        (dept) => isDepartmentCacheDueForDailyRefresh(dept)
+      );
+      if (dueDepartments.length === 0) return;
+      for (let i = 0; i < dueDepartments.length; i++) {
+        await refreshRegisteredDepartmentById(dueDepartments[i], true);
+        if (i < dueDepartments.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+      }
+      console.log(
+        `[ScholarLens DailySync] Refreshed ${dueDepartments.length} registered department(s).`
+      );
+    } catch (err) {
+      console.warn(
+        "[ScholarLens DailySync] Sweep error:",
+        err instanceof Error ? err.message : err
+      );
+    } finally {
+      dailyDepartmentSweepPromise = null;
+    }
+  })();
+  return dailyDepartmentSweepPromise;
+}
+function scheduleDailyRegisteredDepartmentsRefresh() {
+  if (dailyDepartmentSweepTimer) return;
+  const startupTimer = setTimeout(() => {
+    void refreshDueRegisteredDepartments();
+  }, 3e3);
+  if (typeof startupTimer.unref === "function") {
+    startupTimer.unref();
+  }
+  dailyDepartmentSweepTimer = setInterval(() => {
+    void refreshDueRegisteredDepartments();
+  }, DAILY_DEPARTMENT_SWEEP_INTERVAL_MS);
+  if (typeof dailyDepartmentSweepTimer.unref === "function") {
+    dailyDepartmentSweepTimer.unref();
+  }
 }
 function sendDepartmentError(res, err) {
   if (err instanceof DepartmentValidationError || err instanceof DepartmentForbiddenError || err instanceof DepartmentNotFoundError || err instanceof DepartmentConflictError) {
@@ -13442,7 +13809,27 @@ app.get("/api/departments", async (req, res) => {
     await ensurePreRegisteredDepartments();
     const q = String(req.query.q || "").trim();
     const departments = await getDepartmentStore().listDepartments(q);
-    res.json({ departments });
+    let anyDue = false;
+    const enrichedDepartments = departments.map((dept) => {
+      const cachedStatus = dailyAnalysisCache.getDepartmentWithStatus(
+        dept.departmentId,
+        null,
+        dept.ownerUid
+      );
+      if (!cachedStatus || cachedStatus.isStale || cachedStatus.data.department.updatedAt !== dept.updatedAt) {
+        anyDue = true;
+      }
+      if (!cachedStatus) return dept;
+      return {
+        ...dept,
+        cacheUpdatedAt: cachedStatus.data.lastUpdatedAt || new Date(cachedStatus.cachedAt).toISOString(),
+        cacheExpiresAt: cachedStatus.expiresAt
+      };
+    });
+    if (anyDue && process.env.NODE_ENV !== "test") {
+      void refreshDueRegisteredDepartments();
+    }
+    res.json({ departments: enrichedDepartments });
   } catch (err) {
     sendDepartmentError(res, err);
   }
@@ -13586,7 +13973,10 @@ app.get("/api/departments/:departmentId", async (req, res) => {
     const departmentId = String(req.params.departmentId || "").trim();
     const forceRefresh = req.query.refresh === "1";
     if (!forceRefresh && departmentId) {
-      const fastCached = dailyAnalysisCache.getDepartment(departmentId, null);
+      const fastCached = dailyAnalysisCache.getDepartmentWithStatus(
+        departmentId,
+        null
+      );
       if (fastCached) {
         const hasAuthCredentials = Boolean(req.headers.authorization?.toLowerCase().startsWith("bearer ")) || Boolean(parseCookies(req.headers.cookie)[ORCID_SESSION_COOKIE_NAME]);
         const sessionUser2 = hasAuthCredentials ? await verifySessionUserFromRequest(req) : null;
@@ -13595,12 +13985,22 @@ app.get("/api/departments/:departmentId", async (req, res) => {
           (entry) => entry.ownerEmail.toLowerCase() === userEmail && isSameDepartmentIdentity(entry, fastCached.data.department) && fastCached.data.department.ownerUid !== sessionUser2.uid
         );
         if (!needsDesignatedSync) {
-          const viewerDashboard = dailyAnalysisCache.getDepartment(
+          const viewerDashboard = dailyAnalysisCache.getDepartmentWithStatus(
             departmentId,
             sessionUser2?.uid || null
           );
           if (viewerDashboard) {
-            res.setHeader("X-ScholarLens-Cache", "HIT");
+            if (viewerDashboard.isStale && process.env.NODE_ENV !== "test") {
+              void refreshRegisteredDepartmentById(departmentId, true);
+            }
+            res.setHeader(
+              "X-ScholarLens-Cache",
+              viewerDashboard.isStale ? "STALE-REVALIDATING" : "HIT"
+            );
+            res.setHeader(
+              "X-Cache-Updated-At",
+              viewerDashboard.data.lastUpdatedAt || new Date(viewerDashboard.cachedAt).toISOString()
+            );
             res.setHeader("X-Cache-Expires-At", String(viewerDashboard.expiresAt));
             res.json(viewerDashboard.data);
             return;
@@ -13622,8 +14022,12 @@ app.get("/api/departments/:departmentId", async (req, res) => {
       forceRefresh,
       viewerUid: sessionUser?.uid || null
     });
-    const storedMeta = dailyAnalysisCache.getDepartment(departmentId, null);
+    const storedMeta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);
     res.setHeader("X-ScholarLens-Cache", "MISS");
+    res.setHeader(
+      "X-Cache-Updated-At",
+      dashboard.lastUpdatedAt || (storedMeta?.cachedAt ? new Date(storedMeta.cachedAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString())
+    );
     res.setHeader(
       "X-Cache-Expires-At",
       String(storedMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
@@ -13908,8 +14312,36 @@ app.get("/api/scholar/avatar", async (req, res) => {
       }
     }
   }
-  const colleagueMeta = !userId && nameKey ? lookupColleagueAvatarMeta(rawName) : null;
-  const effectiveUserId = userId || colleagueMeta?.userId || "";
+  let resolvedFallbackId = "";
+  if (!userId && nameKey) {
+    const colleagueMeta = lookupColleagueAvatarMeta(rawName);
+    if (colleagueMeta?.userId) {
+      resolvedFallbackId = colleagueMeta.userId;
+    } else {
+      for (const cachedEntry of dailyAnalysisCache.listFreshProfiles()) {
+        const p = cachedEntry?.profile;
+        if (p?.scholarUserId && p.name && isSameResearcherName2(p.name, rawName)) {
+          resolvedFallbackId = p.scholarUserId;
+          registerScholarColleague(p.name, p.scholarUserId, true);
+          break;
+        }
+      }
+      if (!resolvedFallbackId) {
+        const depts = await getDepartmentStore().listDepartments().catch(() => []);
+        for (const dept of depts) {
+          for (const fac of dept.faculty || []) {
+            if (fac.scholarUserId && fac.name && isSameResearcherName2(fac.name, rawName)) {
+              resolvedFallbackId = fac.scholarUserId;
+              registerScholarColleague(fac.name, fac.scholarUserId, true);
+              break;
+            }
+          }
+          if (resolvedFallbackId) break;
+        }
+      }
+    }
+  }
+  const effectiveUserId = userId || resolvedFallbackId || "";
   if (effectiveUserId) {
     const gsImg = await fetchScholarAvatarWithQueue(effectiveUserId);
     if (gsImg) {
@@ -13932,6 +14364,9 @@ app.get("/api/scholar/avatar", async (req, res) => {
     });
     if (resolvedPhoto) {
       if (resolvedPhoto.resolvedScholarId) {
+        if (rawName) {
+          registerScholarColleague(rawName, resolvedPhoto.resolvedScholarId, true);
+        }
         avatarBufferCache.set(resolvedPhoto.resolvedScholarId, {
           contentType: resolvedPhoto.contentType,
           buffer: resolvedPhoto.buffer,
@@ -14193,6 +14628,9 @@ async function startServer() {
   if (!process.env.VERCEL) {
     app.listen(PORT, "0.0.0.0", () => {
       console.log(`ScholarLens server running on http://localhost:${PORT}`);
+      if (process.env.NODE_ENV !== "test") {
+        scheduleDailyRegisteredDepartmentsRefresh();
+      }
     });
   }
 }

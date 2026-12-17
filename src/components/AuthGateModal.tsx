@@ -473,8 +473,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="bg-white border border-[#DCE3EE] rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between pb-3.5 border-b border-[#EAEFF6]">
+      <div className="bg-white border border-[#E7E5DD] rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+        <div className="flex items-center justify-between pb-3.5 border-b border-[#E7E5DD]">
           <h3 id="auth-modal-title" className="font-editorial text-lg font-semibold text-[#0B1120]">
             Sign In
           </h3>
@@ -482,7 +482,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="text-slate-400 hover:text-[#0B1120] p-1 rounded-lg hover:bg-[#F5F7FA] transition-colors cursor-pointer"
+            className="text-slate-400 hover:text-[#0B1120] p-1 rounded-lg hover:bg-[#F3F1EB] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -510,13 +510,13 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 if (error) setError(null);
               }}
               placeholder="Google Scholar URL or User ID (e.g. 3nI1dHsAAAAJ)"
-              className="w-full pl-9 pr-3 py-2 text-xs text-[#0B1120] bg-white border border-[#DCE3EE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A] transition-colors"
+              className="w-full pl-9 pr-3 py-2 text-xs text-[#0B1120] bg-white border border-[#E7E5DD] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A] transition-colors"
             />
           </div>
         </div>
 
         {/* Method Tabs */}
-        <div className="grid grid-cols-2 gap-1 p-1 bg-[#F1F5F9] rounded-xl">
+        <div className="grid grid-cols-2 gap-1 p-1 bg-[#F3F1EB] rounded-xl">
           <button
             type="button"
             onClick={() => {
@@ -557,7 +557,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               disabled={isLoading}
               onClick={handleContinueWithGoogle}
               data-testid="continue-with-google-btn"
-              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-[#FAFBFD] active:bg-[#F1F5F9] border border-[#DCE3EE] rounded-xl shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-[#F9F8F4] active:bg-[#F3F1EB] border border-[#E7E5DD] rounded-xl shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
             >
               {isGoogleLoading ? (
                 <>
@@ -601,7 +601,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   setAuthMethod('orcid');
                   setError(null);
                 }}
-                className="w-full py-2 px-3 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#FAFBFD] hover:bg-[#F1F5F9] border border-[#E2E7F0] rounded-xl transition-colors cursor-pointer"
+                className="w-full py-2 px-3 text-xs font-medium text-slate-600 hover:text-[#0B1120] bg-[#F9F8F4] hover:bg-[#F3F1EB] border border-[#E7E5DD] rounded-xl transition-colors cursor-pointer"
               >
                 Continue with ORCID
               </button>
@@ -632,7 +632,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         if (error) setError(null);
                       }}
                       placeholder="researcher@university.edu"
-                      className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
+                      className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-[#E7E5DD] rounded-lg text-[#0B1120] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
                     />
                   </div>
                 </div>
@@ -685,7 +685,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                         }
                       }}
                       placeholder="••••••"
-                      className="w-full pl-9 pr-3 py-2 text-center text-base font-mono font-bold tracking-widest bg-white border border-[#DCE3EE] rounded-lg text-[#0B1120] placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
+                      className="w-full pl-9 pr-3 py-2 text-center text-base font-mono font-bold tracking-widest bg-white border border-[#E7E5DD] rounded-lg text-[#0B1120] placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/15 focus:border-[#1E3A8A]"
                     />
                   </div>
                   {receivedCodeHint && (
@@ -728,7 +728,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               type="submit"
               disabled={isLoading}
               data-testid="continue-with-orcid-btn"
-              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-[#FAFBFD] border border-[#DCE3EE] rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 bg-white hover:bg-[#F9F8F4] border border-[#E7E5DD] rounded-xl transition-colors cursor-pointer disabled:opacity-50"
             >
               {isOrcidOAuthLoading ? (
                 <>

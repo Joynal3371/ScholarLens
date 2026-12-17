@@ -236,10 +236,14 @@ class ClientDailyCache {
     this.persistToStorage();
   }
 
-  public getDepartment(
+  public getDepartmentWithMeta(
     departmentId: string,
     viewerUid?: string | null
-  ): DepartmentDashboardPayload | null {
+  ): {
+    data: DepartmentDashboardPayload;
+    cachedAt: number;
+    expiresAt: number;
+  } | null {
     this.ensureHydrated();
     const cleanId = String(departmentId || '').trim();
     if (!cleanId) return null;
@@ -254,9 +258,38 @@ class ClientDailyCache {
     }
 
     return {
-      ...entry.data,
-      isOwner: Boolean(viewerUid && entry.data.department.ownerUid === viewerUid),
+      data: {
+        ...entry.data,
+        isOwner: Boolean(viewerUid && entry.data.department.ownerUid === viewerUid),
+      },
+      cachedAt: entry.cachedAt,
+      expiresAt: entry.expiresAt,
     };
+  }
+
+  public getDepartment(
+    departmentId: string,
+    viewerUid?: string | null
+  ): DepartmentDashboardPayload | null {
+    return this.getDepartmentWithMeta(departmentId, viewerUid)?.data || null;
+  }
+
+  public isDepartmentPrefetchNeeded(
+    departmentId: string,
+    serverCacheUpdatedAt?: string
+  ): boolean {
+    const existing = this.getDepartmentWithMeta(departmentId, null);
+    if (!existing) return true;
+    if (serverCacheUpdatedAt) {
+      const serverTs = Date.parse(serverCacheUpdatedAt);
+      const localTs = Date.parse(existing.data.lastUpdatedAt || '');
+      if (Number.isFinite(serverTs)) {
+        if (!Number.isFinite(localTs) || serverTs > localTs) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public setDepartment(

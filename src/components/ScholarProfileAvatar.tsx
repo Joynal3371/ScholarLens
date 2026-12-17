@@ -85,8 +85,8 @@ export const ScholarProfileAvatar: React.FC<ScholarProfileAvatarProps> = ({
       <div
         className={`${className} rounded-full overflow-hidden ${
           compact
-            ? 'border border-[#DCE3EE] bg-[#F1F5F9]'
-            : 'border-2 border-white bg-[#EEF2F7] shadow-md ring-1 ring-[#D4DCE8]'
+            ? 'border border-[#E7E5DD] bg-[#F3F1EB]'
+            : 'border-2 border-white bg-[#F3F1EB] shadow-md ring-1 ring-[#D6D3C7]'
         } relative flex items-center justify-center`}
       >
         {currentSrc ? (

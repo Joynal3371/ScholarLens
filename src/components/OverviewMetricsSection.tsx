@@ -117,10 +117,10 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
       {/* Row 1: Editorial 4-Column Executive KPI Strip */}
       <section
         aria-label="Core Profile Metrics"
-        className="surface-card rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[#E8EDF5]"
+        className="surface-card rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[#EBE9E1]"
       >
         {/* 1. Verified Publications */}
-        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#FAFBFD] transition-colors duration-150">
+        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#F9F8F4] transition-colors duration-150">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12.5px] font-medium text-slate-500">
               Verified Publications
@@ -145,7 +145,7 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
         </div>
 
         {/* 2. Cumulative Citations */}
-        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#FAFBFD] transition-colors duration-150">
+        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#F9F8F4] transition-colors duration-150">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12.5px] font-medium text-slate-500">
               Cumulative Citations
@@ -168,7 +168,7 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
         </div>
 
         {/* 3. Citation Indices (h-index & i10-index) */}
-        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#FAFBFD] transition-colors duration-150">
+        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#F9F8F4] transition-colors duration-150">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12.5px] font-medium text-slate-500">
               Citation Indices
@@ -207,7 +207,7 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
         </div>
 
         {/* 4. Institutional Network */}
-        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#FAFBFD] transition-colors duration-150">
+        <div className="px-6 py-5 sm:py-6 flex flex-col justify-between gap-4 hover:bg-[#F9F8F4] transition-colors duration-150">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12.5px] font-medium text-slate-500">
               Institutional Network
@@ -250,7 +250,7 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
           {/* Interactive Proportional Segmented Composition Track */}
           <div
             aria-label="100% Portfolio Distribution Bar"
-            className="h-3.5 w-full rounded-lg bg-[#F1F5F9] p-[2px] flex gap-[2px] overflow-hidden"
+            className="h-3.5 w-full rounded-lg bg-[#F3F1EB] p-[2px] flex gap-[2px] overflow-hidden"
           >
             {tiers.map((tier) => {
               if (tier.percentage <= 0) return null;
@@ -280,7 +280,7 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
         </div>
 
         {/* Seamless Hairline-Divided 6-Column Interactive Tier Ledger (No Nested Cards) */}
-        <div className="border-t border-[#E8EDF5] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 lg:divide-x divide-[#E8EDF5]">
+        <div className="border-t border-[#EBE9E1] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 lg:divide-x divide-[#EBE9E1]">
           {tiers.map((tier) => {
             const isHighlighted = hoveredTier === tier.key;
             const isDimmed = hoveredTier !== null && hoveredTier !== tier.key;
@@ -294,7 +294,7 @@ export const OverviewMetricsSection: React.FC<OverviewMetricsSectionProps> = ({
                 onFocus={() => setHoveredTier(tier.key)}
                 onBlur={() => setHoveredTier(null)}
                 className={`relative px-5 py-4 text-left cursor-pointer group transition-colors duration-150 ${
-                  isHighlighted ? 'bg-[#F8FAFC]' : 'bg-white hover:bg-[#F8FAFC]'
+                  isHighlighted ? 'bg-[#F9F8F4]' : 'bg-white hover:bg-[#F9F8F4]'
                 }`}
               >
                 {/* Crisp Top Hover Accent Line */}

@@ -6,8 +6,63 @@ import {
   ArrowRight,
   AlertCircle,
 } from 'lucide-react';
-import { DepartmentSummary } from '../utils/departmentAnalytics';
+import {
+  DepartmentDashboardPayload,
+  DepartmentSummary,
+} from '../utils/departmentAnalytics';
 import { clientDailyCache } from '../utils/clientDailyCache';
+
+const inFlightDepartmentPrefetches = new Set<string>();
+
+function prefetchDepartmentsInBackground(list: DepartmentSummary[]): void {
+  if (typeof window === 'undefined' || !Array.isArray(list) || list.length === 0) {
+    return;
+  }
+  const candidates = list
+    .filter(
+      (dept) =>
+        dept.departmentId &&
+        !inFlightDepartmentPrefetches.has(dept.departmentId) &&
+        clientDailyCache.isDepartmentPrefetchNeeded(
+          dept.departmentId,
+          dept.cacheUpdatedAt
+        )
+    )
+    .slice(0, 5);
+
+  if (candidates.length === 0) return;
+
+  void (async () => {
+    for (const dept of candidates) {
+      const id = dept.departmentId;
+      if (inFlightDepartmentPrefetches.has(id)) continue;
+      inFlightDepartmentPrefetches.add(id);
+      try {
+        const resp = await fetch(`/api/departments/${encodeURIComponent(id)}`, {
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json' },
+        });
+        if (!resp.ok) continue;
+        const expiresAtHeader = Number(
+          resp.headers.get('X-Cache-Expires-At') || ''
+        );
+        const payload = (await resp.json()) as DepartmentDashboardPayload;
+        if (payload?.department && payload?.aggregatedProfile) {
+          clientDailyCache.setDepartment(
+            payload,
+            Number.isFinite(expiresAtHeader) && expiresAtHeader > Date.now()
+              ? expiresAtHeader
+              : undefined
+          );
+        }
+      } catch {
+        // Silent background warmup — ignore network failures
+      } finally {
+        inFlightDepartmentPrefetches.delete(id);
+      }
+    }
+  })();
+}
 
 interface DepartmentDirectorySectionProps {
   onSelectDepartment: (departmentId: string) => void;
@@ -80,6 +135,7 @@ export const DepartmentDirectorySection: React.FC<
           clientDailyCache.setCachedDepartmentList(nextList);
         }
         setDepartments(nextList);
+        prefetchDepartmentsInBackground(nextList);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -106,6 +162,7 @@ export const DepartmentDirectorySection: React.FC<
       if (!trimmed) {
         setDepartments(cachedFullList);
         setIsLoading(false);
+        prefetchDepartmentsInBackground(cachedFullList);
         return () => controller.abort();
       }
       const qLower = trimmed.toLowerCase();
@@ -255,7 +312,7 @@ export const DepartmentDirectorySection: React.FC<
 
         {/* Hairline List of Registered Departments */}
         {departments.length > 0 && (
-          <div className="mt-7 border-t border-[#E2E7F0] divide-y divide-[#E2E7F0]">
+          <div className="mt-7 border-t border-[#E7E5DD] divide-y divide-[#E7E5DD]">
             {departments.map((dept) => {
               const facultyTotal =
                 dept.facultyCount || (dept.faculty ? dept.faculty.length : 0);

@@ -4,6 +4,7 @@ import type { ResearcherProfile } from '../utils/scholarAnalytics';
 import type { DepartmentDashboardPayload } from '../utils/departmentAnalytics';
 
 export const DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const STALE_DEPARTMENT_RETENTION_MS = 7 * DAILY_CACHE_TTL_MS;
 const CACHE_SCHEMA_VERSION = 4;
 const DEFAULT_MAX_PROFILES = 250;
 const DEFAULT_MAX_DEPARTMENTS = 60;
@@ -181,7 +182,7 @@ export class DailyAnalysisCache {
     }
 
     for (const [deptId, entry] of this.departments.entries()) {
-      if (currentNow >= entry.expiresAt) {
+      if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
         this.departments.delete(deptId);
         removed++;
       }
@@ -353,6 +354,22 @@ export class DailyAnalysisCache {
     return list;
   }
 
+  private buildViewerSafeDepartment(
+    entry: CacheEntry<DepartmentDashboardPayload>,
+    viewerUid?: string | null,
+    currentOwnerUid?: string
+  ): DepartmentDashboardPayload {
+    const effectiveOwnerUid = currentOwnerUid || entry.data.department.ownerUid;
+    return {
+      ...entry.data,
+      department:
+        currentOwnerUid && currentOwnerUid !== entry.data.department.ownerUid
+          ? { ...entry.data.department, ownerUid: currentOwnerUid }
+          : entry.data.department,
+      isOwner: Boolean(viewerUid && effectiveOwnerUid === viewerUid),
+    };
+  }
+
   public getDepartment(
     departmentId: string,
     viewerUid?: string | null,
@@ -366,25 +383,44 @@ export class DailyAnalysisCache {
 
     const currentNow = this.now();
     if (currentNow >= entry.expiresAt) {
+      return null;
+    }
+
+    return {
+      data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
+      cachedAt: entry.cachedAt,
+      expiresAt: entry.expiresAt,
+    };
+  }
+
+  public getDepartmentWithStatus(
+    departmentId: string,
+    viewerUid?: string | null,
+    currentOwnerUid?: string
+  ): {
+    data: DepartmentDashboardPayload;
+    cachedAt: number;
+    expiresAt: number;
+    isStale: boolean;
+  } | null {
+    const cleanId = String(departmentId || '').trim();
+    if (!cleanId) return null;
+
+    const entry = this.departments.get(cleanId);
+    if (!entry) return null;
+
+    const currentNow = this.now();
+    if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
       this.departments.delete(cleanId);
       this.schedulePersist();
       return null;
     }
 
-    const effectiveOwnerUid = currentOwnerUid || entry.data.department.ownerUid;
-    const viewerSafePayload: DepartmentDashboardPayload = {
-      ...entry.data,
-      department:
-        currentOwnerUid && currentOwnerUid !== entry.data.department.ownerUid
-          ? { ...entry.data.department, ownerUid: currentOwnerUid }
-          : entry.data.department,
-      isOwner: Boolean(viewerUid && effectiveOwnerUid === viewerUid),
-    };
-
     return {
-      data: viewerSafePayload,
+      data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
       cachedAt: entry.cachedAt,
       expiresAt: entry.expiresAt,
+      isStale: currentNow >= entry.expiresAt,
     };
   }
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   DAILY_CACHE_TTL_MS,
+  STALE_DEPARTMENT_RETENTION_MS,
   DailyAnalysisCache,
   type CachedProfilePayload,
 } from './dailyAnalysisCache';
@@ -157,6 +158,26 @@ test('DailyAnalysisCache caches department dashboards for 24h, isolates isOwner 
   cache.setDepartment(deptId, makeDepartmentPayload(deptId, ownerUid, 4950));
   clock += DAILY_CACHE_TTL_MS + 1;
   assert.equal(cache.getDepartment(deptId, ownerUid), null);
+
+  const staleHit = cache.getDepartmentWithStatus(deptId, ownerUid);
+  assert.ok(staleHit, 'Expected stale department snapshot to remain available for zero-delay SWR');
+  assert.equal(staleHit.isStale, true);
+  assert.equal(staleHit.data.isOwner, true);
+  assert.equal(staleHit.data.metrics.deduplicatedCitations, 4950);
+
+  cache.pruneExpired();
+  assert.ok(
+    cache.getDepartmentWithStatus(deptId, null),
+    'Expected stale department snapshot to survive pruneExpired within retention window'
+  );
+
+  clock += STALE_DEPARTMENT_RETENTION_MS;
+  assert.equal(cache.getDepartmentWithStatus(deptId, ownerUid), null);
+
+  cache.setDepartment(deptId, makeDepartmentPayload(deptId, ownerUid, 5100));
+  assert.equal(cache.getDepartmentWithStatus(deptId, ownerUid)?.isStale, false);
+  cache.invalidateDepartment(deptId);
+  assert.equal(cache.getDepartmentWithStatus(deptId, ownerUid), null);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

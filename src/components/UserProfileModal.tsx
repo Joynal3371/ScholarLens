@@ -247,8 +247,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         }
       }}
     >
-      <div className="bg-white border border-[#DCE3EE] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between gap-3 border-b border-[#EAEFF6] pb-3.5">
+      <div className="bg-white border border-[#E7E5DD] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[#E7E5DD] pb-3.5">
           <h3
             id="profile-modal-title"
             className="font-editorial text-lg font-semibold text-[#0B1120]"
@@ -259,7 +259,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             type="button"
             onClick={handleAttemptClose}
             aria-label="Close profile settings"
-            className="text-slate-400 hover:text-[#0B1120] p-1 rounded-lg hover:bg-[#F5F7FA] transition-colors cursor-pointer"
+            className="text-slate-400 hover:text-[#0B1120] p-1 rounded-lg hover:bg-[#F3F1EB] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -280,7 +280,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               onClick={() => fileInputRef.current?.click()}
               title="Change profile picture"
               aria-label="Change profile picture"
-              className="relative group w-20 h-20 rounded-full bg-[#F5F7FA] border-2 border-white ring-1 ring-[#DCE3EE] overflow-hidden flex items-center justify-center font-editorial text-[#1E3A8A] font-semibold text-lg cursor-pointer shadow-xs focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+              className="relative group w-20 h-20 rounded-full bg-[#F3F1EB] border-2 border-white ring-1 ring-[#E7E5DD] overflow-hidden flex items-center justify-center font-editorial text-[#1E3A8A] font-semibold text-lg cursor-pointer shadow-xs focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
             >
               {photoURL && photoURL.trim() ? (
                 <img
@@ -300,7 +300,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               data-testid="change-photo-btn"
-              className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-[#0B1120] bg-[#F5F7FA] hover:bg-[#EAEFF6] border border-[#DCE3EE] rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-[#0B1120] bg-[#F3F1EB] hover:bg-[#E7E5DD] border border-[#E7E5DD] rounded-lg transition-colors cursor-pointer"
             >
               <Camera className="w-3 h-3" />
               <span>Change Photo</span>
@@ -323,7 +323,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 if (error) setError(null);
               }}
               placeholder="Your Name"
-              className="w-full px-3 py-2 text-xs text-[#0B1120] border border-[#DCE3EE] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
+              className="w-full px-3 py-2 text-xs text-[#0B1120] border border-[#E7E5DD] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
             />
           </div>
 
@@ -376,7 +376,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   if (error) setError(null);
                 }}
                 placeholder="https://scholar.google.com/citations?user=..."
-                className="w-full px-3 py-2 text-xs font-mono text-[#0B1120] border border-[#DCE3EE] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
+                className="w-full px-3 py-2 text-xs font-mono text-[#0B1120] border border-[#E7E5DD] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
               />
             )}
           </div>
@@ -412,7 +412,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             </div>
           )}
 
-          <div className="pt-3 border-t border-[#EAEFF6] flex items-center justify-between gap-2">
+          <div className="pt-3 border-t border-[#E7E5DD] flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -420,7 +420,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   onSignOut();
                   onClose();
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-700 hover:text-[#0B1120] hover:bg-[#F5F7FA] rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-700 hover:text-[#0B1120] hover:bg-[#F3F1EB] rounded-lg transition-colors cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sign Out</span>
