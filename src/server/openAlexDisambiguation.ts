@@ -1,19 +1,65 @@
 const AFFIL_STOPWORDS = new Set([
   'dept',
   'department',
+  'division',
+  'unit',
+  'group',
+  'lab',
+  'laboratory',
+  'center',
+  'centre',
+  'research',
+  'studies',
   'student',
+  'candidate',
+  'doctoral',
+  'postdoc',
+  'postdoctoral',
   'professor',
   'prof',
+  'lecturer',
+  'instructor',
   'researcher',
   'fellow',
+  'senior',
+  'junior',
+  'principal',
+  'lead',
+  'visiting',
+  'adjunct',
+  'honorary',
+  'distinguished',
   'post',
   'graduate',
   'undergraduate',
+  'postgraduate',
   'associate',
   'assistant',
   'emeritus',
+  'dean',
+  'head',
+  'director',
   'chairman',
   'chair',
+  'member',
+  'leave',
+  'phd',
+  'msc',
+  'bsc',
+  'bachelor',
+  'master',
+  'masters',
+  'engr',
+  'eng',
+  'beng',
+  'meng',
+  'btech',
+  'mtech',
+  'bba',
+  'mba',
+  'eee',
+  'cse',
+  'ece',
   'dr',
   'faculty',
   'univ',
@@ -23,16 +69,102 @@ const AFFIL_STOPWORDS = new Set([
   'academic',
   'college',
   'school',
+  'polytechnic',
   'international',
+  'national',
+  'state',
+  'applied',
+  'general',
   'unlisted',
   'technology',
+  'technological',
   'science',
+  'sciences',
   'engineering',
   'computer',
   'and',
   'the',
   'for',
   'of',
+]);
+
+export const COUNTRY_AND_DEMONYM_WORDS = new Set([
+  'bangladesh',
+  'bangladeshi',
+  'malaysia',
+  'malaysian',
+  'india',
+  'indian',
+  'pakistan',
+  'pakistani',
+  'china',
+  'chinese',
+  'japan',
+  'japanese',
+  'korea',
+  'korean',
+  'indonesia',
+  'indonesian',
+  'vietnam',
+  'vietnamese',
+  'thailand',
+  'thai',
+  'taiwan',
+  'taiwanese',
+  'singapore',
+  'singaporean',
+  'denmark',
+  'danish',
+  'france',
+  'french',
+  'germany',
+  'german',
+  'spain',
+  'spanish',
+  'italy',
+  'italian',
+  'united',
+  'states',
+  'kingdom',
+  'britain',
+  'british',
+  'england',
+  'english',
+  'australia',
+  'australian',
+  'canada',
+  'canadian',
+  'america',
+  'american',
+  'egypt',
+  'egyptian',
+  'turkey',
+  'turkish',
+  'iran',
+  'iranian',
+  'saudi',
+  'arabia',
+  'arabian',
+  'nigeria',
+  'nigerian',
+  'kenya',
+  'kenyan',
+  'ghana',
+  'ghanaian',
+  'ethiopia',
+  'ethiopian',
+  'russia',
+  'russian',
+  'brazil',
+  'brazilian',
+  'mexico',
+  'mexican',
+  'europe',
+  'european',
+  'asia',
+  'asian',
+  'africa',
+  'african',
 ]);
 
 export function normalizeAsciiWords(input: string): string {
@@ -59,6 +191,51 @@ export function extractAffiliationKeywords(text: string): string[] {
         .filter((t) => t.length >= 3 && !AFFIL_STOPWORDS.has(t))
     )
   );
+}
+
+/**
+ * Counts whole-word keyword matches against an institution name while blocking
+ * false positives caused solely by matching a shared country name (e.g. "bangladesh")
+ * or a single generic word when multiple distinctive institution words exist.
+ */
+export function countStrictAffiliationKeywordMatches(
+  candidateInstText: string,
+  affilTokens: string[]
+): number {
+  const normCand = normalizeAsciiWords(candidateInstText);
+  if (!normCand || affilTokens.length === 0) return 0;
+  const candWords = new Set(normCand.split(/\s+/).filter(Boolean));
+  if (candWords.size === 0) return 0;
+
+  const nonCountryTokens = affilTokens.filter(
+    (t) => !COUNTRY_AND_DEMONYM_WORDS.has(t)
+  );
+  const countryTokens = affilTokens.filter((t) =>
+    COUNTRY_AND_DEMONYM_WORDS.has(t)
+  );
+
+  const nonCountryHits = nonCountryTokens.filter((t) =>
+    candWords.has(t)
+  ).length;
+  const countryHits = countryTokens.filter((t) => candWords.has(t)).length;
+
+  if (nonCountryTokens.length > 0) {
+    const requiredHits = Math.min(2, nonCountryTokens.length);
+    if (nonCountryHits < requiredHits) return 0;
+    return nonCountryHits + countryHits;
+  }
+
+  if (countryHits === countryTokens.length && candWords.size <= countryTokens.length + 3) {
+    return countryHits;
+  }
+  return 0;
+}
+
+export function doesInstitutionTextStrictlyMatchKeywords(
+  candidateInstText: string,
+  affilTokens: string[]
+): boolean {
+  return countStrictAffiliationKeywordMatches(candidateInstText, affilTokens) > 0;
 }
 
 export function stripAuthorHonorificsBasic(name: string): string {
@@ -369,12 +546,13 @@ export function scoreOpenAlexAuthorCandidate(
   }
 
   let affilMatches = 0;
-  for (const token of affilTokens) {
-    if (candidateInstitutions.some((ci) => ci.name.includes(token))) {
-      affilMatches++;
-      score += 30;
+  for (const ci of candidateInstitutions) {
+    const matchedCount = countStrictAffiliationKeywordMatches(ci.name, affilTokens);
+    if (matchedCount > affilMatches) {
+      affilMatches = matchedCount;
     }
   }
+  score += affilMatches * 30;
 
   let countryMatches = 0;
   const upperHomeCountry = String(homeCountryCode || '').trim().toUpperCase();
@@ -539,7 +717,7 @@ export function rankOpenAlexAuthorsFromWorks(
         for (const inst of insts) {
           const iName = normalizeAsciiWords(String(inst?.display_name || ''));
           const iCode = String(inst?.country_code || '').trim().toUpperCase();
-          if (affilTokens.some((tok) => iName.includes(tok))) {
+          if (doesInstitutionTextStrictlyMatchKeywords(iName, affilTokens)) {
             workAffilMatched = true;
           }
           if (upperHomeCountry && iCode === upperHomeCountry) {
@@ -771,10 +949,10 @@ export function shouldKeepCrossrefFallbackWork(params: {
 
   for (const au of matchingAuthors) {
     const affList = Array.isArray(au?.affiliation) ? au.affiliation : [];
-    const affText = normalizeAsciiWords(
-      affList.map((af: any) => String(af?.name || af || '')).join(' ')
+    const matchedAffil = affList.some((af: any) =>
+      doesInstitutionTextStrictlyMatchKeywords(String(af?.name || af || ''), affilTokens)
     );
-    if (affText && affilTokens.some((tok) => affText.includes(tok))) {
+    if (matchedAffil) {
       return true;
     }
   }

@@ -112,6 +112,28 @@ export class DepartmentStore {
     this.listCache = null;
   }
 
+  public findFacultyByScholarId(scholarUserId: string): {
+    name: string;
+    affiliation: string;
+    universityName: string;
+  } | null {
+    const cleanId = String(scholarUserId || '').trim();
+    if (!cleanId) return null;
+    for (const [deptId, facMap] of Object.entries(this.mirror.faculty || {})) {
+      if (!this.mirror.departments?.[deptId]) continue;
+      const fac = facMap?.[cleanId];
+      if (fac && fac.name) {
+        const dept = this.mirror.departments[deptId];
+        return {
+          name: fac.name,
+          affiliation: fac.affiliation || dept?.universityName || '',
+          universityName: dept?.universityName || '',
+        };
+      }
+    }
+    return null;
+  }
+
   private async upsertFirestoreDoc(docPath: string, data: Record<string, unknown>): Promise<boolean> {
     try {
       const token = await this.getBridgeToken();

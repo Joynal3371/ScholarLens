@@ -181,3 +181,51 @@ test('DailyAnalysisCache caches department dashboards for 24h, isolates isOwner 
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+test('DailyAnalysisCache getStaleProfile retains expired verified profiles across pruneExpired until stale retention expires', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholarlens-stale-profile-'));
+  const cacheFile = path.join(tmpDir, 'daily.json');
+  let clock = Date.UTC(2026, 5, 1, 10, 0, 0);
+
+  const cache = new DailyAnalysisCache({
+    cacheFilePath: cacheFile,
+    ttlMs: DAILY_CACHE_TTL_MS,
+    now: () => clock,
+    persistDebounceMs: 0,
+  });
+
+  const payload = makeProfile('3nI1dHsAAAAJ', 'Joynal Abadin', 0);
+  payload.source = 'google-scholar-official';
+  cache.setProfile(payload, {
+    requestedUserId: '3nI1dHsAAAAJ',
+    queryName: 'Joynal Abadin',
+  });
+
+  clock += DAILY_CACHE_TTL_MS + 1000;
+  assert.equal(
+    cache.getProfile('3nI1dHsAAAAJ'),
+    null,
+    'Expected fresh getProfile to return null once 24h TTL expires'
+  );
+
+  cache.pruneExpired();
+
+  const staleById = cache.getStaleProfile('3nI1dHsAAAAJ');
+  assert.ok(staleById, 'Expected stale profile snapshot by ID within 7-day retention');
+  assert.equal(staleById.isStale, true);
+  assert.equal(staleById.data.profile.scholarUserId, '3nI1dHsAAAAJ');
+
+  const staleByName = cache.getStaleProfile('', 'Joynal Abadin');
+  assert.ok(staleByName, 'Expected stale profile snapshot by name within 7-day retention');
+  assert.equal(staleByName.isStale, true);
+
+  clock += STALE_DEPARTMENT_RETENTION_MS;
+  assert.equal(
+    cache.getStaleProfile('3nI1dHsAAAAJ'),
+    null,
+    'Expected stale profile to expire after STALE_DEPARTMENT_RETENTION_MS'
+  );
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+

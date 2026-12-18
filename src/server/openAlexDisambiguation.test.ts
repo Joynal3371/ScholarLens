@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   areOrcidsConflicting,
   buildYahooScholarSearchQueries,
+  doesInstitutionTextStrictlyMatchKeywords,
   extractAffiliationKeywords,
   extractPortraitUrlFromHtml,
   extractSameInstitutionAuthorIds,
@@ -578,3 +579,168 @@ test('mapOrcidWorksSummaryToOpenAlexFormat maps unique ORCID works and skips exi
   assert.equal(mapped[0].primary_location.source.display_name, 'Fuel Processing Technology');
   assert.equal(mapped[0].authorships[0].author.orcid, 'https://orcid.org/0000-0001-6774-2509');
 });
+
+test('doesInstitutionTextStrictlyMatchKeywords rejects country-only and academic-role-only false positives', () => {
+  const ulabTokens = extractAffiliationKeywords(
+    'Senior Lecturer, University of Liberal Arts Bangladesh'
+  );
+  assert.ok(!ulabTokens.includes('senior'));
+  assert.ok(!ulabTokens.includes('lecturer'));
+
+  assert.equal(
+    doesInstitutionTextStrictlyMatchKeywords(
+      'University of Liberal Arts Bangladesh',
+      ulabTokens
+    ),
+    true
+  );
+  assert.equal(
+    doesInstitutionTextStrictlyMatchKeywords(
+      'International Centre for Diarrhoeal Disease Research, Bangladesh',
+      ulabTokens
+    ),
+    false
+  );
+  assert.equal(
+    doesInstitutionTextStrictlyMatchKeywords(
+      'National Defence University of Malaysia',
+      ulabTokens
+    ),
+    false
+  );
+  assert.equal(
+    doesInstitutionTextStrictlyMatchKeywords('Fine Arts Institute', ulabTokens),
+    false
+  );
+
+  const gubTokens = extractAffiliationKeywords(
+    'Undergraduate Student, Dept. of EEE, Green University of Bangladesh'
+  );
+  assert.equal(
+    doesInstitutionTextStrictlyMatchKeywords(
+      'Green University of Bangladesh',
+      gubTokens
+    ),
+    true
+  );
+  assert.equal(
+    doesInstitutionTextStrictlyMatchKeywords(
+      'International Islamic University Chittagong, Bangladesh',
+      gubTokens
+    ),
+    false
+  );
+
+  const nsuTokens = extractAffiliationKeywords('North South University');
+  assert.equal(
+    doesInstitutionTextStrictlyMatchKeywords('East West University', nsuTokens),
+    false
+  );
+});
+
+test('scoreOpenAlexAuthorCandidate and rankOpenAlexAuthorsFromWorks block shared-country homonyms', () => {
+  const ulabTokens = extractAffiliationKeywords(
+    'Senior Lecturer, University of Liberal Arts Bangladesh'
+  );
+  const icddrbHomonym = {
+    id: 'https://openalex.org/A5099999999',
+    display_name: 'Mainul Haque',
+    works_count: 150,
+    last_known_institutions: [
+      {
+        display_name:
+          'International Centre for Diarrhoeal Disease Research, Bangladesh',
+        country_code: 'BD',
+      },
+    ],
+  };
+  const malaysiaHomonym = {
+    id: 'https://openalex.org/A5040414451',
+    display_name: 'Mainul Haque',
+    works_count: 480,
+    orcid: 'https://orcid.org/0000-0002-6124-7993',
+    last_known_institutions: [
+      {
+        display_name: 'National Defence University of Malaysia',
+        country_code: 'MY',
+      },
+    ],
+  };
+
+  assert.equal(
+    scoreOpenAlexAuthorCandidate(
+      icddrbHomonym,
+      'Mainul Haque',
+      ulabTokens,
+      'BD',
+      isSameResearcherNameMatch
+    )!.affilMatches,
+    0
+  );
+  assert.equal(
+    scoreOpenAlexAuthorCandidate(
+      malaysiaHomonym,
+      'Mainul Haque',
+      ulabTokens,
+      'BD',
+      isSameResearcherNameMatch
+    )!.affilMatches,
+    0
+  );
+
+  const gubTokens = extractAffiliationKeywords(
+    'Undergraduate Student, Dept. of EEE, Green University of Bangladesh'
+  );
+  const iiucHomonym = {
+    id: 'https://openalex.org/A5040700109',
+    display_name: 'Md. Joynal Abadin',
+    works_count: 1,
+    last_known_institutions: [
+      {
+        display_name: 'International Islamic University Chittagong',
+        country_code: 'BD',
+      },
+    ],
+  };
+  assert.equal(
+    scoreOpenAlexAuthorCandidate(
+      iiucHomonym,
+      'Joynal Abadin',
+      gubTokens,
+      'BD',
+      isSameResearcherNameMatch
+    )!.affilMatches,
+    0
+  );
+
+  const rankedUlab = rankOpenAlexAuthorsFromWorks(
+    [
+      {
+        title: 'Bangladesh medical study',
+        works: [
+          {
+            title: 'Bangladesh medical study',
+            authorships: [
+              {
+                author: {
+                  id: 'https://openalex.org/A5099999999',
+                  display_name: 'Mainul Haque',
+                },
+                institutions: [
+                  { display_name: 'ICDDR,B, Bangladesh', country_code: 'BD' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    'Mainul Haque',
+    ulabTokens,
+    'BD',
+    isSameResearcherNameMatch,
+    simpleMatchWork
+  );
+  assert.equal(rankedUlab[0]?.affilHits ?? 0, 0);
+});
+

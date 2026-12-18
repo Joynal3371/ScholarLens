@@ -117,8 +117,10 @@ export interface ResearcherWorksDigest {
   country: string;
   avatarUrl?: string;
   orcid?: string;
+  fields?: string[];
   totalCitations: number;
   hIndex: number;
+  i10Index?: number;
   publicationCount: number;
   updatedAt: string;
   coAuthors?: DigestCoAuthorSummary[];
@@ -941,5 +943,25 @@ export class SocialNetworkStore {
     this.mirror.worksDigests = trimmed;
     this.persistMirrorToDisk();
     await this.writeJsonDoc('social_works_digests', { digests: trimmed });
+  }
+
+  async removeResearcherWorksDigests(scholarUserIds: string[]): Promise<void> {
+    const cleanIds = new Set(
+      scholarUserIds.map((id) => String(id || '').trim()).filter(Boolean)
+    );
+    if (cleanIds.size === 0) return;
+    const digests = { ...(await this.listResearcherWorksDigests()) };
+    let changed = false;
+    for (const key of Object.keys(digests)) {
+      if (cleanIds.has(key) || cleanIds.has(String(digests[key]?.scholarUserId || '').trim())) {
+        delete digests[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.mirror.worksDigests = digests;
+      this.persistMirrorToDisk();
+      await this.writeJsonDoc('social_works_digests', { digests });
+    }
   }
 }

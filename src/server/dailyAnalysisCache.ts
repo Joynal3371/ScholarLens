@@ -168,14 +168,18 @@ export class DailyAnalysisCache {
     let removed = 0;
 
     for (const [key, entry] of this.profiles.entries()) {
-      if (currentNow >= entry.expiresAt) {
+      if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
         this.profiles.delete(key);
         removed++;
       }
     }
 
     for (const [alias, meta] of this.nameAliases.entries()) {
-      if (currentNow >= meta.expiresAt || !this.profiles.has(meta.targetKey)) {
+      const targetEntry = this.profiles.get(meta.targetKey);
+      if (
+        !targetEntry ||
+        currentNow >= targetEntry.cachedAt + STALE_DEPARTMENT_RETENTION_MS
+      ) {
         this.nameAliases.delete(alias);
         removed++;
       }
@@ -240,8 +244,6 @@ export class DailyAnalysisCache {
       const alias = this.nameAliases.get(candidateKey);
       if (alias) {
         if (currentNow >= alias.expiresAt) {
-          this.nameAliases.delete(candidateKey);
-          this.schedulePersist();
           return null;
         }
         if (this.profiles.has(alias.targetKey)) {
@@ -263,13 +265,15 @@ export class DailyAnalysisCache {
     if (!entry) return null;
 
     if (currentNow >= entry.expiresAt) {
-      this.profiles.delete(targetKey);
-      for (const [alias, meta] of this.nameAliases.entries()) {
-        if (meta.targetKey === targetKey) {
-          this.nameAliases.delete(alias);
+      if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
+        this.profiles.delete(targetKey);
+        for (const [alias, meta] of this.nameAliases.entries()) {
+          if (meta.targetKey === targetKey) {
+            this.nameAliases.delete(alias);
+          }
         }
+        this.schedulePersist();
       }
-      this.schedulePersist();
       return null;
     }
 
@@ -277,6 +281,49 @@ export class DailyAnalysisCache {
       data: entry.data,
       cachedAt: entry.cachedAt,
       expiresAt: entry.expiresAt,
+    };
+  }
+
+  public getStaleProfile(
+    scholarUserId?: string,
+    queryName?: string
+  ): {
+    data: CachedProfilePayload;
+    cachedAt: number;
+    expiresAt: number;
+    isStale: boolean;
+  } | null {
+    const currentNow = this.now();
+    const cleanId = normalizeLookupKey(scholarUserId);
+    const cleanName = normalizeLookupKey(queryName);
+
+    const resolveAnyKey = (candidateKey: string): string | null => {
+      if (!candidateKey) return null;
+      if (this.profiles.has(candidateKey)) return candidateKey;
+      const alias = this.nameAliases.get(candidateKey);
+      if (alias && this.profiles.has(alias.targetKey)) {
+        return alias.targetKey;
+      }
+      return null;
+    };
+
+    const targetKey =
+      resolveAnyKey(cleanId) ||
+      resolveAnyKey(cleanName ? `name::${cleanName}` : '') ||
+      resolveAnyKey(cleanId || cleanName ? `req::${cleanId}::${cleanName}` : '');
+
+    if (!targetKey) return null;
+    const entry = this.profiles.get(targetKey);
+    if (!entry) return null;
+    if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
+      return null;
+    }
+
+    return {
+      data: entry.data,
+      cachedAt: entry.cachedAt,
+      expiresAt: entry.expiresAt,
+      isStale: currentNow >= entry.expiresAt,
     };
   }
 

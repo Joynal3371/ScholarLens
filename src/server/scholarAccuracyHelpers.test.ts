@@ -288,3 +288,31 @@ test('detectFirstAuthorFromGsText accurately recognizes initial-first Google Sch
     'Co-Author'
   );
 });
+
+test('shouldExcludeNonPaperRecord preserves peer-reviewed Data in Brief data articles', () => {
+  const title =
+    'A 25-year Landsat-derived environmental observation dataset for Narayanganj, Bangladesh, 2001–2025';
+  assert.equal(
+    shouldExcludeNonPaperRecord({
+      title,
+      venue: 'Data in Brief',
+      workType: 'article',
+      citations: 0,
+      year: 2026,
+      fromGoogleScholar: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExcludeNonPaperRecord({
+      title,
+      venue: 'Data in Brief',
+      workType: 'article',
+      citations: 0,
+      year: 2026,
+      fromGoogleScholar: false,
+    }),
+    false
+  );
+});
+
