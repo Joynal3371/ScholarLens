@@ -2283,20 +2283,37 @@ function isSameResearcherName(candidateName, targetName) {
     const cFirst = cTokens[0] || "";
     const cMid = cTokens.slice(1, -1);
     const tMid = tTokens.slice(1, -1);
-    const hasConflictingMiddleWords = cMid.length > 0 && tMid.length > 0 && cMid.some(
+    const cFullMid = cMid.filter((w) => w.length >= 2 && !NAME_PREFIX_TOKENS.has(w));
+    const tFullMid = tMid.filter((w) => w.length >= 2 && !NAME_PREFIX_TOKENS.has(w));
+    const hasConflictingMiddleWords = cMid.length > 0 && tMid.length > 0 && (cFullMid.length > 0 && tFullMid.length > 0 ? cFullMid.some((cm) => !tFullMid.includes(cm)) : cMid.some(
       (cm) => !NAME_PREFIX_TOKENS.has(cm) && !tMid.some((tm) => tm === cm || tm[0] === cm[0])
-    );
+    ));
     if (tFirst && cFirst && !hasConflictingMiddleWords) {
       if (tFirst === cFirst && !NAME_PREFIX_TOKENS.has(tFirst)) return true;
       if (tFirst[0] === cFirst[0] && (tFirst.length === 1 || cFirst.length === 1)) {
+        const singleIsT = tFirst.length === 1 && cFirst.length >= 2 && cMid.length === 0 && tMid.length > 0;
+        const singleIsC = cFirst.length === 1 && tFirst.length >= 2 && tMid.length === 0 && cMid.length > 0;
+        if (singleIsT && cFirst.length <= 3 && cFirst.length <= 1 + tMid.length) {
+          const tInitials = [tFirst, ...tMid].map((w) => w[0]).join("");
+          if (!tInitials.startsWith(cFirst)) return false;
+        } else if (singleIsC && tFirst.length <= 3 && tFirst.length <= 1 + cMid.length) {
+          const cInitials = [cFirst, ...cMid].map((w) => w[0]).join("");
+          if (!cInitials.startsWith(tFirst)) return false;
+        }
         const prefixInvolved = NAME_PREFIX_TOKENS.has(tFirst) || NAME_PREFIX_TOKENS.has(cFirst);
         if (!prefixInvolved) {
           return true;
         }
-        if (cMid.length > 0 && tMid.length > 0 && cMid.some(
-          (cm) => !NAME_PREFIX_TOKENS.has(cm) && tMid.some((tm) => tm === cm || tm[0] === cm[0])
-        )) {
-          return true;
+        if (cMid.length > 0 && tMid.length > 0) {
+          if (cFullMid.length > 0 && tFullMid.length > 0) {
+            if (cFullMid.some((cm) => tFullMid.includes(cm))) {
+              return true;
+            }
+          } else if (cMid.some(
+            (cm) => !NAME_PREFIX_TOKENS.has(cm) && tMid.some((tm) => tm === cm || tm[0] === cm[0])
+          )) {
+            return true;
+          }
         }
       }
     }
@@ -2391,7 +2408,34 @@ function normalizeTitleKey(title) {
 }
 function isGenericVenueName(venue) {
   const v = String(venue || "").trim().toLowerCase();
-  return !v || v === "google scholar" || v === "peer-reviewed publication" || v === "peer-reviewed research" || v === "unknown venue" || v === "preprint";
+  return !v || v === "google scholar" || v === "academic venue" || v === "peer-reviewed publication" || v === "peer-reviewed research" || v === "unknown venue" || v === "preprint";
+}
+function normalizeFullTitleKey(title) {
+  return String(title || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+function hasTrailingTruncation(title) {
+  return /[\u2013\u2014\-\u2026]\s*$/.test(String(title || "").trim()) || /\.\.\.\s*$/.test(String(title || "").trim());
+}
+function arePublicationRecordsDuplicate(a, b) {
+  const na = normalizeFullTitleKey(a.title);
+  const nb = normalizeFullTitleKey(b.title);
+  if (!na || !nb) return false;
+  const yearClose = !a.year || !b.year || Math.abs(a.year - b.year) <= 1;
+  if (na === nb) return yearClose;
+  const shorter = na.length <= nb.length ? a : b;
+  const longer = na.length <= nb.length ? b : a;
+  const sKey = na.length <= nb.length ? na : nb;
+  const lKey = na.length <= nb.length ? nb : na;
+  if (sKey.length >= 40 && lKey.startsWith(sKey)) {
+    if (yearClose) return true;
+    const shorterTruncated = hasTrailingTruncation(shorter.title);
+    const shorterGenericVenue = isGenericVenueName(shorter.venue);
+    const shorterYearInLongerTitle = shorter.year >= 1950 && lKey.includes(String(shorter.year));
+    if (shorterTruncated || shorterGenericVenue && shorterYearInLongerTitle) {
+      return true;
+    }
+  }
+  return false;
 }
 function hasValidInstitutionName(uniName, uniId) {
   const clean = String(uniName || "").trim();
@@ -2444,13 +2488,20 @@ function mergePublicationRecords(primary, secondary) {
   const priRank = QUARTILE_RANK[primary.quartile] ?? 5;
   const secRank = QUARTILE_RANK[secondary.quartile] ?? 5;
   const bestQuartile = secRank < priRank ? secondary.quartile : primary.quartile;
-  const bestVenue = !isGenericVenueName(primary.venue) ? primary.venue : !isGenericVenueName(secondary.venue) ? secondary.venue : primary.venue || secondary.venue;
+  const priGeneric = isGenericVenueName(primary.venue);
+  const secGeneric = isGenericVenueName(secondary.venue);
+  const bestVenue = !priGeneric ? primary.venue : !secGeneric ? secondary.venue : primary.venue || secondary.venue;
+  const priTrunc = hasTrailingTruncation(primary.title);
+  const secTrunc = hasTrailingTruncation(secondary.title);
+  const bestTitle = priTrunc && !secTrunc ? secondary.title : secTrunc && !priTrunc ? primary.title : !priGeneric && secGeneric ? primary.title : priGeneric && !secGeneric ? secondary.title : primary.title.length >= secondary.title.length ? primary.title : secondary.title;
+  const bestYear = !priTrunc && !priGeneric && primary.year > 0 ? primary.year : !secTrunc && !secGeneric && secondary.year > 0 ? secondary.year : primary.year > 0 ? primary.year : secondary.year;
   const merged = {
     ...primary,
+    title: bestTitle,
     citations: bestCit,
     quartile: bestQuartile,
     venue: bestVenue,
-    year: primary.year > 0 ? primary.year : secondary.year,
+    year: bestYear,
     doi: primary.doi || secondary.doi,
     url: primary.url || secondary.url,
     openAccess: Boolean(primary.openAccess || secondary.openAccess),
@@ -2668,11 +2719,20 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
         matchIdx = doiIndex.get(doiKey);
       } else if (tKey && titleIndex.has(tKey)) {
         const candidates = titleIndex.get(tKey);
-        matchIdx = candidates.find((idx) => {
-          const existingPub = dedupedPublications[idx];
-          if (!existingPub.year || !pub.year) return true;
-          return Math.abs(existingPub.year - pub.year) <= 1;
-        });
+        matchIdx = candidates.find(
+          (idx) => arePublicationRecordsDuplicate(dedupedPublications[idx], pubWithFacultyAuthor)
+        );
+      }
+      if (matchIdx === void 0) {
+        const pubNormLen = normalizeFullTitleKey(pubWithFacultyAuthor.title).length;
+        if (pubNormLen >= 40) {
+          const prefixIdx = dedupedPublications.findIndex(
+            (existingPub) => arePublicationRecordsDuplicate(existingPub, pubWithFacultyAuthor)
+          );
+          if (prefixIdx !== -1) {
+            matchIdx = prefixIdx;
+          }
+        }
       }
       if (matchIdx !== void 0) {
         const { merged, duplicateCitationsRemoved } = mergePublicationRecords(
@@ -2683,6 +2743,14 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
         sharedDuplicateCitationsRemoved += duplicateCitationsRemoved;
         if (doiKey && !doiIndex.has(doiKey)) {
           doiIndex.set(doiKey, matchIdx);
+        }
+        const mergedKey = normalizeTitleKey(merged.title);
+        if (mergedKey && mergedKey !== tKey) {
+          const arr = titleIndex.get(mergedKey) || [];
+          if (!arr.includes(matchIdx)) {
+            arr.push(matchIdx);
+            titleIndex.set(mergedKey, arr);
+          }
         }
       } else {
         const nextIdx = dedupedPublications.length;
@@ -4131,13 +4199,21 @@ function isOrderedGivenSubsequence(shortTokens, longTokens) {
   let j = 0;
   let firstMatchIndex = -1;
   let matchedNonPrefix = false;
+  let matchedFullWordToInitial = false;
+  const matchedLongIndices = /* @__PURE__ */ new Set();
   for (let i = 0; i < shortTokens.length; i++) {
     const tok = shortTokens[i];
     let found = false;
     while (j < longTokens.length) {
       if (areGivenNameTokensCompatible(tok, longTokens[j])) {
         if (firstMatchIndex === -1) firstMatchIndex = j;
-        if (!MUHAMMAD_PREFIX_VARIANTS.has(tok) || !MUHAMMAD_PREFIX_VARIANTS.has(longTokens[j])) {
+        const targetTok = longTokens[j];
+        matchedLongIndices.add(j);
+        const bothPrefix = MUHAMMAD_PREFIX_VARIANTS.has(tok) && MUHAMMAD_PREFIX_VARIANTS.has(targetTok);
+        if (tok.length >= 2 && targetTok.length === 1 && !MUHAMMAD_PREFIX_VARIANTS.has(tok)) {
+          matchedFullWordToInitial = true;
+        }
+        if (!bothPrefix && !(tok.length >= 2 && targetTok.length === 1)) {
           matchedNonPrefix = true;
         }
         j++;
@@ -4149,6 +4225,12 @@ function isOrderedGivenSubsequence(shortTokens, longTokens) {
     if (!found) return false;
   }
   if (firstMatchIndex > 0 && shortTokens[0].length === 1 && shortTokens.length === 1) {
+    return false;
+  }
+  const hasUnmatchedFullLongWord = longTokens.some(
+    (t, idx) => !matchedLongIndices.has(idx) && t.length >= 2 && !MUHAMMAD_PREFIX_VARIANTS.has(t)
+  );
+  if (matchedFullWordToInitial && hasUnmatchedFullLongWord) {
     return false;
   }
   const longHasExtraDistinguishingToken = longTokens.length > shortTokens.length && longTokens.some((t) => t.length >= 2 && !MUHAMMAD_PREFIX_VARIANTS.has(t));
@@ -11703,7 +11785,7 @@ async function fetchStaticImageBuffer(url, manualRedirect = false, timeoutMs = 4
     return null;
   }
 }
-var MAX_CONCURRENT_SCHOLAR_AVATAR_FETCHES = 5;
+var MAX_CONCURRENT_SCHOLAR_AVATAR_FETCHES = 10;
 var activeScholarAvatarFetches = 0;
 var scholarAvatarQueue = [];
 var inflightAvatarPromises = /* @__PURE__ */ new Map();
@@ -11725,7 +11807,7 @@ function releaseScholarAvatarSlot() {
     activeScholarAvatarFetches = Math.max(0, activeScholarAvatarFetches - 1);
     const next = scholarAvatarQueue.shift();
     if (next) next();
-  }, 40);
+  }, 15);
 }
 async function fetchScholarAvatarWithQueue(scholarUserId) {
   const cleanId = scholarUserId.trim();
@@ -11807,8 +11889,11 @@ async function fetchScholarAvatarWithQueue(scholarUserId) {
             thisCandidateConfirmedDefault = true;
             break;
           }
+          if (res?.status === 404) {
+            break;
+          }
           if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 140));
+            await new Promise((r) => setTimeout(r, 80));
           }
         }
         if (!thisCandidateConfirmedDefault) {
@@ -14922,7 +15007,7 @@ app.get("/api/scholar/avatar", async (req, res) => {
   }
   if (userId) {
     const lowerId = userId.toLowerCase();
-    const cachedProf = dailyAnalysisCache.getProfile(userId)?.data?.profile || profileCache.get(`${lowerId}::`)?.data?.profile;
+    const cachedProf = dailyAnalysisCache.getStaleProfile(userId)?.data?.profile || profileCache.get(`${lowerId}::`)?.data?.profile;
     if (cachedProf?.avatarUrl && cachedProf.avatarUrl.startsWith("data:image/")) {
       const m = cachedProf.avatarUrl.match(/^data:(image\/[^;]+);base64,(.+)$/);
       if (m) {

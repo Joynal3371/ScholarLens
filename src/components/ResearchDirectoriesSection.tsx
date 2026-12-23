@@ -7,6 +7,7 @@ import {
   JournalSummary,
   ResearcherProfile,
 } from '../utils/scholarAnalytics';
+import type { DepartmentFacultyAnalytics } from '../utils/departmentAnalytics';
 
 interface ResearchDirectoriesSectionProps {
   profile: ResearcherProfile;
@@ -15,6 +16,7 @@ interface ResearchDirectoriesSectionProps {
   countries: CountryCollaboration[];
   journals: JournalSummary[];
   isDepartment?: boolean;
+  facultyAnalytics?: DepartmentFacultyAnalytics[];
   onFilterByCoAuthor: (name: string) => void;
   onFilterByUniversity: (universityId: string) => void;
   onFilterByCountry: (country: string) => void;
@@ -28,11 +30,13 @@ type DirectoryTab = 'coauthors' | 'universities' | 'countries' | 'journals';
 export const ResearchDirectoriesSection: React.FC<
   ResearchDirectoriesSectionProps
 > = ({
+  profile,
   coAuthors,
   universities,
   countries,
   journals,
   isDepartment = false,
+  facultyAnalytics,
   onFilterByCoAuthor,
   onFilterByUniversity,
   onFilterByCountry,
@@ -45,16 +49,91 @@ export const ResearchDirectoriesSection: React.FC<
 
   const q = directorySearch.trim().toLowerCase();
 
+  const facultyByScholarId = React.useMemo(() => {
+    const map = new Map<string, DepartmentFacultyAnalytics>();
+    for (const f of facultyAnalytics || []) {
+      if (f.scholarUserId) {
+        map.set(f.scholarUserId.trim().toLowerCase(), f);
+      }
+    }
+    return map;
+  }, [facultyAnalytics]);
+
+  const resolveCurrentAffiliation = (ca: CoAuthorSummary) => {
+    const fac = ca.scholarUserId
+      ? facultyByScholarId.get(ca.scholarUserId.trim().toLowerCase())
+      : undefined;
+    if (fac) {
+      // Prefer the department's university if the faculty member's primary role segment
+      // (before '|', e.g. "Senior Lecturer, Dept. of EEE, ULAB | M.Sc. BUET") names the home university.
+      const primaryAffilSeg = String(fac.affiliation || '')
+        .split('|')[0]
+        .toLowerCase();
+      const homeUniClean = String(profile.homeUniversity || '')
+        .replace(/\s*\([^)]+\)\s*/g, '')
+        .trim();
+      const homeAcronymMatch = String(profile.homeUniversity || '').match(
+        /\(([A-Za-z]{2,8})\)/
+      );
+      const homeAcronym = homeAcronymMatch?.[1]?.toLowerCase() || '';
+      const computedAcronym = homeUniClean
+        .split(/\s+/)
+        .filter((w) => w && !['of', 'the', 'and', 'in', 'for', 'at'].includes(w.toLowerCase()))
+        .map((w) => w[0]?.toLowerCase() || '')
+        .join('');
+      const primaryMentionsHome =
+        Boolean(homeUniClean && primaryAffilSeg.includes(homeUniClean.toLowerCase())) ||
+        Boolean(homeAcronym && new RegExp(`\\b${homeAcronym}\\b`, 'i').test(primaryAffilSeg)) ||
+        Boolean(
+          computedAcronym.length >= 3 &&
+            new RegExp(`\\b${computedAcronym}\\b`, 'i').test(primaryAffilSeg)
+        );
+      if (primaryMentionsHome && homeUniClean) {
+        return {
+          universityName: profile.homeUniversity,
+          country: profile.homeCountry || fac.homeCountry || ca.country,
+        };
+      }
+      if (fac.homeUniversity && !/unlisted/i.test(fac.homeUniversity)) {
+        return {
+          universityName: fac.homeUniversity,
+          country: fac.homeCountry || ca.country,
+        };
+      }
+    }
+    return {
+      universityName: ca.universityName,
+      country: ca.country,
+    };
+  };
+
+  const enrichedCoAuthors = React.useMemo(
+    () =>
+      coAuthors.map((ca) => {
+        const cur = resolveCurrentAffiliation(ca);
+        return {
+          ...ca,
+          displayUniversity:
+            cur.universityName && !/unlisted/i.test(cur.universityName)
+              ? cur.universityName
+              : '—',
+          displayCountry:
+            cur.country && !/unlisted/i.test(cur.country) ? cur.country : '—',
+        };
+      }),
+    [coAuthors, facultyByScholarId, profile.homeUniversity, profile.homeCountry]
+  );
+
   const partnerUniversities = isDepartment
     ? universities.filter((u) => !u.isHomeInstitution)
     : universities;
 
-  const filteredCoAuthors = coAuthors.filter(
+  const filteredCoAuthors = enrichedCoAuthors.filter(
     (ca) =>
       !q ||
       ca.name.toLowerCase().includes(q) ||
-      ca.universityName.toLowerCase().includes(q) ||
-      ca.country.toLowerCase().includes(q)
+      ca.displayUniversity.toLowerCase().includes(q) ||
+      ca.displayCountry.toLowerCase().includes(q)
   );
 
   const filteredUniversities = partnerUniversities.filter(
@@ -183,15 +262,11 @@ export const ResearchDirectoriesSection: React.FC<
               {filteredCoAuthors.map((ca) => {
                 const highlightDeptAuthor =
                   isDepartment && Boolean(ca.isDepartmentFaculty);
-                const displayUniversity =
-                  ca.universityName && !/unlisted/i.test(ca.universityName)
-                    ? ca.universityName
-                    : '—';
-                const displayCountry =
-                  ca.country && !/unlisted/i.test(ca.country) ? ca.country : '—';
+                const displayUniversity = ca.displayUniversity;
+                const displayCountry = ca.displayCountry;
                 return (
                 <tr
-                  key={ca.name}
+                  key={`${ca.scholarUserId || ca.name}::${ca.name}`}
                   className="hover:bg-[#F9F8F4] transition-colors"
                 >
                   <td className="py-3 pl-5 pr-3 font-semibold text-[#0B1120]">
@@ -230,18 +305,17 @@ export const ResearchDirectoriesSection: React.FC<
                               ? `&userId=${encodeURIComponent(ca.scholarUserId)}`
                               : ''
                           }`;
-                          const fallbackNoId = `/api/scholar/avatar?v=5&name=${encodeURIComponent(
-                            ca.name
-                          )}&uni=${encodeURIComponent(ca.universityName || '')}${
-                            ca.orcid ? `&orcid=${encodeURIComponent(ca.orcid)}` : ''
-                          }`;
                           if (
                             ca.scholarUserId &&
                             !target.src.includes('/api/scholar/avatar')
                           ) {
                             target.src = fallbackWithId;
-                          } else if (!target.src.endsWith(fallbackNoId)) {
-                            target.src = fallbackNoId;
+                          } else if (
+                            ca.scholarUserId &&
+                            !target.dataset.avatarRetried
+                          ) {
+                            target.dataset.avatarRetried = '1';
+                            target.src = `${fallbackWithId}&r=1`;
                           }
                         }}
                         className="w-7 h-7 rounded-full object-cover bg-[#F3F1EB] shrink-0 border border-[#E7E5DD] group-hover:ring-2 group-hover:ring-[#1E3A8A]/35 transition-all"

@@ -2268,6 +2268,7 @@ export default function App() {
                 countries={countries}
                 journals={journals}
                 isDepartment={Boolean(activeDepartment)}
+                facultyAnalytics={activeDepartment?.facultyAnalytics}
                 onFilterByCoAuthor={handleFilterByCoAuthor}
                 onFilterByUniversity={handleFilterByUniversity}
                 onFilterByCountry={handleFilterByCountry}

@@ -585,5 +585,277 @@ test('aggregateDepartmentResearcherProfiles tags department faculty with isDepar
   assert.equal(extAuthor.paperCount, 2);
 });
 
+test('isSameResearcherName and aggregateDepartmentResearcherProfiles keep M. M. Naushad Ali distinct from Muhammad Masroor Ali and collapse truncated duplicate papers', async () => {
+  const { aggregateCoAuthors, isSameResearcherName } = await import('./scholarAnalytics');
+  const { isSameResearcherNameMatch } = await import('../server/openAlexDisambiguation');
 
+  assert.equal(
+    isSameResearcherName('Muhammad Masroor Ali', 'M. M. Naushad Ali'),
+    false,
+    'Client name matcher must not merge Muhammad Masroor Ali with M. M. Naushad Ali'
+  );
+  assert.equal(
+    isSameResearcherNameMatch('Muhammad Masroor Ali', 'M. M. Naushad Ali'),
+    false,
+    'Server name matcher must not merge Muhammad Masroor Ali with M. M. Naushad Ali'
+  );
+  assert.equal(
+    isSameResearcherName('M. M. Naushad Ali', 'M M Naushad Ali'),
+    true
+  );
+  assert.equal(
+    isSameResearcherName('MA Ali', 'M. M. Naushad Ali'),
+    false,
+    'Compact initials MA Ali must not match M. M. Naushad Ali'
+  );
+  assert.equal(
+    isSameResearcherName('MT Ali', 'M. M. Naushad Ali'),
+    false,
+    'Compact initials MT Ali must not match M. M. Naushad Ali'
+  );
+  assert.equal(
+    isSameResearcherName('MMN Ali', 'M. M. Naushad Ali'),
+    true,
+    'Prefix-matching initialism MMN Ali should still match M. M. Naushad Ali'
+  );
 
+  const dept: DepartmentSummary = {
+    ...baseDept,
+    departmentId: 'dept_regression_naushad_joynal',
+    universityName: 'University of Liberal Arts Bangladesh',
+    departmentName: 'Department of EEE',
+    country: 'Bangladesh',
+    city: 'Dhaka',
+  };
+
+  const facLead = makeFacultyProfile('leadId', 'ASM Shihavuddin', 4092, 30, [
+    {
+      id: 'gs-143',
+      title: 'A 25-year Landsat-derived environmental observation dataset for Narayanganj, Bangladesh, 2001–2025',
+      year: 2026,
+      citations: 0,
+      venue: 'Data in Brief',
+      quartile: 'Q2',
+      type: 'Journal',
+      authorshipRole: 'Corresponding Author',
+      openAccess: true,
+      coAuthors: [
+        {
+          name: 'Joynal Abadin',
+          scholarUserId: '3nI1dHsAAAAJ',
+          universityId: 'green-university-of-bangladesh',
+          universityName: 'Green University of Bangladesh',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.81,
+          lng: 90.41,
+          isHomeInstitution: false,
+        },
+        {
+          name: 'ASM Shihavuddin',
+          scholarUserId: 'leadId',
+          universityId: 'unlisted',
+          universityName: '',
+          city: '',
+          country: '',
+          countryCode: 'UN',
+          continent: 'Asia',
+          lat: 0,
+          lng: 0,
+          isHomeInstitution: false,
+        },
+      ],
+    },
+    {
+      id: 'gs-dtu-2019',
+      title: 'Earlier Wind Inspection Paper at DTU',
+      year: 2019,
+      citations: 100,
+      venue: 'Energies',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      openAccess: true,
+      authorAffiliation: {
+        name: 'ASM Shihavuddin',
+        universityId: 'dtu',
+        universityName: 'Technical University of Denmark',
+        city: 'Lyngby',
+        country: 'Denmark',
+        countryCode: 'DK',
+        continent: 'Europe',
+        lat: 55.78,
+        lng: 12.52,
+        isHomeInstitution: false,
+      },
+      coAuthors: [],
+    },
+    {
+      id: 'gs-187',
+      title: 'A 25-year Landsat-derived environmental observation dataset for Narayanganj, Bangladesh, 2001–',
+      year: 2001,
+      citations: 0,
+      venue: 'Academic Venue',
+      quartile: 'Unranked',
+      type: 'Journal',
+      authorshipRole: 'Co-Author',
+      openAccess: false,
+      coAuthors: [
+        {
+          name: 'J Abadin',
+          scholarUserId: '3nI1dHsAAAAJ',
+          universityId: 'green-university-of-bangladesh',
+          universityName: 'Green University of Bangladesh',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.81,
+          lng: 90.41,
+          isHomeInstitution: false,
+        },
+      ],
+    },
+    {
+      id: 'gs-masroor',
+      title: 'Robust Face Recognition in Partial Occlusion Condition with Enhanced Feature Selection',
+      year: 2024,
+      citations: 12,
+      venue: 'IEEE Access',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'Co-Author',
+      openAccess: true,
+      coAuthors: [
+        {
+          name: 'Muhammad Masroor Ali',
+          universityId: 'green-university-of-bangladesh',
+          universityName: 'Green University of Bangladesh',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.81,
+          lng: 90.41,
+          isHomeInstitution: false,
+        },
+      ],
+    },
+    {
+      id: 'gs-naushad-2025',
+      title: 'Smart Energy Management Framework Using Edge Intelligence',
+      year: 2025,
+      citations: 8,
+      venue: 'Energy Reports',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'Co-Author',
+      openAccess: true,
+      authorAffiliation: {
+        name: 'ASM Shihavuddin',
+        universityId: 'ulab',
+        universityName: 'University of Liberal Arts Bangladesh',
+        city: 'Dhaka',
+        country: 'Bangladesh',
+        countryCode: 'BD',
+        continent: 'Asia',
+        lat: 23.75,
+        lng: 90.37,
+        isHomeInstitution: true,
+      },
+      coAuthors: [
+        {
+          name: 'M. M. Naushad Ali',
+          universityId: 'ulab',
+          universityName: 'University of Liberal Arts Bangladesh',
+          city: 'Dhaka',
+          country: 'Bangladesh',
+          countryCode: 'BD',
+          continent: 'Asia',
+          lat: 23.75,
+          lng: 90.37,
+          isHomeInstitution: true,
+        },
+      ],
+    },
+  ]);
+
+  const facNaushad = makeFacultyProfile('l_OkK7IAAAAJ', 'M. M. Naushad  Ali', 830, 17, [
+    {
+      id: 'n-1',
+      title: 'Smart Energy Management Framework Using Edge Intelligence',
+      year: 2025,
+      citations: 8,
+      venue: 'Energy Reports',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      openAccess: true,
+      authorAffiliation: {
+        name: 'M. M. Naushad Ali',
+        universityId: 'ulab',
+        universityName: 'University of Liberal Arts Bangladesh',
+        city: 'Dhaka',
+        country: 'Bangladesh',
+        countryCode: 'BD',
+        continent: 'Asia',
+        lat: 23.75,
+        lng: 90.37,
+        isHomeInstitution: true,
+      },
+      coAuthors: [],
+    },
+  ]);
+
+  const dashboard = aggregateDepartmentResearcherProfiles(
+    dept,
+    [
+      {
+        record: { scholarUserId: 'leadId', departmentId: dept.departmentId, name: 'ASM Shihavuddin' },
+        profile: facLead,
+        syncedAt: '2026-12-23T00:00:00.000Z',
+      },
+      {
+        record: { scholarUserId: 'l_OkK7IAAAAJ', departmentId: dept.departmentId, name: 'M. M. Naushad  Ali' },
+        profile: facNaushad,
+        syncedAt: '2026-12-23T00:00:00.000Z',
+      },
+    ],
+    null
+  );
+
+  // Truncated duplicate paper must be merged into complete 2026 Data in Brief record
+  const landsatPapers = dashboard.aggregatedProfile.publications.filter((p) =>
+    /Landsat-derived environmental observation dataset/i.test(p.title)
+  );
+  assert.equal(landsatPapers.length, 1, 'Truncated Google Scholar duplicate must collapse into 1 paper');
+  assert.equal(landsatPapers[0].year, 2026);
+  assert.equal(landsatPapers[0].venue, 'Data in Brief');
+
+  const authors = aggregateCoAuthors(
+    dashboard.aggregatedProfile.publications,
+    dashboard.aggregatedProfile.name
+  );
+  const joynal = authors.find((a) => /Joynal Abadin/i.test(a.name));
+  assert.equal(joynal?.paperCount, 1, 'Joynal Abadin must show 1 paper, not 2');
+
+  const naushad = authors.find((a) => a.scholarUserId === 'l_OkK7IAAAAJ');
+  assert.ok(naushad);
+  assert.match(naushad.name, /Naushad\s+Ali/i, 'M. M. Naushad Ali name must not be replaced by Muhammad Masroor Ali');
+  assert.match(naushad.universityName, /University of Liberal Arts Bangladesh/i);
+
+  const masroor = authors.find((a) => /Muhammad Masroor Ali/i.test(a.name));
+  assert.ok(masroor, 'Muhammad Masroor Ali should remain a separate external co-author');
+  assert.notEqual(masroor.scholarUserId, 'l_OkK7IAAAAJ');
+  assert.equal(Boolean(masroor.isDepartmentFaculty), false);
+
+  const lead = authors.find((a) => a.scholarUserId === 'leadId');
+  assert.ok(lead);
+  assert.match(
+    lead.universityName,
+    /University of Liberal Arts Bangladesh/i,
+    'Most recent publication affiliation (2025 ULAB) should beat older 2024/2019 DTU affiliation'
+  );
+});

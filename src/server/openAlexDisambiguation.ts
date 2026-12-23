@@ -278,13 +278,23 @@ function isOrderedGivenSubsequence(shortTokens: string[], longTokens: string[]):
   let j = 0;
   let firstMatchIndex = -1;
   let matchedNonPrefix = false;
+  let matchedFullWordToInitial = false;
+  const matchedLongIndices = new Set<number>();
+
   for (let i = 0; i < shortTokens.length; i++) {
     const tok = shortTokens[i];
     let found = false;
     while (j < longTokens.length) {
       if (areGivenNameTokensCompatible(tok, longTokens[j])) {
         if (firstMatchIndex === -1) firstMatchIndex = j;
-        if (!MUHAMMAD_PREFIX_VARIANTS.has(tok) || !MUHAMMAD_PREFIX_VARIANTS.has(longTokens[j])) {
+        const targetTok = longTokens[j];
+        matchedLongIndices.add(j);
+        const bothPrefix =
+          MUHAMMAD_PREFIX_VARIANTS.has(tok) && MUHAMMAD_PREFIX_VARIANTS.has(targetTok);
+        if (tok.length >= 2 && targetTok.length === 1 && !MUHAMMAD_PREFIX_VARIANTS.has(tok)) {
+          matchedFullWordToInitial = true;
+        }
+        if (!bothPrefix && !(tok.length >= 2 && targetTok.length === 1)) {
           matchedNonPrefix = true;
         }
         j++;
@@ -297,6 +307,15 @@ function isOrderedGivenSubsequence(shortTokens: string[], longTokens: string[]):
   }
   // Do not match a lone middle initial (e.g. "Y. Ng" vs "Andrew Y. Ng")
   if (firstMatchIndex > 0 && shortTokens[0].length === 1 && shortTokens.length === 1) {
+    return false;
+  }
+  // Do not let "Muhammad Masroor" match "M. M. Naushad" when "Masroor" only matched initial "M."
+  // and the target still has an unmatched full non-prefix word ("Naushad").
+  const hasUnmatchedFullLongWord = longTokens.some(
+    (t, idx) =>
+      !matchedLongIndices.has(idx) && t.length >= 2 && !MUHAMMAD_PREFIX_VARIANTS.has(t)
+  );
+  if (matchedFullWordToInitial && hasUnmatchedFullLongWord) {
     return false;
   }
   // Do not let "Md. Islam" match "Md. Ashraful Islam" solely via "Md." prefix

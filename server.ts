@@ -7840,7 +7840,7 @@ async function fetchStaticImageBuffer(
 }
 
 // Controlled concurrency queue (max 5 concurrent outbound requests + 40ms spacing) & in-flight deduplication
-const MAX_CONCURRENT_SCHOLAR_AVATAR_FETCHES = 5;
+const MAX_CONCURRENT_SCHOLAR_AVATAR_FETCHES = 10;
 let activeScholarAvatarFetches = 0;
 const scholarAvatarQueue: Array<() => void> = [];
 const inflightAvatarPromises = new Map<
@@ -7867,7 +7867,7 @@ function releaseScholarAvatarSlot(): void {
     activeScholarAvatarFetches = Math.max(0, activeScholarAvatarFetches - 1);
     const next = scholarAvatarQueue.shift();
     if (next) next();
-  }, 40);
+  }, 15);
 }
 
 async function fetchScholarAvatarWithQueue(
@@ -7965,8 +7965,11 @@ async function fetchScholarAvatarWithQueue(
             thisCandidateConfirmedDefault = true;
             break;
           }
+          if (res?.status === 404) {
+            break;
+          }
           if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 140));
+            await new Promise((r) => setTimeout(r, 80));
           }
         }
         if (!thisCandidateConfirmedDefault) {
@@ -11958,7 +11961,7 @@ app.get('/api/scholar/avatar', async (req, res) => {
   if (userId) {
     const lowerId = userId.toLowerCase();
     const cachedProf: ResearcherProfile | undefined =
-      dailyAnalysisCache.getProfile(userId)?.data?.profile ||
+      dailyAnalysisCache.getStaleProfile(userId)?.data?.profile ||
       profileCache.get(`${lowerId}::`)?.data?.profile;
     if (
       cachedProf?.avatarUrl &&

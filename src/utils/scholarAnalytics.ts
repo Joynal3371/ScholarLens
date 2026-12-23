@@ -2110,36 +2110,57 @@ export function isSameResearcherName(
     const cFirst = cTokens[0] || '';
     const cMid = cTokens.slice(1, -1);
     const tMid = tTokens.slice(1, -1);
+    const cFullMid = cMid.filter((w) => w.length >= 2 && !NAME_PREFIX_TOKENS.has(w));
+    const tFullMid = tMid.filter((w) => w.length >= 2 && !NAME_PREFIX_TOKENS.has(w));
+
     const hasConflictingMiddleWords =
       cMid.length > 0 &&
       tMid.length > 0 &&
-      cMid.some(
-        (cm) =>
-          !NAME_PREFIX_TOKENS.has(cm) &&
-          !tMid.some((tm) => tm === cm || tm[0] === cm[0])
-      );
+      (cFullMid.length > 0 && tFullMid.length > 0
+        ? cFullMid.some((cm) => !tFullMid.includes(cm))
+        : cMid.some(
+            (cm) =>
+              !NAME_PREFIX_TOKENS.has(cm) &&
+              !tMid.some((tm) => tm === cm || tm[0] === cm[0])
+          ));
 
     if (tFirst && cFirst && !hasConflictingMiddleWords) {
       if (tFirst === cFirst && !NAME_PREFIX_TOKENS.has(tFirst)) return true;
       if (tFirst[0] === cFirst[0] && (tFirst.length === 1 || cFirst.length === 1)) {
+        // Guard compact initials (e.g. "MA Ali" / "MT Ali") against matching "M. M. Naushad Ali"
+        const singleIsT = tFirst.length === 1 && cFirst.length >= 2 && cMid.length === 0 && tMid.length > 0;
+        const singleIsC = cFirst.length === 1 && tFirst.length >= 2 && tMid.length === 0 && cMid.length > 0;
+        if (singleIsT && cFirst.length <= 3 && cFirst.length <= 1 + tMid.length) {
+          const tInitials = [tFirst, ...tMid].map((w) => w[0]).join('');
+          if (!tInitials.startsWith(cFirst)) return false;
+        } else if (singleIsC && tFirst.length <= 3 && tFirst.length <= 1 + cMid.length) {
+          const cInitials = [cFirst, ...cMid].map((w) => w[0]).join('');
+          if (!cInitials.startsWith(tFirst)) return false;
+        }
         const prefixInvolved =
           NAME_PREFIX_TOKENS.has(tFirst) || NAME_PREFIX_TOKENS.has(cFirst);
         if (!prefixInvolved) {
           return true;
         }
-        // When a common prefix (e.g. Md., Mohammad, Syed) matches a single initial ("M."),
-        // require an explicit matching middle token/initial so distinct authors sharing a surname
-        // (e.g. "M. Hasan" vs "Md. Arif Hasan") are not falsely treated as the same researcher.
-        if (
-          cMid.length > 0 &&
-          tMid.length > 0 &&
-          cMid.some(
-            (cm) =>
-              !NAME_PREFIX_TOKENS.has(cm) &&
-              tMid.some((tm) => tm === cm || tm[0] === cm[0])
-          )
-        ) {
-          return true;
+        // When a common prefix (e.g. Md., Mohammad, Syed) matches a single initial ("M."):
+        // - If both names supply full non-prefix middle words, require them to overlap
+        //   (blocks "M. M. Naushad Ali" vs "Muhammad Masroor Ali").
+        // - If only one side has full non-prefix middle words (e.g. "M. R. Amin" vs "Md. Ruhul Amin"),
+        //   allow matching an initial at the middle position.
+        if (cMid.length > 0 && tMid.length > 0) {
+          if (cFullMid.length > 0 && tFullMid.length > 0) {
+            if (cFullMid.some((cm) => tFullMid.includes(cm))) {
+              return true;
+            }
+          } else if (
+            cMid.some(
+              (cm) =>
+                !NAME_PREFIX_TOKENS.has(cm) &&
+                tMid.some((tm) => tm === cm || tm[0] === cm[0])
+            )
+          ) {
+            return true;
+          }
         }
       }
     }
@@ -2149,7 +2170,26 @@ export function isSameResearcherName(
 }
 
 /**
+ * Checks whether two author names have conflicting full non-prefix given/middle words
+ * (e.g. "M. M. Naushad Ali" vs "Muhammad Masroor Ali"), used as a safety guard when merging.
+ */
+function haveConflictingFullNameWords(nameA: string, nameB: string): boolean {
+  const toksA = tokenizeCoAuthorForDedupe(nameA);
+  const toksB = tokenizeCoAuthorForDedupe(nameB);
+  if (toksA.length < 2 || toksB.length < 2) return false;
+  const givenA = toksA
+    .slice(0, -1)
+    .filter((t) => t.length >= 2 && !NAME_PREFIX_TOKENS.has(t));
+  const givenB = toksB
+    .slice(0, -1)
+    .filter((t) => t.length >= 2 && !NAME_PREFIX_TOKENS.has(t));
+  if (givenA.length === 0 || givenB.length === 0) return false;
+  return !givenA.some((a) => givenB.includes(a));
+}
+
+/**
  * Aggregates complete list of co-authors across all publications, excluding the primary researcher.
+ * Tracks each co-author's most recent affiliated institution from publication years.
  */
 export function aggregateCoAuthors(
   publications: Publication[],
@@ -2159,6 +2199,7 @@ export function aggregateCoAuthors(
     string,
     {
       meta: CoAuthorAffiliation;
+      latestUniYear: number;
       papers: Map<string, Publication>;
     }
   >();
@@ -2166,6 +2207,7 @@ export function aggregateCoAuthors(
   const targetName = primaryResearcherName?.trim() || '';
 
   for (const pub of publications) {
+    const pubYear = Number.isFinite(pub.year) && pub.year >= 1950 ? pub.year : 0;
     const selfName = targetName || pub.authorAffiliation?.name || '';
     for (const ca of pub.coAuthors) {
       if (selfName && isSameResearcherName(ca.name, selfName)) {
@@ -2178,45 +2220,54 @@ export function aggregateCoAuthors(
 
       if (!matchedKey) {
         for (const [existingKey, existingVal] of authorMap.entries()) {
-          if (
-            (ca.scholarUserId &&
-              existingVal.meta.scholarUserId &&
-              ca.scholarUserId === existingVal.meta.scholarUserId) ||
-            areCoAuthorEntriesSamePerson(existingKey, cleanedCaName)
-          ) {
+          const sameScholarId =
+            Boolean(ca.scholarUserId) &&
+            Boolean(existingVal.meta.scholarUserId) &&
+            ca.scholarUserId === existingVal.meta.scholarUserId &&
+            !haveConflictingFullNameWords(existingKey, cleanedCaName);
+          if (sameScholarId || areCoAuthorEntriesSamePerson(existingKey, cleanedCaName)) {
             matchedKey = existingKey;
             break;
           }
         }
       }
 
+      const incomingHasRealUni = Boolean(
+        ca.universityId &&
+          ca.universityId !== 'unlisted' &&
+          ca.universityName &&
+          !/unlisted/i.test(ca.universityName)
+      );
+
       if (!matchedKey) {
         authorMap.set(cleanedCaName, {
           meta: { ...ca, name: cleanedCaName },
+          latestUniYear: incomingHasRealUni ? pubYear : 0,
           papers: new Map([[pub.id, pub]]),
         });
       } else {
         const existing = authorMap.get(matchedKey)!;
-        const preferredName = preferCanonicalAuthorDisplayName(
-          matchedKey,
-          cleanedCaName
-        );
+        const preferredName =
+          existing.meta.isDepartmentFaculty && !ca.isDepartmentFaculty
+            ? existing.meta.name
+            : ca.isDepartmentFaculty && !existing.meta.isDepartmentFaculty
+            ? cleanedCaName
+            : preferCanonicalAuthorDisplayName(matchedKey, cleanedCaName);
         const existingHasRealUni = Boolean(
           existing.meta.universityId &&
             existing.meta.universityId !== 'unlisted' &&
             existing.meta.universityName &&
             !/unlisted/i.test(existing.meta.universityName)
         );
-        const incomingHasRealUni = Boolean(
-          ca.universityId &&
-            ca.universityId !== 'unlisted' &&
-            ca.universityName &&
-            !/unlisted/i.test(ca.universityName)
-        );
-        if (
-          (!existingHasRealUni && incomingHasRealUni) ||
-          (ca.isHomeInstitution && !existing.meta.isHomeInstitution && !existingHasRealUni)
-        ) {
+        const shouldUseIncomingUni =
+          incomingHasRealUni &&
+          (!existingHasRealUni ||
+            pubYear > existing.latestUniYear ||
+            (pubYear === existing.latestUniYear &&
+              ca.isHomeInstitution &&
+              !existing.meta.isHomeInstitution));
+
+        if (shouldUseIncomingUni) {
           existing.meta = {
             ...ca,
             name: preferredName,
@@ -2226,10 +2277,11 @@ export function aggregateCoAuthors(
             isDepartmentFaculty: Boolean(
               ca.isDepartmentFaculty || existing.meta.isDepartmentFaculty
             ),
-            scholarUserId: ca.scholarUserId || existing.meta.scholarUserId,
-            orcid: ca.orcid || existing.meta.orcid,
-            avatarUrl: ca.avatarUrl || existing.meta.avatarUrl,
+            scholarUserId: existing.meta.scholarUserId || ca.scholarUserId,
+            orcid: existing.meta.orcid || ca.orcid,
+            avatarUrl: existing.meta.avatarUrl || ca.avatarUrl,
           };
+          existing.latestUniYear = pubYear;
         } else {
           existing.meta.name = preferredName;
           if (ca.isHomeInstitution) {

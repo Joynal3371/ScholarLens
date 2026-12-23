@@ -26,6 +26,7 @@ import {
   UniversityCollaboration,
   ResearcherProfile,
   getPublicationUrl,
+  isSameResearcherName,
 } from '../utils/scholarAnalytics';
 
 interface GlobeCollaborationMapProps {
@@ -1116,6 +1117,25 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
     );
   }, [selectedUni, coAuthorQuery]);
 
+  const filteredSelectedPapers = useMemo(() => {
+    if (!selectedUni) return [];
+    const q = coAuthorQuery.trim();
+    if (!q) return selectedUni.papers;
+    if (filteredSelectedCoAuthors.length === 0) return [];
+    return selectedUni.papers.filter((paper) =>
+      paper.coAuthors.some((ca) =>
+        filteredSelectedCoAuthors.some(
+          (match) =>
+            (match.scholarUserId &&
+              ca.scholarUserId &&
+              match.scholarUserId.toLowerCase() ===
+                ca.scholarUserId.toLowerCase()) ||
+            isSameResearcherName(ca.name, match.name)
+        )
+      )
+    );
+  }, [selectedUni, coAuthorQuery, filteredSelectedCoAuthors]);
+
   const dynamicGlobeStat = useMemo(() => {
     // 1. If a specific university is hovered, show its live details:
     if (hoveredUniId) {
@@ -1923,7 +1943,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                         <img
                           src={
                             (author.avatarUrl && author.avatarUrl.trim()) ||
-                            `/api/scholar/avatar?v=4&name=${encodeURIComponent(
+                            `/api/scholar/avatar?v=5&name=${encodeURIComponent(
                               author.name
                             )}&uni=${encodeURIComponent(
                               selectedUni.universityName
@@ -1944,7 +1964,7 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                           referrerPolicy="no-referrer"
                           onError={(e) => {
                             const target = e.currentTarget;
-                            const fallbackUrl = `/api/scholar/avatar?v=4&name=${encodeURIComponent(
+                            const retryWithId = `/api/scholar/avatar?v=5&name=${encodeURIComponent(
                               author.name
                             )}&uni=${encodeURIComponent(
                               selectedUni.universityName
@@ -1952,9 +1972,24 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                               author.orcid
                                 ? `&orcid=${encodeURIComponent(author.orcid)}`
                                 : ''
+                            }${
+                              author.scholarUserId
+                                ? `&userId=${encodeURIComponent(
+                                    author.scholarUserId
+                                  )}`
+                                : ''
                             }`;
-                            if (!target.src.endsWith(fallbackUrl)) {
-                              target.src = fallbackUrl;
+                            if (
+                              author.scholarUserId &&
+                              !target.src.includes('/api/scholar/avatar')
+                            ) {
+                              target.src = retryWithId;
+                            } else if (
+                              author.scholarUserId &&
+                              !target.dataset.avatarRetried
+                            ) {
+                              target.dataset.avatarRetried = '1';
+                              target.src = `${retryWithId}&r=1`;
                             }
                           }}
                           className="w-7 h-7 rounded-full object-cover border border-[#E7E5DD] bg-slate-100 shrink-0 shadow-2xs group-hover:ring-2 group-hover:ring-[#1E3A8A]/30 transition-all"
@@ -1991,10 +2026,10 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
 
               <div className="flex flex-col min-h-0 lg:flex-1">
                 <h4 className="text-xs sm:text-sm font-bold text-slate-800 mb-1.5 shrink-0">
-                  Collaborative Papers ({selectedUni.papers.length})
+                  Collaborative Papers ({filteredSelectedPapers.length})
                 </h4>
                 <div className="space-y-2 h-[200px] lg:h-auto lg:flex-1 lg:min-h-0 overflow-y-auto pr-1">
-                  {selectedUni.papers.map((paper) => (
+                  {filteredSelectedPapers.map((paper) => (
                     <article
                       key={paper.id}
                       className="p-3 border border-slate-200 rounded-lg bg-white hover:border-slate-300 transition-colors"
@@ -2037,6 +2072,13 @@ export const GlobeCollaborationMap: React.FC<GlobeCollaborationMapProps> = ({
                       </div>
                     </article>
                   ))}
+                  {filteredSelectedPapers.length === 0 && (
+                    <div className="px-3 py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
+                      {coAuthorQuery.trim()
+                        ? `No collaborative papers found for "${coAuthorQuery.trim()}".`
+                        : 'No collaborative papers recorded for this institution.'}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
