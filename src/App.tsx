@@ -678,9 +678,9 @@ export default function App() {
         if (!options?.fromPopState) {
           setActivePage('overview');
         }
-        // Silently check the server if local copy is older than 5 minutes so users see
-        // newly synced daily updates without any loading delay.
-        if (cachedMeta && Date.now() - cachedMeta.cachedAt > 5 * 60 * 1000) {
+        // Silently check the server if local copy is older than 1 minute so users see
+        // newly synced updates without any loading delay.
+        if (cachedMeta && Date.now() - cachedMeta.cachedAt > 60 * 1000) {
           void (async () => {
             try {
               const headers = await getAuthorizedHeaders(false);
@@ -689,6 +689,9 @@ export default function App() {
                 { credentials: 'same-origin', headers }
               );
               if (!bgRes.ok) return;
+              const bgCacheStatus = (
+                bgRes.headers.get('X-ScholarLens-Cache') || ''
+              ).toUpperCase();
               const bgExpiresAt = Number(
                 bgRes.headers.get('X-Cache-Expires-At') || ''
               );
@@ -701,7 +704,7 @@ export default function App() {
               const serverIsNewer =
                 bgData.lastUpdatedAt !== cachedDepartment.lastUpdatedAt ||
                 bgData.isOwner !== cachedDepartment.isOwner;
-              if (serverIsNewer) {
+              if (bgCacheStatus !== 'STALE-REVALIDATING' && serverIsNewer) {
                 clientDailyCache.setDepartment(bgData, validExpires);
                 if (activeDepartmentIdRef.current === cleanId) {
                   applyDepartmentPayload(bgData, {
@@ -749,6 +752,10 @@ export default function App() {
         headers,
         signal: controller.signal,
       });
+      const cacheStatus = (
+        res.headers.get('X-ScholarLens-Cache') || ''
+      ).toUpperCase();
+      const isStaleRevalidating = cacheStatus === 'STALE-REVALIDATING';
       const expiresAtHeader = Number(res.headers.get('X-Cache-Expires-At') || '');
       const data = await res.json();
       if (!res.ok || !data.department) {
@@ -759,13 +766,61 @@ export default function App() {
       }
       applyDepartmentPayload(data as DepartmentDashboardPayload, {
         fromPopState: options?.fromPopState,
+        skipClientCacheWrite: isStaleRevalidating,
         expiresAt:
-          Number.isFinite(expiresAtHeader) && expiresAtHeader > Date.now()
+          !isStaleRevalidating &&
+          Number.isFinite(expiresAtHeader) &&
+          expiresAtHeader > Date.now()
             ? expiresAtHeader
             : undefined,
       });
       if (!options?.fromPopState) {
         setActivePage('overview');
+      }
+      if (isStaleRevalidating) {
+        const prevUpdatedAt = (data as DepartmentDashboardPayload).lastUpdatedAt;
+        const pollDelays = [12000, 25000, 45000];
+        void (async () => {
+          for (const delayMs of pollDelays) {
+            await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+            if (activeDepartmentIdRef.current !== cleanId) return;
+            try {
+              const pollHeaders = await getAuthorizedHeaders(false);
+              const pollRes = await fetch(
+                `/api/departments/${encodeURIComponent(cleanId)}`,
+                { credentials: 'same-origin', headers: pollHeaders }
+              );
+              if (!pollRes.ok) continue;
+              const pollStatus = (
+                pollRes.headers.get('X-ScholarLens-Cache') || ''
+              ).toUpperCase();
+              if (pollStatus === 'STALE-REVALIDATING') continue;
+              const pollExpiresAt = Number(
+                pollRes.headers.get('X-Cache-Expires-At') || ''
+              );
+              const pollData = (await pollRes.json()) as DepartmentDashboardPayload;
+              if (!pollData?.department || !pollData?.aggregatedProfile) continue;
+              const validExpires =
+                Number.isFinite(pollExpiresAt) && pollExpiresAt > Date.now()
+                  ? pollExpiresAt
+                  : undefined;
+              clientDailyCache.setDepartment(pollData, validExpires);
+              if (
+                activeDepartmentIdRef.current === cleanId &&
+                pollData.lastUpdatedAt !== prevUpdatedAt
+              ) {
+                applyDepartmentPayload(pollData, {
+                  fromPopState: true,
+                  expiresAt: validExpires,
+                  preserveViewState: true,
+                });
+              }
+              return;
+            } catch {
+              // Ignore transient polling error
+            }
+          }
+        })();
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;

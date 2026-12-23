@@ -4,6 +4,7 @@ import type { ResearcherProfile } from '../utils/scholarAnalytics';
 import type { DepartmentDashboardPayload } from '../utils/departmentAnalytics';
 
 export const DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const DEPARTMENT_REFRESH_TTL_MS = 60 * 60 * 1000;
 export const STALE_DEPARTMENT_RETENTION_MS = 7 * DAILY_CACHE_TTL_MS;
 const CACHE_SCHEMA_VERSION = 4;
 const DEFAULT_MAX_PROFILES = 250;
@@ -31,6 +32,7 @@ interface PersistedDailyCache {
 export interface DailyAnalysisCacheOptions {
   cacheFilePath?: string;
   ttlMs?: number;
+  departmentTtlMs?: number;
   now?: () => number;
   maxProfiles?: number;
   maxDepartments?: number;
@@ -47,6 +49,7 @@ function normalizeLookupKey(raw?: string): string {
 export class DailyAnalysisCache {
   private readonly cacheFilePath: string;
   private readonly ttlMs: number;
+  private readonly departmentTtlMs: number;
   private readonly now: () => number;
   private readonly maxProfiles: number;
   private readonly maxDepartments: number;
@@ -65,6 +68,10 @@ export class DailyAnalysisCache {
       typeof options.ttlMs === 'number' && options.ttlMs > 0
         ? options.ttlMs
         : DAILY_CACHE_TTL_MS;
+    this.departmentTtlMs =
+      typeof options.departmentTtlMs === 'number' && options.departmentTtlMs > 0
+        ? options.departmentTtlMs
+        : this.ttlMs;
     this.now = options.now || (() => Date.now());
     this.maxProfiles = options.maxProfiles || DEFAULT_MAX_PROFILES;
     this.maxDepartments = options.maxDepartments || DEFAULT_MAX_DEPARTMENTS;
@@ -428,15 +435,19 @@ export class DailyAnalysisCache {
     const entry = this.departments.get(cleanId);
     if (!entry) return null;
 
+    const effectiveExpiresAt = Math.min(
+      entry.expiresAt,
+      entry.cachedAt + this.departmentTtlMs
+    );
     const currentNow = this.now();
-    if (currentNow >= entry.expiresAt) {
+    if (currentNow >= effectiveExpiresAt) {
       return null;
     }
 
     return {
       data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
       cachedAt: entry.cachedAt,
-      expiresAt: entry.expiresAt,
+      expiresAt: effectiveExpiresAt,
     };
   }
 
@@ -463,11 +474,16 @@ export class DailyAnalysisCache {
       return null;
     }
 
+    const effectiveExpiresAt = Math.min(
+      entry.expiresAt,
+      entry.cachedAt + this.departmentTtlMs
+    );
+
     return {
       data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
       cachedAt: entry.cachedAt,
-      expiresAt: entry.expiresAt,
-      isStale: currentNow >= entry.expiresAt,
+      expiresAt: effectiveExpiresAt,
+      isStale: currentNow >= effectiveExpiresAt,
     };
   }
 
@@ -477,7 +493,7 @@ export class DailyAnalysisCache {
   ): { cachedAt: number; expiresAt: number } {
     const cleanId = String(departmentId || '').trim();
     const cachedAt = this.now();
-    const expiresAt = cachedAt + this.ttlMs;
+    const expiresAt = cachedAt + this.departmentTtlMs;
     if (!cleanId) return { cachedAt, expiresAt };
 
     const viewerNeutralPayload: DepartmentDashboardPayload = {

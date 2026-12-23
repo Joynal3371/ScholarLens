@@ -43,6 +43,10 @@ function prefetchDepartmentsInBackground(list: DepartmentSummary[]): void {
           headers: { Accept: 'application/json' },
         });
         if (!resp.ok) continue;
+        const cacheStatus = (
+          resp.headers.get('X-ScholarLens-Cache') || ''
+        ).toUpperCase();
+        if (cacheStatus === 'STALE-REVALIDATING') continue;
         const expiresAtHeader = Number(
           resp.headers.get('X-Cache-Expires-At') || ''
         );

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   DAILY_CACHE_TTL_MS,
+  DEPARTMENT_REFRESH_TTL_MS,
   STALE_DEPARTMENT_RETENTION_MS,
   DailyAnalysisCache,
   type CachedProfilePayload,
@@ -229,3 +230,40 @@ test('DailyAnalysisCache getStaleProfile retains expired verified profiles acros
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+test('DailyAnalysisCache enforces hourly departmentTtlMs independently of 24h profile ttlMs', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholarlens-dept-ttl-'));
+  const cacheFile = path.join(tmpDir, 'daily.json');
+  let clock = Date.UTC(2026, 5, 1, 12, 0, 0);
+
+  // Simulate an older persisted department entry whose expiresAt was saved with a 24h TTL
+  const initialCache = new DailyAnalysisCache({
+    cacheFilePath: cacheFile,
+    ttlMs: DAILY_CACHE_TTL_MS,
+    now: () => clock,
+    persistDebounceMs: 0,
+  });
+  initialCache.setDepartment('dept_hourly', makeDepartmentPayload('dept_hourly', 'owner_1', 1000));
+  initialCache.setProfile(makeProfile('fac_1', 'Dr. One', 500), { requestedUserId: 'fac_1' });
+
+  const hourlyCache = new DailyAnalysisCache({
+    cacheFilePath: cacheFile,
+    ttlMs: DAILY_CACHE_TTL_MS,
+    departmentTtlMs: DEPARTMENT_REFRESH_TTL_MS,
+    now: () => clock,
+    persistDebounceMs: 0,
+  });
+
+  // After 30 minutes: both department and profile are still fresh
+  clock += 30 * 60 * 1000;
+  assert.ok(hourlyCache.getDepartment('dept_hourly', null));
+  assert.equal(hourlyCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, false);
+  assert.ok(hourlyCache.getProfile('fac_1'));
+
+  // After 61 minutes: department is stale (due for hourly refresh), profile stays fresh for 24h
+  clock += 31 * 60 * 1000;
+  assert.equal(hourlyCache.getDepartment('dept_hourly', null), null);
+  assert.equal(hourlyCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, true);
+  assert.ok(hourlyCache.getProfile('fac_1'));
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});

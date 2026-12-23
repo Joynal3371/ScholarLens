@@ -5,6 +5,7 @@ import type {
 } from './departmentAnalytics';
 
 export const CLIENT_DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const CLIENT_DEPARTMENT_CACHE_TTL_MS = 15 * 60 * 1000;
 const CLIENT_CACHE_SCHEMA_VERSION = 4;
 const STORAGE_KEY = 'scholarlens_daily_cache_v4';
 const MAX_PERSISTED_PROFILES = 12;
@@ -301,10 +302,11 @@ class ClientDailyCache {
     if (!cleanId) return;
 
     const cachedAt = Date.now();
+    const maxExpiresAt = cachedAt + CLIENT_DEPARTMENT_CACHE_TTL_MS;
     const expiresAt =
       typeof expiresAtOverride === 'number' && expiresAtOverride > cachedAt
-        ? expiresAtOverride
-        : cachedAt + CLIENT_DAILY_CACHE_TTL_MS;
+        ? Math.min(expiresAtOverride, maxExpiresAt)
+        : maxExpiresAt;
 
     const viewerNeutral: DepartmentDashboardPayload = {
       ...payload,

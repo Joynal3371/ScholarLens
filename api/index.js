@@ -1692,6 +1692,25 @@ var SocialNetworkStore = class {
     this.persistMirrorToDisk();
     await this.writeJsonDoc("social_works_digests", { digests: trimmed });
   }
+  async removeResearcherWorksDigests(scholarUserIds) {
+    const cleanIds = new Set(
+      scholarUserIds.map((id) => String(id || "").trim()).filter(Boolean)
+    );
+    if (cleanIds.size === 0) return;
+    const digests = { ...await this.listResearcherWorksDigests() };
+    let changed = false;
+    for (const key of Object.keys(digests)) {
+      if (cleanIds.has(key) || cleanIds.has(String(digests[key]?.scholarUserId || "").trim())) {
+        delete digests[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.mirror.worksDigests = digests;
+      this.persistMirrorToDisk();
+      await this.writeJsonDoc("social_works_digests", { digests });
+    }
+  }
 };
 
 // src/server/feedRanking.ts
@@ -2874,6 +2893,23 @@ var DepartmentStore = class {
   invalidateListCache() {
     this.listCache = null;
   }
+  findFacultyByScholarId(scholarUserId) {
+    const cleanId = String(scholarUserId || "").trim();
+    if (!cleanId) return null;
+    for (const [deptId, facMap] of Object.entries(this.mirror.faculty || {})) {
+      if (!this.mirror.departments?.[deptId]) continue;
+      const fac = facMap?.[cleanId];
+      if (fac && fac.name) {
+        const dept = this.mirror.departments[deptId];
+        return {
+          name: fac.name,
+          affiliation: fac.affiliation || dept?.universityName || "",
+          universityName: dept?.universityName || ""
+        };
+      }
+    }
+    return null;
+  }
   async upsertFirestoreDoc(docPath, data) {
     try {
       const token = await this.getBridgeToken();
@@ -3498,6 +3534,7 @@ var PRE_REGISTERED_DEPARTMENTS = [];
 import fs3 from "fs";
 import path3 from "path";
 var DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
+var DEPARTMENT_REFRESH_TTL_MS = 60 * 60 * 1e3;
 var STALE_DEPARTMENT_RETENTION_MS = 7 * DAILY_CACHE_TTL_MS;
 var CACHE_SCHEMA_VERSION = 4;
 var DEFAULT_MAX_PROFILES = 250;
@@ -3513,6 +3550,7 @@ var DailyAnalysisCache = class {
     this.persistTimer = null;
     this.cacheFilePath = options.cacheFilePath || path3.join(process.cwd(), "src/data/dailyAnalysisCache.json");
     this.ttlMs = typeof options.ttlMs === "number" && options.ttlMs > 0 ? options.ttlMs : DAILY_CACHE_TTL_MS;
+    this.departmentTtlMs = typeof options.departmentTtlMs === "number" && options.departmentTtlMs > 0 ? options.departmentTtlMs : this.ttlMs;
     this.now = options.now || (() => Date.now());
     this.maxProfiles = options.maxProfiles || DEFAULT_MAX_PROFILES;
     this.maxDepartments = options.maxDepartments || DEFAULT_MAX_DEPARTMENTS;
@@ -3593,13 +3631,14 @@ var DailyAnalysisCache = class {
     const currentNow = this.now();
     let removed = 0;
     for (const [key, entry] of this.profiles.entries()) {
-      if (currentNow >= entry.expiresAt) {
+      if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
         this.profiles.delete(key);
         removed++;
       }
     }
     for (const [alias, meta] of this.nameAliases.entries()) {
-      if (currentNow >= meta.expiresAt || !this.profiles.has(meta.targetKey)) {
+      const targetEntry = this.profiles.get(meta.targetKey);
+      if (!targetEntry || currentNow >= targetEntry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
         this.nameAliases.delete(alias);
         removed++;
       }
@@ -3655,8 +3694,6 @@ var DailyAnalysisCache = class {
       const alias = this.nameAliases.get(candidateKey);
       if (alias) {
         if (currentNow >= alias.expiresAt) {
-          this.nameAliases.delete(candidateKey);
-          this.schedulePersist();
           return null;
         }
         if (this.profiles.has(alias.targetKey)) {
@@ -3671,19 +3708,48 @@ var DailyAnalysisCache = class {
     const entry = this.profiles.get(targetKey);
     if (!entry) return null;
     if (currentNow >= entry.expiresAt) {
-      this.profiles.delete(targetKey);
-      for (const [alias, meta] of this.nameAliases.entries()) {
-        if (meta.targetKey === targetKey) {
-          this.nameAliases.delete(alias);
+      if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
+        this.profiles.delete(targetKey);
+        for (const [alias, meta] of this.nameAliases.entries()) {
+          if (meta.targetKey === targetKey) {
+            this.nameAliases.delete(alias);
+          }
         }
+        this.schedulePersist();
       }
-      this.schedulePersist();
       return null;
     }
     return {
       data: entry.data,
       cachedAt: entry.cachedAt,
       expiresAt: entry.expiresAt
+    };
+  }
+  getStaleProfile(scholarUserId, queryName) {
+    const currentNow = this.now();
+    const cleanId = normalizeLookupKey(scholarUserId);
+    const cleanName = normalizeLookupKey(queryName);
+    const resolveAnyKey = (candidateKey) => {
+      if (!candidateKey) return null;
+      if (this.profiles.has(candidateKey)) return candidateKey;
+      const alias = this.nameAliases.get(candidateKey);
+      if (alias && this.profiles.has(alias.targetKey)) {
+        return alias.targetKey;
+      }
+      return null;
+    };
+    const targetKey = resolveAnyKey(cleanId) || resolveAnyKey(cleanName ? `name::${cleanName}` : "") || resolveAnyKey(cleanId || cleanName ? `req::${cleanId}::${cleanName}` : "");
+    if (!targetKey) return null;
+    const entry = this.profiles.get(targetKey);
+    if (!entry) return null;
+    if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
+      return null;
+    }
+    return {
+      data: entry.data,
+      cachedAt: entry.cachedAt,
+      expiresAt: entry.expiresAt,
+      isStale: currentNow >= entry.expiresAt
     };
   }
   setProfile(payload, aliases) {
@@ -3759,14 +3825,18 @@ var DailyAnalysisCache = class {
     if (!cleanId) return null;
     const entry = this.departments.get(cleanId);
     if (!entry) return null;
+    const effectiveExpiresAt = Math.min(
+      entry.expiresAt,
+      entry.cachedAt + this.departmentTtlMs
+    );
     const currentNow = this.now();
-    if (currentNow >= entry.expiresAt) {
+    if (currentNow >= effectiveExpiresAt) {
       return null;
     }
     return {
       data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
       cachedAt: entry.cachedAt,
-      expiresAt: entry.expiresAt
+      expiresAt: effectiveExpiresAt
     };
   }
   getDepartmentWithStatus(departmentId, viewerUid, currentOwnerUid) {
@@ -3780,17 +3850,21 @@ var DailyAnalysisCache = class {
       this.schedulePersist();
       return null;
     }
+    const effectiveExpiresAt = Math.min(
+      entry.expiresAt,
+      entry.cachedAt + this.departmentTtlMs
+    );
     return {
       data: this.buildViewerSafeDepartment(entry, viewerUid, currentOwnerUid),
       cachedAt: entry.cachedAt,
-      expiresAt: entry.expiresAt,
-      isStale: currentNow >= entry.expiresAt
+      expiresAt: effectiveExpiresAt,
+      isStale: currentNow >= effectiveExpiresAt
     };
   }
   setDepartment(departmentId, payload) {
     const cleanId = String(departmentId || "").trim();
     const cachedAt = this.now();
-    const expiresAt = cachedAt + this.ttlMs;
+    const expiresAt = cachedAt + this.departmentTtlMs;
     if (!cleanId) return { cachedAt, expiresAt };
     const viewerNeutralPayload = {
       ...payload,
@@ -3819,19 +3893,65 @@ var DailyAnalysisCache = class {
 var AFFIL_STOPWORDS = /* @__PURE__ */ new Set([
   "dept",
   "department",
+  "division",
+  "unit",
+  "group",
+  "lab",
+  "laboratory",
+  "center",
+  "centre",
+  "research",
+  "studies",
   "student",
+  "candidate",
+  "doctoral",
+  "postdoc",
+  "postdoctoral",
   "professor",
   "prof",
+  "lecturer",
+  "instructor",
   "researcher",
   "fellow",
+  "senior",
+  "junior",
+  "principal",
+  "lead",
+  "visiting",
+  "adjunct",
+  "honorary",
+  "distinguished",
   "post",
   "graduate",
   "undergraduate",
+  "postgraduate",
   "associate",
   "assistant",
   "emeritus",
+  "dean",
+  "head",
+  "director",
   "chairman",
   "chair",
+  "member",
+  "leave",
+  "phd",
+  "msc",
+  "bsc",
+  "bachelor",
+  "master",
+  "masters",
+  "engr",
+  "eng",
+  "beng",
+  "meng",
+  "btech",
+  "mtech",
+  "bba",
+  "mba",
+  "eee",
+  "cse",
+  "ece",
   "dr",
   "faculty",
   "univ",
@@ -3841,16 +3961,101 @@ var AFFIL_STOPWORDS = /* @__PURE__ */ new Set([
   "academic",
   "college",
   "school",
+  "polytechnic",
   "international",
+  "national",
+  "state",
+  "applied",
+  "general",
   "unlisted",
   "technology",
+  "technological",
   "science",
+  "sciences",
   "engineering",
   "computer",
   "and",
   "the",
   "for",
   "of"
+]);
+var COUNTRY_AND_DEMONYM_WORDS = /* @__PURE__ */ new Set([
+  "bangladesh",
+  "bangladeshi",
+  "malaysia",
+  "malaysian",
+  "india",
+  "indian",
+  "pakistan",
+  "pakistani",
+  "china",
+  "chinese",
+  "japan",
+  "japanese",
+  "korea",
+  "korean",
+  "indonesia",
+  "indonesian",
+  "vietnam",
+  "vietnamese",
+  "thailand",
+  "thai",
+  "taiwan",
+  "taiwanese",
+  "singapore",
+  "singaporean",
+  "denmark",
+  "danish",
+  "france",
+  "french",
+  "germany",
+  "german",
+  "spain",
+  "spanish",
+  "italy",
+  "italian",
+  "united",
+  "states",
+  "kingdom",
+  "britain",
+  "british",
+  "england",
+  "english",
+  "australia",
+  "australian",
+  "canada",
+  "canadian",
+  "america",
+  "american",
+  "egypt",
+  "egyptian",
+  "turkey",
+  "turkish",
+  "iran",
+  "iranian",
+  "saudi",
+  "arabia",
+  "arabian",
+  "nigeria",
+  "nigerian",
+  "kenya",
+  "kenyan",
+  "ghana",
+  "ghanaian",
+  "ethiopia",
+  "ethiopian",
+  "russia",
+  "russian",
+  "brazil",
+  "brazilian",
+  "mexico",
+  "mexican",
+  "europe",
+  "european",
+  "asia",
+  "asian",
+  "africa",
+  "african"
 ]);
 function normalizeAsciiWords(input) {
   return String(input || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
@@ -3865,6 +4070,34 @@ function extractAffiliationKeywords(text) {
       cleaned.split(/\s+/).filter((t) => t.length >= 3 && !AFFIL_STOPWORDS.has(t))
     )
   );
+}
+function countStrictAffiliationKeywordMatches(candidateInstText, affilTokens) {
+  const normCand = normalizeAsciiWords(candidateInstText);
+  if (!normCand || affilTokens.length === 0) return 0;
+  const candWords = new Set(normCand.split(/\s+/).filter(Boolean));
+  if (candWords.size === 0) return 0;
+  const nonCountryTokens = affilTokens.filter(
+    (t) => !COUNTRY_AND_DEMONYM_WORDS.has(t)
+  );
+  const countryTokens = affilTokens.filter(
+    (t) => COUNTRY_AND_DEMONYM_WORDS.has(t)
+  );
+  const nonCountryHits = nonCountryTokens.filter(
+    (t) => candWords.has(t)
+  ).length;
+  const countryHits = countryTokens.filter((t) => candWords.has(t)).length;
+  if (nonCountryTokens.length > 0) {
+    const requiredHits = Math.min(2, nonCountryTokens.length);
+    if (nonCountryHits < requiredHits) return 0;
+    return nonCountryHits + countryHits;
+  }
+  if (countryHits === countryTokens.length && candWords.size <= countryTokens.length + 3) {
+    return countryHits;
+  }
+  return 0;
+}
+function doesInstitutionTextStrictlyMatchKeywords(candidateInstText, affilTokens) {
+  return countStrictAffiliationKeywordMatches(candidateInstText, affilTokens) > 0;
 }
 function stripAuthorHonorificsBasic(name) {
   return String(name || "").replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ").replace(/,\s*(?:phd|ph\.d\.|dr\.?|prof\.?)\b.*/gi, " ").replace(/\b(?:prof(?:essor)?|dr|engr|eng)\b\.?/gi, " ").replace(/\s+/g, " ").trim();
@@ -4052,12 +4285,13 @@ function scoreOpenAlexAuthorCandidate(author, cleanSearchName, affilTokens, home
     }
   }
   let affilMatches = 0;
-  for (const token of affilTokens) {
-    if (candidateInstitutions.some((ci) => ci.name.includes(token))) {
-      affilMatches++;
-      score += 30;
+  for (const ci of candidateInstitutions) {
+    const matchedCount = countStrictAffiliationKeywordMatches(ci.name, affilTokens);
+    if (matchedCount > affilMatches) {
+      affilMatches = matchedCount;
     }
   }
+  score += affilMatches * 30;
   let countryMatches = 0;
   const upperHomeCountry = String(homeCountryCode || "").trim().toUpperCase();
   if (upperHomeCountry && candidateInstitutions.some((ci) => ci.countryCode === upperHomeCountry)) {
@@ -4154,7 +4388,7 @@ function rankOpenAlexAuthorsFromWorks(worksByTitle, cleanSearchName, affilTokens
         for (const inst of insts) {
           const iName = normalizeAsciiWords(String(inst?.display_name || ""));
           const iCode = String(inst?.country_code || "").trim().toUpperCase();
-          if (affilTokens.some((tok) => iName.includes(tok))) {
+          if (doesInstitutionTextStrictlyMatchKeywords(iName, affilTokens)) {
             workAffilMatched = true;
           }
           if (upperHomeCountry && iCode === upperHomeCountry) {
@@ -4324,10 +4558,10 @@ function shouldKeepCrossrefFallbackWork(params) {
   if (affilTokens.length === 0) return false;
   for (const au of matchingAuthors) {
     const affList = Array.isArray(au?.affiliation) ? au.affiliation : [];
-    const affText = normalizeAsciiWords(
-      affList.map((af) => String(af?.name || af || "")).join(" ")
+    const matchedAffil = affList.some(
+      (af) => doesInstitutionTextStrictlyMatchKeywords(String(af?.name || af || ""), affilTokens)
     );
-    if (affText && affilTokens.some((tok) => affText.includes(tok))) {
+    if (matchedAffil) {
       return true;
     }
   }
@@ -6619,7 +6853,7 @@ var nextScholarDirectSlotAt = 0;
 async function acquireScholarDirectSlot() {
   const now = Date.now();
   const waitMs = Math.max(0, nextScholarDirectSlotAt - now);
-  nextScholarDirectSlotAt = Math.max(now, nextScholarDirectSlotAt) + 180;
+  nextScholarDirectSlotAt = Math.max(now, nextScholarDirectSlotAt) + 350;
   if (waitMs > 0) {
     await new Promise((r) => setTimeout(r, waitMs));
   }
@@ -6672,7 +6906,7 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
         }
       }
       if (allowRelayFallback && (resp.status === 429 || resp.status === 503)) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 800));
         continue;
       }
       break;
@@ -8059,17 +8293,54 @@ async function resolveScholarIdentityViaOrcid(scholarId) {
   }
   return null;
 }
+var verifiedScholarCacheMap = null;
+function getVerifiedScholarSnapshots() {
+  if (verifiedScholarCacheMap !== null) return verifiedScholarCacheMap;
+  try {
+    const filePath = path5.join(process.cwd(), "src/data/verifiedScholarCache.json");
+    if (fs5.existsSync(filePath)) {
+      const parsed = JSON.parse(fs5.readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object") {
+        verifiedScholarCacheMap = parsed;
+        return verifiedScholarCacheMap;
+      }
+    }
+  } catch {
+  }
+  verifiedScholarCacheMap = {};
+  return verifiedScholarCacheMap;
+}
+function getDepartmentFacultyRegisteredList(scholarId) {
+  try {
+    const fac = scholarId ? getDepartmentStore().findFacultyByScholarId(scholarId) : null;
+    if (fac) {
+      return [
+        {
+          scholarUserId: scholarId,
+          name: fac.name,
+          affiliation: fac.affiliation || fac.universityName
+        }
+      ];
+    }
+  } catch {
+  }
+  return [];
+}
 async function resolveScholarIdentityByUserIdFallback(scholarId) {
   const cleanId = String(scholarId || "").trim();
   if (!isValidScholarId(cleanId)) return null;
+  const verifiedSnapshot = getVerifiedScholarSnapshots();
+  const deptFacultyRegs = getDepartmentFacultyRegisteredList(cleanId);
   const fromBundledStores = lookupScholarIdentityInStores({
     scholarId: cleanId,
-    colleagueList: scholarColleagueList
+    colleagueList: scholarColleagueList,
+    verifiedSnapshot,
+    registeredUsers: deptFacultyRegs
   });
   if (fromBundledStores?.name && fromBundledStores?.affiliationHint && fromBundledStores?.orcid) {
     return fromBundledStores;
   }
-  let registeredUsers = [];
+  let registeredUsers = [...deptFacultyRegs];
   let digests = {};
   try {
     const store = getSocialStore();
@@ -8077,13 +8348,14 @@ async function resolveScholarIdentityByUserIdFallback(scholarId) {
       store.listRegisteredResearchers().catch(() => []),
       store.listResearcherWorksDigests().catch(() => ({}))
     ]);
-    registeredUsers = regs;
+    registeredUsers = [...deptFacultyRegs, ...regs];
     digests = digMap;
   } catch {
   }
   const fromCombinedStores = lookupScholarIdentityInStores({
     scholarId: cleanId,
     colleagueList: scholarColleagueList,
+    verifiedSnapshot,
     digests,
     registeredUsers
   });
@@ -8164,15 +8436,21 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     }
   }
   const bundledMirrorDigests = getSocialStore().getMirrorWorksDigests();
+  const verifiedSnapshot = getVerifiedScholarSnapshots();
+  const deptFacultyRegs = isValidScholarId(effectiveUserId) ? getDepartmentFacultyRegisteredList(effectiveUserId) : [];
   const fastStoreIdentity = !effectiveQueryName && isValidScholarId(effectiveUserId) ? lookupScholarIdentityInStores({
     scholarId: effectiveUserId,
     colleagueList: scholarColleagueList,
-    digests: bundledMirrorDigests
+    verifiedSnapshot,
+    digests: bundledMirrorDigests,
+    registeredUsers: deptFacultyRegs
   }) : null;
   const fastStoreEvidence = !effectiveQueryName && isValidScholarId(effectiveUserId) ? lookupScholarWorkEvidenceInStores({
     scholarId: effectiveUserId,
     colleagueList: scholarColleagueList,
-    digests: bundledMirrorDigests
+    verifiedSnapshot,
+    digests: bundledMirrorDigests,
+    registeredUsers: deptFacultyRegs
   }) : { knownWorkTitles: [], knownCollaboratorNames: [] };
   const needParallelFallback = !effectiveQueryName && isValidScholarId(effectiveUserId) && (!fastStoreIdentity?.name || !fastStoreIdentity?.affiliationHint || !fastStoreIdentity?.orcid);
   const parallelFallbackPromise = needParallelFallback ? resolveScholarIdentityByUserIdFallback(effectiveUserId).catch(() => null) : Promise.resolve(null);
@@ -8207,7 +8485,15 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   const targetName = resolvedCandidateName || (!isValidScholarId(effectiveUserId) || /^[a-z]{6,14}$/.test(effectiveUserId) ? effectiveUserId : "");
   if (!targetName) return null;
   const cleanScholarId = (scraped?.userId && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.userId : "") || (isValidScholarId(effectiveUserId) ? effectiveUserId : "") || (isValidScholarId(userIdInput) && !effectiveQueryName ? userIdInput : "") || slugifyInstitution(targetName).slice(0, 12);
-  const orcidHint = extractEmbeddedOrcid(scraped?.name || "") || extractEmbeddedOrcid(effectiveQueryName) || fallbackIdentity?.orcid || extractEmbeddedOrcid(fallbackIdentity?.name || "") || "";
+  let orcidHint = extractEmbeddedOrcid(scraped?.name || "") || extractEmbeddedOrcid(effectiveQueryName) || fallbackIdentity?.orcid || extractEmbeddedOrcid(fallbackIdentity?.name || "") || "";
+  const earlyStoreDigest = bundledMirrorDigests[cleanScholarId] || (cleanScholarId ? bundledMirrorDigests[`scholar-${cleanScholarId}`] : void 0);
+  const earlyVerifiedSnap = cleanScholarId ? verifiedSnapshot[cleanScholarId]?.profile || verifiedSnapshot[cleanScholarId] : void 0;
+  const isDirectNameOrcid = Boolean(
+    extractEmbeddedOrcid(scraped?.name || "") || extractEmbeddedOrcid(effectiveQueryName)
+  );
+  const refKnownWorksCount = (scraped && scraped.publications.length > 0 ? scraped.publications.length : 0) || Number(earlyVerifiedSnap?.publications?.length || 0) || Number(earlyStoreDigest?.publicationCount || 0) || fastStoreEvidence.knownWorkTitles.length;
+  const refKnownCitations = scraped?.officialMetrics && typeof scraped.officialMetrics.totalCitations === "number" ? scraped.officialMetrics.totalCitations : earlyVerifiedSnap?.officialMetrics && typeof earlyVerifiedSnap.officialMetrics.totalCitations === "number" ? earlyVerifiedSnap.officialMetrics.totalCitations : earlyStoreDigest && typeof earlyStoreDigest.totalCitations === "number" ? earlyStoreDigest.totalCitations : -1;
+  const refKnownI10 = scraped?.officialMetrics && typeof scraped.officialMetrics.i10Index === "number" ? scraped.officialMetrics.i10Index : earlyVerifiedSnap?.officialMetrics && typeof earlyVerifiedSnap.officialMetrics.i10Index === "number" ? earlyVerifiedSnap.officialMetrics.i10Index : earlyStoreDigest && typeof earlyStoreDigest.i10Index === "number" ? earlyStoreDigest.i10Index : -1;
   const domainResolvedHome = await resolveInstitutionByVerifiedDomain(
     scraped?.verifiedDomain
   );
@@ -8227,13 +8513,13 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   let weakFallbackScore = -1;
   let weakFallbackCountryMatched = false;
   let openAlexCandidateCount = 0;
+  let lockedByOrcid = false;
   const cleanSearchName = stripAcademicHonorifics2(targetName) || targetName;
   const affilTokens = extractAffiliationKeywords(rawAffilHintText);
   const hasAnyDisambigSignal = Boolean(
     scraped && scraped.publications.length > 0 || orcidHint || affilTokens.length > 0 || effectiveCountryHint || fastStoreEvidence.knownWorkTitles.length > 0
   );
   try {
-    let lockedByOrcid = false;
     if (orcidHint) {
       let orcidAuthor = await fetchOpenAlexJson(
         `https://api.openalex.org/authors/https://orcid.org/${orcidHint}`,
@@ -8255,7 +8541,43 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       const cleanTokensForHyphen = cleanSearchName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[\s\u2010-\u2015-]+/).filter((t) => t.length >= 2);
       const oaDispNormTokens = String(orcidAuthor?.display_name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[\s\u2010-\u2015-]+/).filter((t) => t.length >= 2);
       const matchesByHyphenToken = cleanTokensForHyphen.length >= 2 && cleanTokensForHyphen.every((t) => oaDispNormTokens.includes(t));
-      if (orcidAuthor?.id && (!cleanSearchName || matchesByHyphenToken || orcidCandidateNames.some(
+      let orcidVerifiedAgainstProfile = true;
+      if (orcidAuthor?.id && !isDirectNameOrcid && affilTokens.length > 0 && refKnownWorksCount > 0) {
+        const oaCandidateCheck = scoreOpenAlexAuthorCandidate(
+          orcidAuthor,
+          cleanSearchName || targetName,
+          affilTokens,
+          effectiveCountryHint,
+          isSameResearcherName2
+        );
+        const oaAffHits = oaCandidateCheck?.affilMatches || 0;
+        const oaAuthorWorksCount = Number(orcidAuthor.works_count || 0);
+        const oaAuthorCitedCount = Number(orcidAuthor.cited_by_count || 0);
+        const oaAuthorI10 = Number(orcidAuthor.summary_stats?.i10_index || 0);
+        const hasMassInflation = oaAffHits === 0 && (oaAuthorWorksCount > Math.max(refKnownWorksCount * 5, 25) || refKnownI10 >= 0 && oaAuthorI10 > Math.max(refKnownWorksCount + 3, refKnownI10 * 3 + 3) || refKnownCitations >= 0 && oaAuthorCitedCount > Math.max(refKnownCitations * 8, 120) && oaAuthorWorksCount > Math.max(refKnownWorksCount * 3, 12));
+        if (hasMassInflation) {
+          orcidVerifiedAgainstProfile = false;
+          orcidHint = "";
+        } else if (oaAffHits === 0 && oaAuthorWorksCount > Math.max(refKnownWorksCount * 3, 12)) {
+          const shortVerifyId = String(orcidAuthor.id).replace("https://openalex.org/", "").trim();
+          const verifyWorksData = shortVerifyId ? await fetchOpenAlexJson(
+            `https://api.openalex.org/works?filter=author.id:${encodeURIComponent(
+              shortVerifyId
+            )}&per-page=50&select=id,title,display_name,publication_year&mailto=research@scholarlens.org`,
+            3500
+          ) : null;
+          const verifyWorksList = Array.isArray(verifyWorksData?.results) ? verifyWorksData.results : [];
+          const refTitles = scraped && scraped.publications.length > 0 ? scraped.publications.map((p) => ({ title: p.title, year: p.year })) : fastStoreEvidence.knownWorkTitles.map((t) => ({ title: t, year: void 0 }));
+          const hasTitleOverlap = refTitles.some(
+            (rt) => Boolean(matchGsTitleToOpenAlexWork(rt.title, verifyWorksList, rt.year))
+          );
+          if (!hasTitleOverlap) {
+            orcidVerifiedAgainstProfile = false;
+            orcidHint = "";
+          }
+        }
+      }
+      if (orcidAuthor?.id && orcidVerifiedAgainstProfile && (!cleanSearchName || matchesByHyphenToken || orcidCandidateNames.some(
         (nm) => isSameResearcherName2(nm, cleanSearchName)
       ))) {
         const shortId = String(orcidAuthor.id).replace("https://openalex.org/", "").trim();
@@ -8287,8 +8609,8 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
               continue;
             }
             if (!extOrcid && affilTokens.length > 0) {
-              const hintLower = String(item?.hint || "").toLowerCase();
-              if (hintLower && affilTokens.some((tok) => hintLower.includes(tok))) {
+              const hintRaw = String(item?.hint || "").trim();
+              if (hintRaw && doesInstitutionTextStrictlyMatchKeywords(hintRaw, affilTokens)) {
                 const splitFull = await fetchOpenAlexJson(
                   `https://api.openalex.org/authors/${candId}`,
                   2600
@@ -8296,7 +8618,17 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
                 const splitOrcid = extractEmbeddedOrcid(
                   String(splitFull?.orcid || "")
                 );
-                if (splitFull?.id && (!splitOrcid || splitOrcid === orcidHint)) {
+                const splitLki = Array.isArray(
+                  splitFull?.last_known_institutions
+                ) ? splitFull.last_known_institutions : [];
+                const splitAffs = Array.isArray(splitFull?.affiliations) ? splitFull.affiliations.map((af) => af?.institution).filter(Boolean) : [];
+                const splitAffilMatches = [...splitLki, ...splitAffs].some(
+                  (inst) => doesInstitutionTextStrictlyMatchKeywords(
+                    String(inst?.display_name || ""),
+                    affilTokens
+                  )
+                );
+                if (splitFull?.id && (splitOrcid ? splitOrcid === orcidHint : splitAffilMatches)) {
                   openAlexAuthorIds.push(candId);
                 }
               }
@@ -8384,10 +8716,12 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
                 )}&per-page=3&select=id,display_name,country_code&mailto=research@scholarlens.org`,
                 3500
               );
-              const matchedInst = (instSearch?.results || []).find((ins) => {
-                const iNorm = normalizeAsciiWords(String(ins?.display_name || ""));
-                return affilTokens.some((tok) => iNorm.includes(tok));
-              });
+              const matchedInst = (instSearch?.results || []).find(
+                (ins) => doesInstitutionTextStrictlyMatchKeywords(
+                  String(ins?.display_name || ""),
+                  affilTokens
+                )
+              );
               const instShortId = String(matchedInst?.id || "").replace("https://openalex.org/", "").trim();
               if (!instShortId) return [];
               const scopedAuth = await fetchOpenAlexJson(
@@ -8507,14 +8841,28 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
             const cId = String(cand?.id || "").replace("https://openalex.org/", "").trim();
             if ((rankById.get(cId)?.affilHits || 0) > 0) return 1;
             const lki = Array.isArray(cand?.last_known_institutions) ? cand.last_known_institutions : [];
-            return lki.some((inst) => {
-              const iName = normalizeAsciiWords(String(inst?.display_name || ""));
-              return affilTokens.some((tok) => iName.includes(tok));
-            }) ? 1 : 0;
+            return lki.some(
+              (inst) => doesInstitutionTextStrictlyMatchKeywords(
+                String(inst?.display_name || ""),
+                affilTokens
+              )
+            ) ? 1 : 0;
+          };
+          const isUninflatedVsRef = (cand) => {
+            if (hasAffilEvidence(cand) > 0 || refKnownWorksCount <= 0) return 1;
+            const w = Number(cand?.works_count || 0);
+            const i = Number(cand?.summary_stats?.i10_index || 0);
+            if (w > Math.max(refKnownWorksCount * 5, 25)) return 0;
+            if (refKnownI10 >= 0 && i > Math.max(refKnownWorksCount + 3, refKnownI10 * 3 + 3)) {
+              return 0;
+            }
+            return 1;
           };
           nonConflictingBatch.sort((a, b) => {
             const affDiff = hasAffilEvidence(b) - hasAffilEvidence(a);
             if (affDiff !== 0) return affDiff;
+            const inflDiff = isUninflatedVsRef(b) - isUninflatedVsRef(a);
+            if (inflDiff !== 0) return inflDiff;
             const orcidDiff = (normalizeOrcidUrl(b?.orcid) ? 1 : 0) - (normalizeOrcidUrl(a?.orcid) ? 1 : 0);
             if (orcidDiff !== 0) return orcidDiff;
             const citDiff = Number(b?.cited_by_count || 0) - Number(a?.cited_by_count || 0);
@@ -8561,20 +8909,23 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     } catch {
     }
   }
-  if (openAlexAuthorIds.length === 0 && weakFallbackId && (affilTokens.length === 0 && (hasAnyDisambigSignal || openAlexCandidateCount <= 2) || bestAffilMatches > 0 || weakFallbackCountryMatched)) {
+  if (openAlexAuthorIds.length === 0 && weakFallbackId && (affilTokens.length === 0 && (hasAnyDisambigSignal || openAlexCandidateCount <= 2) || bestAffilMatches > 0)) {
     openAlexAuthorIds.push(weakFallbackId);
     if (!primaryOpenAlexAuthor && weakFallbackAuthor) {
       primaryOpenAlexAuthor = weakFallbackAuthor;
       bestOaCandidateScore = weakFallbackScore;
     }
   }
+  void weakFallbackCountryMatched;
   if (primaryOpenAlexAuthor && cleanSearchName) {
     try {
       const lki = Array.isArray(primaryOpenAlexAuthor.last_known_institutions) ? primaryOpenAlexAuthor.last_known_institutions : [];
-      const matchingInst = lki.find((inst) => {
-        const iName = normalizeAsciiWords(String(inst?.display_name || ""));
-        return affilTokens.length > 0 && affilTokens.some((tok) => iName.includes(tok));
-      }) || lki[0];
+      const matchingInst = affilTokens.length > 0 ? lki.find(
+        (inst) => doesInstitutionTextStrictlyMatchKeywords(
+          String(inst?.display_name || ""),
+          affilTokens
+        )
+      ) : lki[0];
       const primaryInstId = String(matchingInst?.id || "").replace("https://openalex.org/", "").trim();
       const primaryOrcid = normalizeOrcidUrl(primaryOpenAlexAuthor?.orcid);
       if (primaryInstId) {
@@ -8677,6 +9028,28 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       void recent2Len;
     } catch {
       rawOaWorks = [];
+    }
+  }
+  if ((!lockedByOrcid || !isDirectNameOrcid) && primaryOpenAlexAuthor && refKnownWorksCount > 0) {
+    const refTitlesToCheck = scraped && scraped.publications.length > 0 ? scraped.publications.map((p) => ({ title: p.title, year: p.year })) : fastStoreEvidence.knownWorkTitles.map((t) => ({ title: t, year: void 0 }));
+    let oaOverlapCount = 0;
+    for (const rt of refTitlesToCheck) {
+      if (matchGsTitleToOpenAlexWork(rt.title, rawOaWorks, rt.year)) {
+        oaOverlapCount++;
+      }
+    }
+    const oaWorksCount = Number(primaryOpenAlexAuthor.works_count || 0);
+    const oaCitedCount = Number(primaryOpenAlexAuthor.cited_by_count || 0);
+    const oaI10 = Number(primaryOpenAlexAuthor.summary_stats?.i10_index || 0);
+    const hasZeroOverlapContradiction = refTitlesToCheck.length > 0 && oaOverlapCount === 0 && (rawOaWorks.length >= 2 || affilTokens.length > 0 && bestAffilMatches === 0 || oaWorksCount > Math.max(refKnownWorksCount * 3, 12) || refKnownCitations >= 0 && oaCitedCount > Math.max(refKnownCitations * 5, 50) || refKnownI10 >= 0 && oaI10 > Math.max(refKnownWorksCount, refKnownI10 * 3 + 2));
+    const hasSevereInflationContradiction = bestAffilMatches === 0 && (oaWorksCount > Math.max(refKnownWorksCount * 5, 25) && (oaOverlapCount <= 1 || oaWorksCount > Math.max(refKnownWorksCount * 8, 40)) || refKnownI10 >= 0 && oaI10 > Math.max(refKnownWorksCount + 3, refKnownI10 * 3 + 3) || refKnownCitations >= 0 && oaCitedCount > Math.max(refKnownCitations * 8, 120) && oaWorksCount > Math.max(refKnownWorksCount * 3, 12));
+    if (hasZeroOverlapContradiction || hasSevereInflationContradiction) {
+      primaryOpenAlexAuthor = null;
+      openAlexAuthorIds.length = 0;
+      rawOaWorks = [];
+      if (!isDirectNameOrcid) {
+        orcidHint = "";
+      }
     }
   }
   if ((!scraped || scraped.publications.length === 0) && rawOaWorks.length === 0) {
@@ -9930,7 +10303,8 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       venue: oaDetails.venue,
       workType: oaDetails.workType,
       sourceType: oaDetails.sourceType,
-      citations
+      citations,
+      year: oaDetails.year
     })) {
       return;
     }
@@ -10381,8 +10755,14 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     }
     const effectiveLookupId = cleanScholarId || userIdInput || effectiveUserId;
     const storeDigest2 = bundledMirrorDigests[effectiveLookupId] || (effectiveLookupId ? bundledMirrorDigests[`scholar-${effectiveLookupId}`] : void 0);
-    const isStoreDigestMatching = storeDigest2?.authorName && targetName ? isSameResearcherName2(storeDigest2.authorName, targetName) : true;
-    const candidateStoreWorks = (isStoreDigestMatching ? storeDigest2?.works : []) || [];
+    const digestName = String(
+      storeDigest2?.name || storeDigest2?.authorName || ""
+    ).trim();
+    const isStoreDigestMatching = digestName && targetName ? isSameResearcherName2(digestName, targetName) : true;
+    const verifiedSnapForId = cleanScholarId ? verifiedSnapshot[cleanScholarId]?.profile || verifiedSnapshot[cleanScholarId] : void 0;
+    const isVerifiedSnapMatching = verifiedSnapForId?.name && targetName ? isSameResearcherName2(verifiedSnapForId.name, targetName) : Boolean(verifiedSnapForId?.publications?.length);
+    const verifiedSnapWorks = isVerifiedSnapMatching && Array.isArray(verifiedSnapForId?.publications) ? verifiedSnapForId.publications : [];
+    const candidateStoreWorks = verifiedSnapWorks.length > 0 ? verifiedSnapWorks : (isStoreDigestMatching ? storeDigest2?.works : []) || [];
     for (let sIdx = 0; sIdx < candidateStoreWorks.length; sIdx++) {
       const sw = candidateStoreWorks[sIdx];
       const sTitle = String(sw.title || "").trim();
@@ -10421,9 +10801,19 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   const openAlexTopics = Array.isArray(primaryOpenAlexAuthor?.topics) ? primaryOpenAlexAuthor.topics.slice(0, 4).map((t) => String(t.display_name)) : [];
   let finalOfficialMetrics = scraped?.officialMetrics;
   const storeDigest = bundledMirrorDigests[cleanScholarId] || (cleanScholarId ? bundledMirrorDigests[`scholar-${cleanScholarId}`] : void 0);
-  const verifiedStoreFields = (fallbackIdentity?.fields && Array.isArray(fallbackIdentity.fields) && fallbackIdentity.fields.length > 0 ? fallbackIdentity.fields : void 0) || (storeDigest?.fields && Array.isArray(storeDigest.fields) && storeDigest.fields.length > 0 ? storeDigest.fields : void 0);
+  const digestNameForMetrics = String(
+    storeDigest?.name || storeDigest?.authorName || ""
+  ).trim();
+  const isStoreDigestMatchingForMetrics = Boolean(
+    storeDigest && (!digestNameForMetrics || !targetName || isSameResearcherName2(digestNameForMetrics, targetName))
+  );
+  const verifiedSnapProfile = cleanScholarId ? verifiedSnapshot[cleanScholarId]?.profile || verifiedSnapshot[cleanScholarId] : void 0;
+  const hasVerifiedSnapMetrics = Boolean(
+    verifiedSnapProfile?.officialMetrics && (!verifiedSnapProfile.name || !targetName || isSameResearcherName2(verifiedSnapProfile.name, targetName))
+  );
+  const verifiedStoreFields = (verifiedSnapProfile?.fields && Array.isArray(verifiedSnapProfile.fields) && verifiedSnapProfile.fields.length > 0 ? verifiedSnapProfile.fields : void 0) || (fallbackIdentity?.fields && Array.isArray(fallbackIdentity.fields) && fallbackIdentity.fields.length > 0 ? fallbackIdentity.fields : void 0) || (storeDigest?.fields && Array.isArray(storeDigest.fields) && storeDigest.fields.length > 0 ? storeDigest.fields : void 0);
+  const oaCitByYr = {};
   if (Array.isArray(primaryOpenAlexAuthor?.counts_by_year)) {
-    const oaCitByYr = {};
     for (const row of primaryOpenAlexAuthor.counts_by_year) {
       const y = Number(row?.year);
       const c = Number(row?.cited_by_count || 0);
@@ -10431,14 +10821,32 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         oaCitByYr[y] = c;
       }
     }
-    const authoritativeTotalCitations = typeof finalOfficialMetrics?.totalCitations === "number" && finalOfficialMetrics.totalCitations > 0 ? finalOfficialMetrics.totalCitations : typeof storeDigest?.totalCitations === "number" && storeDigest.totalCitations > 0 ? storeDigest.totalCitations : Number(primaryOpenAlexAuthor?.cited_by_count || 0);
-    const authoritativeHIndex = typeof finalOfficialMetrics?.hIndex === "number" && finalOfficialMetrics.hIndex > 0 ? finalOfficialMetrics.hIndex : typeof storeDigest?.hIndex === "number" && storeDigest.hIndex > 0 ? storeDigest.hIndex : Number(primaryOpenAlexAuthor?.summary_stats?.h_index || 0);
-    const authoritativeI10Index = typeof finalOfficialMetrics?.i10Index === "number" && finalOfficialMetrics.i10Index > 0 ? finalOfficialMetrics.i10Index : typeof storeDigest?.i10Index === "number" && storeDigest.i10Index > 0 ? storeDigest.i10Index : Number(primaryOpenAlexAuthor?.summary_stats?.i10_index || 0);
+  }
+  if (scraped?.officialMetrics) {
     finalOfficialMetrics = {
-      totalCitations: authoritativeTotalCitations,
-      hIndex: authoritativeHIndex,
-      i10Index: authoritativeI10Index,
-      citationsByYear: finalOfficialMetrics?.citationsByYear && Object.keys(finalOfficialMetrics.citationsByYear).length > 0 ? finalOfficialMetrics.citationsByYear : oaCitByYr
+      totalCitations: typeof scraped.officialMetrics.totalCitations === "number" ? scraped.officialMetrics.totalCitations : 0,
+      hIndex: typeof scraped.officialMetrics.hIndex === "number" ? scraped.officialMetrics.hIndex : 0,
+      i10Index: typeof scraped.officialMetrics.i10Index === "number" ? scraped.officialMetrics.i10Index : 0,
+      citationsByYear: scraped.officialMetrics.citationsByYear && Object.keys(scraped.officialMetrics.citationsByYear).length > 0 ? scraped.officialMetrics.citationsByYear : oaCitByYr
+    };
+  } else if (hasVerifiedSnapMetrics) {
+    finalOfficialMetrics = verifiedSnapProfile.officialMetrics;
+  } else if (isStoreDigestMatchingForMetrics && storeDigest) {
+    const computedI10 = finalPublications.filter(
+      (p) => (p.citations || 0) >= 10
+    ).length;
+    finalOfficialMetrics = {
+      totalCitations: typeof storeDigest.totalCitations === "number" ? storeDigest.totalCitations : finalPublications.reduce((s, p) => s + (p.citations || 0), 0),
+      hIndex: typeof storeDigest.hIndex === "number" ? storeDigest.hIndex : 0,
+      i10Index: typeof storeDigest.i10Index === "number" ? storeDigest.i10Index : computedI10,
+      citationsByYear: oaCitByYr
+    };
+  } else if (primaryOpenAlexAuthor) {
+    finalOfficialMetrics = {
+      totalCitations: Number(primaryOpenAlexAuthor.cited_by_count || 0),
+      hIndex: Number(primaryOpenAlexAuthor.summary_stats?.h_index || 0),
+      i10Index: Number(primaryOpenAlexAuthor.summary_stats?.i10_index || 0),
+      citationsByYear: oaCitByYr
     };
   }
   const normalizedPublications = normalizePublicationsVenueConsistency(finalPublications);
@@ -10526,16 +10934,16 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       resolvedProfileName
     )}&uni=${encodeURIComponent(homeMapped.universityName)}${orcidRaw ? `&orcid=${encodeURIComponent(orcidRaw)}` : ""}`,
     name: resolvedProfileName,
-    affiliation: (scraped && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.affiliation : "") || `${homeMapped.universityName} (${homeMapped.country})`,
+    affiliation: (scraped && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.affiliation : "") || (verifiedSnapProfile?.affiliation && (!effectiveQueryName || isSameResearcherName2(verifiedSnapProfile.name, effectiveQueryName)) ? verifiedSnapProfile.affiliation : "") || (fallbackIdentity?.affiliationHint && fallbackIdentity.affiliationHint.length >= 6 ? fallbackIdentity.affiliationHint : "") || `${homeMapped.universityName} (${homeMapped.country})`,
     homeUniversityId: homeMapped.universityId,
     homeUniversity: homeMapped.universityName,
     homeCity: homeMapped.city,
     homeCountry: homeMapped.country,
     homeLat: homeMapped.lat,
     homeLng: homeMapped.lng,
-    verifiedDomain: scraped?.verifiedDomain || "",
+    verifiedDomain: scraped?.verifiedDomain || verifiedSnapProfile?.verifiedDomain || "",
     orcid: orcidRaw,
-    fields: scraped && scraped.fields && scraped.fields.length > 0 && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.fields : openAlexTopics.length > 0 ? openAlexTopics : verifiedStoreFields && verifiedStoreFields.length > 0 ? verifiedStoreFields : [],
+    fields: scraped && scraped.fields && scraped.fields.length > 0 && (!effectiveQueryName || isSameResearcherName2(scraped.name, effectiveQueryName)) ? scraped.fields : verifiedStoreFields && verifiedStoreFields.length > 0 ? verifiedStoreFields : openAlexTopics.length > 0 ? openAlexTopics : [],
     officialMetrics: finalOfficialMetrics,
     publications: normalizedPublications
   };
@@ -10546,6 +10954,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
 }
 var dailyAnalysisCache = new DailyAnalysisCache({
   ttlMs: DAILY_CACHE_TTL_MS,
+  departmentTtlMs: DEPARTMENT_REFRESH_TTL_MS,
   persistDebounceMs: 0
 });
 var dailyCacheCleanupTimer = setInterval(() => {
@@ -12170,8 +12579,10 @@ function buildWorksDigestFromProfile(profile) {
     country: profile.homeCountry || "",
     avatarUrl: profile.avatarUrl,
     ...profile.orcid ? { orcid: profile.orcid } : {},
+    ...Array.isArray(profile.fields) && profile.fields.length > 0 ? { fields: profile.fields.slice(0, 12) } : {},
     totalCitations: profile.officialMetrics?.totalCitations || 0,
     hIndex: profile.officialMetrics?.hIndex || 0,
+    i10Index: profile.officialMetrics?.i10Index ?? 0,
     publicationCount: profile.publications.length,
     updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     coAuthors: Array.from(coAuthorMap.values()).slice(0, 60),
@@ -13484,22 +13895,39 @@ async function resolveCachedOrLiveScholarProfile(scholarUserId, forceRefresh = f
   }
   const promise = (async () => {
     try {
-      const built = await buildLiveResearcherProfile(cleanId, "");
+      let built = await buildLiveResearcherProfile(cleanId, "");
+      let usedStaleFallback = false;
+      if (!built || built.source !== "google-scholar-official") {
+        const staleEntry = dailyAnalysisCache.getStaleProfile(cleanId);
+        const verifiedSnap = getVerifiedScholarSnapshots()[cleanId]?.profile || getVerifiedScholarSnapshots()[cleanId];
+        if (staleEntry?.data?.source === "google-scholar-official" && staleEntry.data.profile?.publications?.length > 0) {
+          built = staleEntry.data;
+          usedStaleFallback = true;
+        } else if (verifiedSnap?.publications?.length > 0) {
+          built = {
+            profile: verifiedSnap,
+            source: "google-scholar-official"
+          };
+          usedStaleFallback = true;
+        }
+      }
       if (!built?.profile) return null;
       built.profile.publications = enrichAndPrewarmProfileCoAuthors(
         built.profile.publications || []
       );
-      dailyAnalysisCache.setProfile(built, {
-        requestedUserId: cleanId,
-        queryName: built.profile.name
-      });
-      profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
-      const digest = buildWorksDigestFromProfile(built.profile);
-      if (digest) {
-        void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {
+      if (!usedStaleFallback) {
+        dailyAnalysisCache.setProfile(built, {
+          requestedUserId: cleanId,
+          queryName: built.profile.name
         });
+        const digest = buildWorksDigestFromProfile(built.profile);
+        if (digest) {
+          void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {
+          });
+        }
       }
-      return built;
+      profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
+      return { ...built, usedStaleFallback };
     } finally {
       inFlightProfileResolves.delete(inflightKey);
     }
@@ -13526,8 +13954,10 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
     buildPromise = (async () => {
       try {
         const facultyList = department.faculty || [];
-        const concurrency = 4;
+        const concurrency = 2;
         const results = new Array(facultyList.length);
+        let freshFacultyCount = 0;
+        let staleFallbackCount = 0;
         const snapshotsToSync = [];
         for (let i = 0; i < facultyList.length; i += concurrency) {
           const chunk = facultyList.slice(i, i + concurrency);
@@ -13540,10 +13970,20 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
                   fac.scholarUserId,
                   forceRefresh
                 );
+                let fellBack = Boolean(live?.usedStaleFallback);
                 if (!live?.profile && forceRefresh) {
-                  live = dailyAnalysisCache.getProfile(fac.scholarUserId)?.data || null;
+                  const staleProf = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+                  if (staleProf?.data) {
+                    live = staleProf.data;
+                    fellBack = true;
+                  }
                 }
                 if (live?.profile) {
+                  if (fellBack) {
+                    staleFallbackCount++;
+                  } else {
+                    freshFacultyCount++;
+                  }
                   const p = live.profile;
                   const resolved = {
                     ...p,
@@ -13552,17 +13992,19 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
                     )}&name=${encodeURIComponent(p.name)}`
                   };
                   results[idx] = { record: fac, profile: resolved, syncedAt };
-                  snapshotsToSync.push({
-                    scholarUserId: fac.scholarUserId,
-                    name: p.name || fac.name,
-                    affiliation: p.affiliation || fac.affiliation || "",
-                    avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
-                      fac.scholarUserId
-                    )}&name=${encodeURIComponent(p.name || fac.name)}`,
-                    scholarUrl: p.scholarUrl || `https://scholar.google.com/citations?user=${encodeURIComponent(
-                      fac.scholarUserId
-                    )}&hl=en`
-                  });
+                  if (!fellBack && live.source === "google-scholar-official" && (!fac.name || isSameResearcherName2(p.name, fac.name))) {
+                    snapshotsToSync.push({
+                      scholarUserId: fac.scholarUserId,
+                      name: p.name || fac.name,
+                      affiliation: p.affiliation || fac.affiliation || "",
+                      avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+                        fac.scholarUserId
+                      )}&name=${encodeURIComponent(p.name || fac.name)}`,
+                      scholarUrl: p.scholarUrl || `https://scholar.google.com/citations?user=${encodeURIComponent(
+                        fac.scholarUserId
+                      )}&hl=en`
+                    });
+                  }
                   return;
                 }
               } catch {
@@ -13606,6 +14048,26 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
           results,
           null
         );
+        const existingCache = dailyAnalysisCache.getDepartmentWithStatus(
+          department.departmentId,
+          null,
+          department.ownerUid
+        );
+        const metadataChanged = Boolean(
+          existingCache && (existingCache.data.department.updatedAt !== department.updatedAt || existingCache.data.metrics.facultyCount !== aggregated.metrics.facultyCount)
+        );
+        const allFellBackToStale = forceRefresh && facultyList.length > 0 && freshFacultyCount === 0 && staleFallbackCount > 0 && !metadataChanged;
+        if (allFellBackToStale) {
+          departmentRetryBackoff.set(
+            department.departmentId,
+            Date.now() + DEPARTMENT_RETRY_BACKOFF_MS
+          );
+          if (existingCache) {
+            return existingCache.data;
+          }
+          return aggregated;
+        }
+        departmentRetryBackoff.delete(department.departmentId);
         dailyAnalysisCache.setDepartment(department.departmentId, aggregated);
         return aggregated;
       } finally {
@@ -13620,22 +14082,35 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
     isOwner: Boolean(viewerUid && department.ownerUid === viewerUid)
   };
 }
-var DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 30 * 60 * 1e3;
+var DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 15 * 60 * 1e3;
+var DEPARTMENT_RETRY_BACKOFF_MS = 10 * 60 * 1e3;
+var departmentRetryBackoff = /* @__PURE__ */ new Map();
 var inFlightDailyDepartmentSyncs = /* @__PURE__ */ new Map();
 var dailyDepartmentSweepPromise = null;
 var dailyDepartmentSweepTimer = null;
+function isDepartmentInRetryBackoff(departmentId) {
+  const retryAt = departmentRetryBackoff.get(departmentId);
+  if (!retryAt) return false;
+  if (Date.now() >= retryAt) {
+    departmentRetryBackoff.delete(departmentId);
+    return false;
+  }
+  return true;
+}
 function isDepartmentCacheDueForDailyRefresh(dept) {
   const fresh = dailyAnalysisCache.getDepartment(
     dept.departmentId,
     null,
     dept.ownerUid
   );
-  if (!fresh) return true;
-  if (fresh.data.department.updatedAt !== dept.updatedAt) return true;
-  const cachedFacCount = fresh.data.department.faculty?.length ?? fresh.data.metrics.facultyCount;
-  const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
-  if (cachedFacCount !== currentFacCount) return true;
-  return false;
+  if (fresh) {
+    if (fresh.data.department.updatedAt !== dept.updatedAt) return true;
+    const cachedFacCount = fresh.data.department.faculty?.length ?? fresh.data.metrics.facultyCount;
+    const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
+    if (cachedFacCount !== currentFacCount) return true;
+    return false;
+  }
+  return !isDepartmentInRetryBackoff(dept.departmentId);
 }
 async function refreshRegisteredDepartmentById(departmentOrId, forceFacultyRefresh = true) {
   const cleanId = typeof departmentOrId === "string" ? departmentOrId.trim() : String(departmentOrId.departmentId || "").trim();
@@ -13826,6 +14301,7 @@ app.get("/api/departments", async (req, res) => {
         cacheExpiresAt: cachedStatus.expiresAt
       };
     });
+    res.setHeader("Cache-Control", "no-store");
     if (anyDue && process.env.NODE_ENV !== "test") {
       void refreshDueRegisteredDepartments();
     }
@@ -13990,9 +14466,10 @@ app.get("/api/departments/:departmentId", async (req, res) => {
             sessionUser2?.uid || null
           );
           if (viewerDashboard) {
-            if (viewerDashboard.isStale && process.env.NODE_ENV !== "test") {
+            if (viewerDashboard.isStale && !isDepartmentInRetryBackoff(departmentId) && process.env.NODE_ENV !== "test") {
               void refreshRegisteredDepartmentById(departmentId, true);
             }
+            res.setHeader("Cache-Control", "no-store");
             res.setHeader(
               "X-ScholarLens-Cache",
               viewerDashboard.isStale ? "STALE-REVALIDATING" : "HIT"
@@ -14023,6 +14500,7 @@ app.get("/api/departments/:departmentId", async (req, res) => {
       viewerUid: sessionUser?.uid || null
     });
     const storedMeta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-ScholarLens-Cache", "MISS");
     res.setHeader(
       "X-Cache-Updated-At",
@@ -14030,7 +14508,7 @@ app.get("/api/departments/:departmentId", async (req, res) => {
     );
     res.setHeader(
       "X-Cache-Expires-At",
-      String(storedMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
+      String(storedMeta?.expiresAt || Date.now() + DEPARTMENT_REFRESH_TTL_MS)
     );
     res.json(dashboard);
   } catch (err) {
@@ -14551,15 +15029,38 @@ app.get("/api/scholar/analyze", async (req, res) => {
     if (!analysisPromise) {
       analysisPromise = (async () => {
         try {
-          const built = await buildLiveResearcherProfile(resolvedId, queryName);
+          let built = await buildLiveResearcherProfile(resolvedId, queryName);
+          let usedStaleFallback = false;
+          const lookupId = resolvedId || userId;
+          if ((!built || built.source !== "google-scholar-official") && isValidScholarId(lookupId)) {
+            const staleEntry = dailyAnalysisCache.getStaleProfile(lookupId, queryName);
+            const verifiedSnap = getVerifiedScholarSnapshots()[lookupId]?.profile || getVerifiedScholarSnapshots()[lookupId];
+            if (staleEntry?.data?.source === "google-scholar-official" && staleEntry.data.profile?.publications?.length > 0 && (!queryName || isSameResearcherName2(staleEntry.data.profile.name, queryName))) {
+              built = staleEntry.data;
+              usedStaleFallback = true;
+            } else if (verifiedSnap?.publications?.length > 0 && (!queryName || isSameResearcherName2(verifiedSnap.name, queryName))) {
+              built = {
+                profile: verifiedSnap,
+                source: "google-scholar-official"
+              };
+              usedStaleFallback = true;
+            }
+          }
           if (!built) return null;
           built.profile.publications = enrichAndPrewarmProfileCoAuthors(
             built.profile.publications || []
           );
-          dailyAnalysisCache.setProfile(built, {
-            requestedUserId: userId || resolvedId,
-            queryName
-          });
+          if (!usedStaleFallback) {
+            dailyAnalysisCache.setProfile(built, {
+              requestedUserId: userId || resolvedId,
+              queryName
+            });
+            const digest = buildWorksDigestFromProfile(built.profile);
+            if (digest) {
+              void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {
+              });
+            }
+          }
           profileCache.set(cacheKey, {
             timestamp: Date.now(),
             data: built
@@ -14572,11 +15073,6 @@ app.get("/api/scholar/analyze", async (req, res) => {
                 data: built
               }
             );
-          }
-          const digest = buildWorksDigestFromProfile(built.profile);
-          if (digest) {
-            void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {
-            });
           }
           return built;
         } finally {

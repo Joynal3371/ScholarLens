@@ -59,6 +59,7 @@ import {
 } from './src/server/registeredDepartments';
 import {
   DAILY_CACHE_TTL_MS,
+  DEPARTMENT_REFRESH_TTL_MS,
   DailyAnalysisCache,
 } from './src/server/dailyAnalysisCache';
 import {
@@ -7058,9 +7059,10 @@ export async function buildLiveResearcherProfile(
   };
 }
 
-// Persistent 24-hour daily analysis cache (profiles & department dashboards)
+// Persistent analysis cache (24h profiles, 1h registered department dashboards)
 const dailyAnalysisCache = new DailyAnalysisCache({
   ttlMs: DAILY_CACHE_TTL_MS,
+  departmentTtlMs: DEPARTMENT_REFRESH_TTL_MS,
   persistDebounceMs: 0,
 });
 const dailyCacheCleanupTimer = setInterval(() => {
@@ -10614,7 +10616,7 @@ app.get('/api/scholar/claim-status', async (req, res) => {
 const PROFILE_FRESH_TTL_MS = DAILY_CACHE_TTL_MS;
 const inFlightProfileResolves = new Map<
   string,
-  Promise<{ profile: ResearcherProfile; source: string } | null>
+  Promise<{ profile: ResearcherProfile; source: string; usedStaleFallback?: boolean } | null>
 >();
 const inFlightDepartmentDashboards = new Map<
   string,
@@ -10624,7 +10626,7 @@ const inFlightDepartmentDashboards = new Map<
 async function resolveCachedOrLiveScholarProfile(
   scholarUserId: string,
   forceRefresh: boolean = false
-): Promise<{ profile: ResearcherProfile; source: string } | null> {
+): Promise<{ profile: ResearcherProfile; source: string; usedStaleFallback?: boolean } | null> {
   const cleanId = scholarUserId.trim();
   if (!isValidScholarId(cleanId)) return null;
   const cacheKey = `${cleanId.toLowerCase()}::`;
@@ -10684,7 +10686,7 @@ async function resolveCachedOrLiveScholarProfile(
         }
       }
       profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
-      return built;
+      return { ...built, usedStaleFallback };
     } finally {
       inFlightProfileResolves.delete(inflightKey);
     }
@@ -10720,6 +10722,8 @@ async function buildLiveDepartmentDashboardPayload(
         const facultyList = department.faculty || [];
         const concurrency = 2;
         const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
+        let freshFacultyCount = 0;
+        let staleFallbackCount = 0;
         const snapshotsToSync: Array<{
           scholarUserId: string;
           name: string;
@@ -10739,10 +10743,20 @@ async function buildLiveDepartmentDashboardPayload(
                   fac.scholarUserId,
                   forceRefresh
                 );
+                let fellBack = Boolean(live?.usedStaleFallback);
                 if (!live?.profile && forceRefresh) {
-                  live = dailyAnalysisCache.getProfile(fac.scholarUserId)?.data || null;
+                  const staleProf = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+                  if (staleProf?.data) {
+                    live = staleProf.data;
+                    fellBack = true;
+                  }
                 }
                 if (live?.profile) {
+                  if (fellBack) {
+                    staleFallbackCount++;
+                  } else {
+                    freshFacultyCount++;
+                  }
                   const p = live.profile;
                   const resolved: ResearcherProfile = {
                     ...p,
@@ -10754,6 +10768,7 @@ async function buildLiveDepartmentDashboardPayload(
                   };
                   results[idx] = { record: fac, profile: resolved, syncedAt };
                   if (
+                    !fellBack &&
                     live.source === 'google-scholar-official' &&
                     (!fac.name || isSameResearcherName(p.name, fac.name))
                   ) {
@@ -10824,6 +10839,33 @@ async function buildLiveDepartmentDashboardPayload(
           results,
           null
         );
+        const existingCache = dailyAnalysisCache.getDepartmentWithStatus(
+          department.departmentId,
+          null,
+          department.ownerUid
+        );
+        const metadataChanged = Boolean(
+          existingCache &&
+            (existingCache.data.department.updatedAt !== department.updatedAt ||
+              existingCache.data.metrics.facultyCount !== aggregated.metrics.facultyCount)
+        );
+        const allFellBackToStale =
+          forceRefresh &&
+          facultyList.length > 0 &&
+          freshFacultyCount === 0 &&
+          staleFallbackCount > 0 &&
+          !metadataChanged;
+        if (allFellBackToStale) {
+          departmentRetryBackoff.set(
+            department.departmentId,
+            Date.now() + DEPARTMENT_RETRY_BACKOFF_MS
+          );
+          if (existingCache) {
+            return existingCache.data;
+          }
+          return aggregated;
+        }
+        departmentRetryBackoff.delete(department.departmentId);
         dailyAnalysisCache.setDepartment(department.departmentId, aggregated);
         return aggregated;
       } finally {
@@ -10840,10 +10882,22 @@ async function buildLiveDepartmentDashboardPayload(
   };
 }
 
-const DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 30 * 60 * 1000;
+const DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
+const DEPARTMENT_RETRY_BACKOFF_MS = 10 * 60 * 1000;
+const departmentRetryBackoff = new Map<string, number>();
 const inFlightDailyDepartmentSyncs = new Map<string, Promise<void>>();
 let dailyDepartmentSweepPromise: Promise<void> | null = null;
 let dailyDepartmentSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+function isDepartmentInRetryBackoff(departmentId: string): boolean {
+  const retryAt = departmentRetryBackoff.get(departmentId);
+  if (!retryAt) return false;
+  if (Date.now() >= retryAt) {
+    departmentRetryBackoff.delete(departmentId);
+    return false;
+  }
+  return true;
+}
 
 function isDepartmentCacheDueForDailyRefresh(dept: DepartmentSummary): boolean {
   const fresh = dailyAnalysisCache.getDepartment(
@@ -10851,13 +10905,15 @@ function isDepartmentCacheDueForDailyRefresh(dept: DepartmentSummary): boolean {
     null,
     dept.ownerUid
   );
-  if (!fresh) return true;
-  if (fresh.data.department.updatedAt !== dept.updatedAt) return true;
-  const cachedFacCount =
-    fresh.data.department.faculty?.length ?? fresh.data.metrics.facultyCount;
-  const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
-  if (cachedFacCount !== currentFacCount) return true;
-  return false;
+  if (fresh) {
+    if (fresh.data.department.updatedAt !== dept.updatedAt) return true;
+    const cachedFacCount =
+      fresh.data.department.faculty?.length ?? fresh.data.metrics.facultyCount;
+    const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
+    if (cachedFacCount !== currentFacCount) return true;
+    return false;
+  }
+  return !isDepartmentInRetryBackoff(dept.departmentId);
 }
 
 async function refreshRegisteredDepartmentById(
@@ -11110,6 +11166,7 @@ app.get('/api/departments', async (req, res) => {
         cacheExpiresAt: cachedStatus.expiresAt,
       };
     });
+    res.setHeader('Cache-Control', 'no-store');
     if (anyDue && process.env.NODE_ENV !== 'test') {
       void refreshDueRegisteredDepartments();
     }
@@ -11333,9 +11390,14 @@ app.get('/api/departments/:departmentId', async (req, res) => {
             sessionUser?.uid || null
           );
           if (viewerDashboard) {
-            if (viewerDashboard.isStale && process.env.NODE_ENV !== 'test') {
+            if (
+              viewerDashboard.isStale &&
+              !isDepartmentInRetryBackoff(departmentId) &&
+              process.env.NODE_ENV !== 'test'
+            ) {
               void refreshRegisteredDepartmentById(departmentId, true);
             }
+            res.setHeader('Cache-Control', 'no-store');
             res.setHeader(
               'X-ScholarLens-Cache',
               viewerDashboard.isStale ? 'STALE-REVALIDATING' : 'HIT'
@@ -11368,6 +11430,7 @@ app.get('/api/departments/:departmentId', async (req, res) => {
       viewerUid: sessionUser?.uid || null,
     });
     const storedMeta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);
+    res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-ScholarLens-Cache', 'MISS');
     res.setHeader(
       'X-Cache-Updated-At',
@@ -11378,7 +11441,7 @@ app.get('/api/departments/:departmentId', async (req, res) => {
     );
     res.setHeader(
       'X-Cache-Expires-At',
-      String(storedMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
+      String(storedMeta?.expiresAt || Date.now() + DEPARTMENT_REFRESH_TTL_MS)
     );
     res.json(dashboard);
   } catch (err) {
