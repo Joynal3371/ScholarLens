@@ -10614,6 +10614,7 @@ app.get('/api/scholar/claim-status', async (req, res) => {
 // ============================================================================
 
 const PROFILE_FRESH_TTL_MS = DAILY_CACHE_TTL_MS;
+const DEPARTMENT_PROFILE_MAX_AGE_MS = DEPARTMENT_REFRESH_TTL_MS;
 const inFlightProfileResolves = new Map<
   string,
   Promise<{ profile: ResearcherProfile; source: string; usedStaleFallback?: boolean } | null>
@@ -10622,22 +10623,31 @@ const inFlightDepartmentDashboards = new Map<
   string,
   Promise<DepartmentDashboardPayload>
 >();
+const departmentSyncProgress = new Map<
+  string,
+  { completedFaculty: number; totalFaculty: number; startedAt: number }
+>();
 
 async function resolveCachedOrLiveScholarProfile(
   scholarUserId: string,
-  forceRefresh: boolean = false
+  forceRefresh: boolean = false,
+  maxAgeMs?: number
 ): Promise<{ profile: ResearcherProfile; source: string; usedStaleFallback?: boolean } | null> {
   const cleanId = scholarUserId.trim();
   if (!isValidScholarId(cleanId)) return null;
   const cacheKey = `${cleanId.toLowerCase()}::`;
 
   if (!forceRefresh) {
-    const dailyCached = dailyAnalysisCache.getProfile(cleanId);
+    const dailyCached = dailyAnalysisCache.getProfile(cleanId, undefined, maxAgeMs);
     if (dailyCached) {
       return dailyCached.data;
     }
     const memCached = profileCache.get(cacheKey);
-    if (memCached && Date.now() - memCached.timestamp < PROFILE_FRESH_TTL_MS) {
+    const effectiveMemTtl =
+      typeof maxAgeMs === 'number' && maxAgeMs > 0
+        ? Math.min(PROFILE_FRESH_TTL_MS, maxAgeMs)
+        : PROFILE_FRESH_TTL_MS;
+    if (memCached && Date.now() - memCached.timestamp < effectiveMemTtl) {
       return memCached.data;
     }
   }
@@ -10698,12 +10708,25 @@ async function resolveCachedOrLiveScholarProfile(
 
 async function buildLiveDepartmentDashboardPayload(
   department: DepartmentSummary,
-  options?: { forceRefresh?: boolean; viewerUid?: string | null }
+  options?: {
+    forceRefresh?: boolean;
+    viewerUid?: string | null;
+    profileMaxAgeMs?: number;
+    skipDepartmentCache?: boolean;
+  }
 ): Promise<DepartmentDashboardPayload> {
   const forceRefresh = Boolean(options?.forceRefresh);
   const viewerUid = options?.viewerUid || null;
+  const profileMaxAgeMs =
+    typeof options?.profileMaxAgeMs === 'number' && options.profileMaxAgeMs > 0
+      ? options.profileMaxAgeMs
+      : undefined;
+  const skipDepartmentCache = Boolean(
+    options?.skipDepartmentCache || forceRefresh
+  );
+  const isRefreshPass = skipDepartmentCache || Boolean(profileMaxAgeMs);
 
-  if (!forceRefresh) {
+  if (!skipDepartmentCache) {
     const cachedDept = dailyAnalysisCache.getDepartment(
       department.departmentId,
       viewerUid,
@@ -10714,16 +10737,85 @@ async function buildLiveDepartmentDashboardPayload(
     }
   }
 
-  const inflightKey = `${department.departmentId}:${forceRefresh ? 'refresh' : 'normal'}`;
+  const inflightKey = `${department.departmentId}:${isRefreshPass ? 'refresh' : 'normal'}`;
   let buildPromise = inFlightDepartmentDashboards.get(inflightKey);
   if (!buildPromise) {
     buildPromise = (async () => {
       try {
         const facultyList = department.faculty || [];
-        const concurrency = 2;
+        const concurrency = 4;
         const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
+        const seedMeta = new Array<{
+          isFreshWithinMaxAge: boolean;
+          citations: number;
+          cachedAt: number;
+        }>(facultyList.length);
+
+        // Seed results from existing cache so progressive saves always include every faculty member.
+        for (let idx = 0; idx < facultyList.length; idx++) {
+          const fac = facultyList[idx];
+          const existing = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+          const freshForWindow =
+            !forceRefresh &&
+            Boolean(
+              dailyAnalysisCache.getProfile(
+                fac.scholarUserId,
+                undefined,
+                profileMaxAgeMs
+              )
+            );
+          if (existing?.data?.profile) {
+            const p = existing.data.profile;
+            results[idx] = {
+              record: fac,
+              profile: {
+                ...p,
+                avatarUrl:
+                  p.avatarUrl ||
+                  `/api/scholar/avatar?userId=${encodeURIComponent(
+                    p.scholarUserId
+                  )}&name=${encodeURIComponent(p.name)}`,
+              },
+              syncedAt: new Date(existing.cachedAt).toISOString(),
+            };
+            seedMeta[idx] = {
+              isFreshWithinMaxAge: freshForWindow,
+              citations: p.officialMetrics?.totalCitations || 0,
+              cachedAt: existing.cachedAt,
+            };
+          } else {
+            results[idx] = {
+              record: fac,
+              profile: null,
+              syncedAt: new Date().toISOString(),
+            };
+            seedMeta[idx] = {
+              isFreshWithinMaxAge: false,
+              citations: 0,
+              cachedAt: 0,
+            };
+          }
+        }
+
+        // Prioritize profiles that need refreshing first, then highest-cited faculty first
+        // so the most visible metrics update in the earliest batch.
+        const orderedIndices = facultyList
+          .map((_, idx) => idx)
+          .sort((a, b) => {
+            const ma = seedMeta[a];
+            const mb = seedMeta[b];
+            if (ma.isFreshWithinMaxAge !== mb.isFreshWithinMaxAge) {
+              return ma.isFreshWithinMaxAge ? 1 : -1;
+            }
+            if (mb.citations !== ma.citations) {
+              return mb.citations - ma.citations;
+            }
+            return ma.cachedAt - mb.cachedAt;
+          });
+
         let freshFacultyCount = 0;
         let staleFallbackCount = 0;
+        let completedFaculty = 0;
         const snapshotsToSync: Array<{
           scholarUserId: string;
           name: string;
@@ -10732,20 +10824,30 @@ async function buildLiveDepartmentDashboardPayload(
           scholarUrl?: string;
         }> = [];
 
-        for (let i = 0; i < facultyList.length; i += concurrency) {
-          const chunk = facultyList.slice(i, i + concurrency);
+        departmentSyncProgress.set(department.departmentId, {
+          completedFaculty: 0,
+          totalFaculty: facultyList.length,
+          startedAt: Date.now(),
+        });
+
+        for (let i = 0; i < orderedIndices.length; i += concurrency) {
+          const chunkIndices = orderedIndices.slice(i, i + concurrency);
+          let chunkUpdatedFresh = false;
           await Promise.all(
-            chunk.map(async (fac, offset) => {
-              const idx = i + offset;
+            chunkIndices.map(async (idx) => {
+              const fac = facultyList[idx];
               const syncedAt = new Date().toISOString();
               try {
                 let live = await resolveCachedOrLiveScholarProfile(
                   fac.scholarUserId,
-                  forceRefresh
+                  forceRefresh,
+                  profileMaxAgeMs
                 );
                 let fellBack = Boolean(live?.usedStaleFallback);
-                if (!live?.profile && forceRefresh) {
-                  const staleProf = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+                if (!live?.profile && isRefreshPass) {
+                  const staleProf = dailyAnalysisCache.getStaleProfile(
+                    fac.scholarUserId
+                  );
                   if (staleProf?.data) {
                     live = staleProf.data;
                     fellBack = true;
@@ -10756,6 +10858,7 @@ async function buildLiveDepartmentDashboardPayload(
                     staleFallbackCount++;
                   } else {
                     freshFacultyCount++;
+                    chunkUpdatedFresh = true;
                   }
                   const p = live.profile;
                   const resolved: ResearcherProfile = {
@@ -10786,14 +10889,38 @@ async function buildLiveDepartmentDashboardPayload(
                         )}&hl=en`,
                     });
                   }
-                  return;
                 }
               } catch {
                 // Graceful fallback if one faculty profile is temporarily unreachable
+              } finally {
+                completedFaculty++;
               }
-              results[idx] = { record: fac, profile: null, syncedAt };
             })
           );
+
+          departmentSyncProgress.set(department.departmentId, {
+            completedFaculty,
+            totalFaculty: facultyList.length,
+            startedAt:
+              departmentSyncProgress.get(department.departmentId)?.startedAt ||
+              Date.now(),
+          });
+
+          const isFinalChunk = i + concurrency >= orderedIndices.length;
+          if (!isFinalChunk && chunkUpdatedFresh) {
+            // Save partial progress immediately with expiresAt = now so updated faculty
+            // metrics persist across interruptions and appear live while still flagged stale.
+            const partialAggregated = aggregateDepartmentResearcherProfiles(
+              department,
+              results,
+              null
+            );
+            dailyAnalysisCache.setDepartment(
+              department.departmentId,
+              partialAggregated,
+              Date.now()
+            );
+          }
         }
 
         if (snapshotsToSync.length > 0) {
@@ -10802,8 +10929,43 @@ async function buildLiveDepartmentDashboardPayload(
             .catch(() => {});
         }
 
-        // Expand 2nd-hop Google Scholar colleague graph synchronously for top co-authors
-        // that lack scholarUserId, then apply newly discovered IDs before caching.
+        const aggregated = aggregateDepartmentResearcherProfiles(
+          department,
+          results,
+          null
+        );
+        const existingCache = dailyAnalysisCache.getDepartmentWithStatus(
+          department.departmentId,
+          null,
+          department.ownerUid
+        );
+        const metadataChanged = Boolean(
+          existingCache &&
+            (existingCache.data.department.updatedAt !== department.updatedAt ||
+              existingCache.data.metrics.facultyCount !==
+                aggregated.metrics.facultyCount)
+        );
+        const allFellBackToStale =
+          isRefreshPass &&
+          facultyList.length > 0 &&
+          freshFacultyCount === 0 &&
+          staleFallbackCount > 0 &&
+          !metadataChanged;
+        if (allFellBackToStale) {
+          departmentRetryBackoff.set(
+            department.departmentId,
+            Date.now() + DEPARTMENT_RETRY_BACKOFF_MS
+          );
+          if (existingCache) {
+            return existingCache.data;
+          }
+          return aggregated;
+        }
+        departmentRetryBackoff.delete(department.departmentId);
+        dailyAnalysisCache.setDepartment(department.departmentId, aggregated);
+
+        // Expand 2nd-hop colleague graph in the background so fresh department metrics
+        // are published immediately without waiting on extra graph scrapes.
         const seedCoAuthorCounts = new Map<string, number>();
         for (const r of results) {
           for (const pub of r.profile?.publications || []) {
@@ -10821,54 +10983,40 @@ async function buildLiveDepartmentDashboardPayload(
           .sort((a, b) => b[1] - a[1])
           .map(([id]) => id)
           .slice(0, 12);
-        if (topDeptCoAuthorSeeds.length > 0) {
-          await expandColleagueGraphFromSeedIds(topDeptCoAuthorSeeds, 12).catch(
-            () => 0
-          );
-          for (const r of results) {
-            if (r.profile?.publications) {
-              r.profile.publications = applyColleagueDirectoryToPublications(
-                r.profile.publications
+        if (topDeptCoAuthorSeeds.length > 0 && process.env.NODE_ENV !== 'test') {
+          void (async () => {
+            try {
+              const added = await expandColleagueGraphFromSeedIds(
+                topDeptCoAuthorSeeds,
+                12
               );
+              if (added > 0) {
+                for (const r of results) {
+                  if (r.profile?.publications) {
+                    r.profile.publications = applyColleagueDirectoryToPublications(
+                      r.profile.publications
+                    );
+                  }
+                }
+                const enrichedAggregated = aggregateDepartmentResearcherProfiles(
+                  department,
+                  results,
+                  null
+                );
+                dailyAnalysisCache.setDepartment(
+                  department.departmentId,
+                  enrichedAggregated
+                );
+              }
+            } catch {
+              // Non-blocking colleague enrichment
             }
-          }
+          })();
         }
 
-        const aggregated = aggregateDepartmentResearcherProfiles(
-          department,
-          results,
-          null
-        );
-        const existingCache = dailyAnalysisCache.getDepartmentWithStatus(
-          department.departmentId,
-          null,
-          department.ownerUid
-        );
-        const metadataChanged = Boolean(
-          existingCache &&
-            (existingCache.data.department.updatedAt !== department.updatedAt ||
-              existingCache.data.metrics.facultyCount !== aggregated.metrics.facultyCount)
-        );
-        const allFellBackToStale =
-          forceRefresh &&
-          facultyList.length > 0 &&
-          freshFacultyCount === 0 &&
-          staleFallbackCount > 0 &&
-          !metadataChanged;
-        if (allFellBackToStale) {
-          departmentRetryBackoff.set(
-            department.departmentId,
-            Date.now() + DEPARTMENT_RETRY_BACKOFF_MS
-          );
-          if (existingCache) {
-            return existingCache.data;
-          }
-          return aggregated;
-        }
-        departmentRetryBackoff.delete(department.departmentId);
-        dailyAnalysisCache.setDepartment(department.departmentId, aggregated);
         return aggregated;
       } finally {
+        departmentSyncProgress.delete(department.departmentId);
         inFlightDepartmentDashboards.delete(inflightKey);
       }
     })();
@@ -10882,8 +11030,8 @@ async function buildLiveDepartmentDashboardPayload(
   };
 }
 
-const DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
-const DEPARTMENT_RETRY_BACKOFF_MS = 10 * 60 * 1000;
+const DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+const DEPARTMENT_RETRY_BACKOFF_MS = 5 * 60 * 1000;
 const departmentRetryBackoff = new Map<string, number>();
 const inFlightDailyDepartmentSyncs = new Map<string, Promise<void>>();
 let dailyDepartmentSweepPromise: Promise<void> | null = null;
@@ -10918,7 +11066,8 @@ function isDepartmentCacheDueForDailyRefresh(dept: DepartmentSummary): boolean {
 
 async function refreshRegisteredDepartmentById(
   departmentOrId: string | DepartmentSummary,
-  forceFacultyRefresh: boolean = true
+  forceFacultyRefresh: boolean = false,
+  profileMaxAgeMs: number = DEPARTMENT_PROFILE_MAX_AGE_MS
 ): Promise<void> {
   const cleanId =
     typeof departmentOrId === 'string'
@@ -10940,6 +11089,8 @@ async function refreshRegisteredDepartmentById(
       if (!fullDept) return;
       await buildLiveDepartmentDashboardPayload(fullDept, {
         forceRefresh: forceFacultyRefresh,
+        profileMaxAgeMs,
+        skipDepartmentCache: true,
         viewerUid: null,
       });
     } catch (err) {
@@ -10971,7 +11122,11 @@ function refreshDueRegisteredDepartments(): Promise<void> {
       if (dueDepartments.length === 0) return;
 
       for (let i = 0; i < dueDepartments.length; i++) {
-        await refreshRegisteredDepartmentById(dueDepartments[i], true);
+        await refreshRegisteredDepartmentById(
+          dueDepartments[i],
+          false,
+          DEPARTMENT_PROFILE_MAX_AGE_MS
+        );
         if (i < dueDepartments.length - 1) {
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
@@ -11355,7 +11510,35 @@ app.post('/api/departments', async (req, res) => {
   }
 });
 
-// Retrieve & automatically aggregate latest Google Scholar data for a Department (instant 24-hour cache fast path with SWR)
+// Lightweight sync status endpoint for zero-delay background polling
+app.get('/api/departments/:departmentId/sync-status', (req, res) => {
+  const departmentId = String(req.params.departmentId || '').trim();
+  res.setHeader('Cache-Control', 'no-store');
+  if (!departmentId) {
+    res.status(400).json({ error: 'Department ID is required.' });
+    return;
+  }
+  const meta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);
+  const progress = departmentSyncProgress.get(departmentId);
+  const isSyncing = Boolean(
+    progress ||
+      inFlightDailyDepartmentSyncs.has(departmentId) ||
+      inFlightDepartmentDashboards.has(`${departmentId}:refresh`) ||
+      inFlightDepartmentDashboards.has(`${departmentId}:normal`)
+  );
+  res.json({
+    departmentId,
+    lastUpdatedAt: meta?.data.lastUpdatedAt || null,
+    cachedAt: meta?.cachedAt || null,
+    expiresAt: meta?.expiresAt || null,
+    isStale: meta ? meta.isStale : true,
+    isSyncing,
+    completedFaculty: progress?.completedFaculty ?? null,
+    totalFaculty: progress?.totalFaculty ?? null,
+  });
+});
+
+// Retrieve & automatically aggregate latest Google Scholar data for a Department (instant SWR fast path)
 app.get('/api/departments/:departmentId', async (req, res) => {
   try {
     const departmentId = String(req.params.departmentId || '').trim();
@@ -11395,7 +11578,11 @@ app.get('/api/departments/:departmentId', async (req, res) => {
               !isDepartmentInRetryBackoff(departmentId) &&
               process.env.NODE_ENV !== 'test'
             ) {
-              void refreshRegisteredDepartmentById(departmentId, true);
+              void refreshRegisteredDepartmentById(
+                departmentId,
+                false,
+                DEPARTMENT_PROFILE_MAX_AGE_MS
+              );
             }
             res.setHeader('Cache-Control', 'no-store');
             res.setHeader(

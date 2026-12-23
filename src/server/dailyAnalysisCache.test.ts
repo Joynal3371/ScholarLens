@@ -230,7 +230,7 @@ test('DailyAnalysisCache getStaleProfile retains expired verified profiles acros
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-test('DailyAnalysisCache enforces hourly departmentTtlMs independently of 24h profile ttlMs', () => {
+test('DailyAnalysisCache enforces departmentTtlMs independently of 24h profile ttlMs and supports maxAgeMs/expiresAtOverride', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholarlens-dept-ttl-'));
   const cacheFile = path.join(tmpDir, 'daily.json');
   let clock = Date.UTC(2026, 5, 1, 12, 0, 0);
@@ -245,7 +245,7 @@ test('DailyAnalysisCache enforces hourly departmentTtlMs independently of 24h pr
   initialCache.setDepartment('dept_hourly', makeDepartmentPayload('dept_hourly', 'owner_1', 1000));
   initialCache.setProfile(makeProfile('fac_1', 'Dr. One', 500), { requestedUserId: 'fac_1' });
 
-  const hourlyCache = new DailyAnalysisCache({
+  const deptCache = new DailyAnalysisCache({
     cacheFilePath: cacheFile,
     ttlMs: DAILY_CACHE_TTL_MS,
     departmentTtlMs: DEPARTMENT_REFRESH_TTL_MS,
@@ -253,17 +253,37 @@ test('DailyAnalysisCache enforces hourly departmentTtlMs independently of 24h pr
     persistDebounceMs: 0,
   });
 
-  // After 30 minutes: both department and profile are still fresh
-  clock += 30 * 60 * 1000;
-  assert.ok(hourlyCache.getDepartment('dept_hourly', null));
-  assert.equal(hourlyCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, false);
-  assert.ok(hourlyCache.getProfile('fac_1'));
+  // Before half TTL: both department and profile are fresh (including under maxAgeMs)
+  clock += Math.floor(DEPARTMENT_REFRESH_TTL_MS / 2);
+  assert.ok(deptCache.getDepartment('dept_hourly', null));
+  assert.equal(deptCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, false);
+  assert.ok(deptCache.getProfile('fac_1'));
+  assert.ok(deptCache.getProfile('fac_1', undefined, DEPARTMENT_REFRESH_TTL_MS));
 
-  // After 61 minutes: department is stale (due for hourly refresh), profile stays fresh for 24h
-  clock += 31 * 60 * 1000;
-  assert.equal(hourlyCache.getDepartment('dept_hourly', null), null);
-  assert.equal(hourlyCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, true);
-  assert.ok(hourlyCache.getProfile('fac_1'));
+  // Just past DEPARTMENT_REFRESH_TTL_MS: department is stale and maxAgeMs expires profile, while 24h profile stays fresh
+  clock += Math.floor(DEPARTMENT_REFRESH_TTL_MS / 2) + 1000;
+  assert.equal(deptCache.getDepartment('dept_hourly', null), null);
+  assert.equal(deptCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, true);
+  assert.equal(deptCache.getProfile('fac_1', undefined, DEPARTMENT_REFRESH_TTL_MS), null);
+  assert.ok(deptCache.getProfile('fac_1'));
+
+  // Progressive partial save with expiresAtOverride = clock keeps snapshot updated but marked stale until complete
+  deptCache.setDepartment(
+    'dept_hourly',
+    makeDepartmentPayload('dept_hourly', 'owner_1', 1250),
+    clock
+  );
+  const partialStatus = deptCache.getDepartmentWithStatus('dept_hourly', null);
+  assert.ok(partialStatus);
+  assert.equal(partialStatus.data.metrics.deduplicatedCitations, 1250);
+  assert.equal(partialStatus.isStale, true);
+
+  // Final save without override restores full DEPARTMENT_REFRESH_TTL_MS freshness
+  deptCache.setDepartment('dept_hourly', makeDepartmentPayload('dept_hourly', 'owner_1', 1400));
+  const finalStatus = deptCache.getDepartmentWithStatus('dept_hourly', null);
+  assert.ok(finalStatus);
+  assert.equal(finalStatus.data.metrics.deduplicatedCitations, 1400);
+  assert.equal(finalStatus.isStale, false);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

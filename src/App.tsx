@@ -574,10 +574,15 @@ export default function App() {
   };
 
   const activeDepartmentIdRef = useRef<string | null>(null);
+  const activeDepartmentUpdatedAtRef = useRef<string | null>(null);
+  const syncPollTokenRef = useRef<number>(0);
+
   useEffect(() => {
     activeDepartmentIdRef.current =
       activeDepartment?.department.departmentId || null;
-  }, [activeDepartment?.department.departmentId]);
+    activeDepartmentUpdatedAtRef.current =
+      activeDepartment?.lastUpdatedAt || null;
+  }, [activeDepartment?.department.departmentId, activeDepartment?.lastUpdatedAt]);
 
   const applyDepartmentPayload = useCallback(
     (
@@ -604,6 +609,8 @@ export default function App() {
       }
       setActiveDepartment(normalizedPayload);
       setActiveProfile(normalizedProfile);
+      activeDepartmentUpdatedAtRef.current =
+        normalizedPayload.lastUpdatedAt || null;
       if (options?.preserveViewState) {
         return;
       }
@@ -640,6 +647,160 @@ export default function App() {
     },
     []
   );
+
+  const pollDepartmentSyncUpdates = useCallback(
+    (departmentId: string, initialUpdatedAt: string | null) => {
+      const cleanId = departmentId.trim();
+      if (!cleanId) return;
+      const token = ++syncPollTokenRef.current;
+      let lastSeenUpdatedAt = initialUpdatedAt;
+
+      void (async () => {
+        const maxAttempts = 45; // ~3 minutes at 4s intervals
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          await new Promise((resolve) => window.setTimeout(resolve, 4000));
+          if (
+            syncPollTokenRef.current !== token ||
+            activeDepartmentIdRef.current !== cleanId
+          ) {
+            return;
+          }
+          try {
+            const statusRes = await fetch(
+              `/api/departments/${encodeURIComponent(cleanId)}/sync-status`,
+              { credentials: 'same-origin' }
+            );
+            if (!statusRes.ok) continue;
+            const status = (await statusRes.json()) as {
+              lastUpdatedAt: string | null;
+              expiresAt: number | null;
+              isStale: boolean;
+              isSyncing: boolean;
+            };
+            const hasNewerSnapshot =
+              Boolean(status.lastUpdatedAt) &&
+              status.lastUpdatedAt !== lastSeenUpdatedAt;
+            if (hasNewerSnapshot) {
+              const pollHeaders = await getAuthorizedHeaders(false);
+              const pollRes = await fetch(
+                `/api/departments/${encodeURIComponent(cleanId)}`,
+                { credentials: 'same-origin', headers: pollHeaders }
+              );
+              if (pollRes.ok) {
+                const pollCacheStatus = (
+                  pollRes.headers.get('X-ScholarLens-Cache') || ''
+                ).toUpperCase();
+                const pollExpiresAt = Number(
+                  pollRes.headers.get('X-Cache-Expires-At') || ''
+                );
+                const pollData =
+                  (await pollRes.json()) as DepartmentDashboardPayload;
+                if (
+                  pollData?.department &&
+                  pollData?.aggregatedProfile &&
+                  syncPollTokenRef.current === token &&
+                  activeDepartmentIdRef.current === cleanId
+                ) {
+                  const isStillStale =
+                    pollCacheStatus === 'STALE-REVALIDATING';
+                  const validExpires =
+                    !isStillStale &&
+                    Number.isFinite(pollExpiresAt) &&
+                    pollExpiresAt > Date.now()
+                      ? pollExpiresAt
+                      : undefined;
+                  lastSeenUpdatedAt = pollData.lastUpdatedAt;
+                  applyDepartmentPayload(pollData, {
+                    fromPopState: true,
+                    expiresAt: validExpires,
+                    skipClientCacheWrite: isStillStale,
+                    preserveViewState: true,
+                  });
+                }
+              }
+            }
+            if (!status.isStale && !status.isSyncing) {
+              return;
+            }
+          } catch {
+            // Ignore transient polling error
+          }
+        }
+      })();
+    },
+    [applyDepartmentPayload]
+  );
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const cleanId = activeDepartmentIdRef.current;
+      if (!cleanId) return;
+      void (async () => {
+        try {
+          const statusRes = await fetch(
+            `/api/departments/${encodeURIComponent(cleanId)}/sync-status`,
+            { credentials: 'same-origin' }
+          );
+          if (!statusRes.ok) return;
+          const status = (await statusRes.json()) as {
+            lastUpdatedAt: string | null;
+            isStale: boolean;
+            isSyncing: boolean;
+          };
+          const currentUpdatedAt = activeDepartmentUpdatedAtRef.current;
+          const serverHasNewer =
+            Boolean(status.lastUpdatedAt) &&
+            status.lastUpdatedAt !== currentUpdatedAt;
+          if (serverHasNewer) {
+            const headers = await getAuthorizedHeaders(false);
+            const res = await fetch(
+              `/api/departments/${encodeURIComponent(cleanId)}`,
+              { credentials: 'same-origin', headers }
+            );
+            if (!res.ok) return;
+            const cacheStatus = (
+              res.headers.get('X-ScholarLens-Cache') || ''
+            ).toUpperCase();
+            const expiresAtHeader = Number(
+              res.headers.get('X-Cache-Expires-At') || ''
+            );
+            const data = (await res.json()) as DepartmentDashboardPayload;
+            if (
+              data?.department &&
+              data?.aggregatedProfile &&
+              activeDepartmentIdRef.current === cleanId
+            ) {
+              const isStaleResp = cacheStatus === 'STALE-REVALIDATING';
+              applyDepartmentPayload(data, {
+                fromPopState: true,
+                skipClientCacheWrite: isStaleResp,
+                expiresAt:
+                  !isStaleResp &&
+                  Number.isFinite(expiresAtHeader) &&
+                  expiresAtHeader > Date.now()
+                    ? expiresAtHeader
+                    : undefined,
+                preserveViewState: true,
+              });
+            }
+          }
+          if (status.isStale || status.isSyncing) {
+            pollDepartmentSyncUpdates(
+              cleanId,
+              status.lastUpdatedAt || currentUpdatedAt
+            );
+          }
+        } catch {
+          // Silent visibility refresh check
+        }
+      })();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [applyDepartmentPayload, pollDepartmentSyncUpdates]);
 
   const fetchDepartmentFromServer = async (
     departmentId: string,
@@ -678,47 +839,49 @@ export default function App() {
         if (!options?.fromPopState) {
           setActivePage('overview');
         }
-        // Silently check the server if local copy is older than 1 minute so users see
-        // newly synced updates without any loading delay.
-        if (cachedMeta && Date.now() - cachedMeta.cachedAt > 60 * 1000) {
-          void (async () => {
-            try {
-              const headers = await getAuthorizedHeaders(false);
-              const bgRes = await fetch(
-                `/api/departments/${encodeURIComponent(cleanId)}`,
-                { credentials: 'same-origin', headers }
-              );
-              if (!bgRes.ok) return;
-              const bgCacheStatus = (
-                bgRes.headers.get('X-ScholarLens-Cache') || ''
-              ).toUpperCase();
-              const bgExpiresAt = Number(
-                bgRes.headers.get('X-Cache-Expires-At') || ''
-              );
-              const bgData = (await bgRes.json()) as DepartmentDashboardPayload;
-              if (!bgData?.department || !bgData?.aggregatedProfile) return;
-              const validExpires =
-                Number.isFinite(bgExpiresAt) && bgExpiresAt > Date.now()
-                  ? bgExpiresAt
-                  : undefined;
-              const serverIsNewer =
-                bgData.lastUpdatedAt !== cachedDepartment.lastUpdatedAt ||
-                bgData.isOwner !== cachedDepartment.isOwner;
-              if (bgCacheStatus !== 'STALE-REVALIDATING' && serverIsNewer) {
-                clientDailyCache.setDepartment(bgData, validExpires);
-                if (activeDepartmentIdRef.current === cleanId) {
-                  applyDepartmentPayload(bgData, {
-                    fromPopState: true,
-                    expiresAt: validExpires,
-                    preserveViewState: true,
-                  });
-                }
-              }
-            } catch {
-              // Silent background freshness check
+        // Always run a silent background check against the server with zero loading delay
+        // so progressive or newly completed Google Scholar updates swap in immediately.
+        void (async () => {
+          try {
+            const headers = await getAuthorizedHeaders(false);
+            const bgRes = await fetch(
+              `/api/departments/${encodeURIComponent(cleanId)}`,
+              { credentials: 'same-origin', headers }
+            );
+            if (!bgRes.ok) return;
+            const bgCacheStatus = (
+              bgRes.headers.get('X-ScholarLens-Cache') || ''
+            ).toUpperCase();
+            const isBgStale = bgCacheStatus === 'STALE-REVALIDATING';
+            const bgExpiresAt = Number(
+              bgRes.headers.get('X-Cache-Expires-At') || ''
+            );
+            const bgData = (await bgRes.json()) as DepartmentDashboardPayload;
+            if (!bgData?.department || !bgData?.aggregatedProfile) return;
+            const validExpires =
+              !isBgStale &&
+              Number.isFinite(bgExpiresAt) &&
+              bgExpiresAt > Date.now()
+                ? bgExpiresAt
+                : undefined;
+            const serverIsNewer =
+              bgData.lastUpdatedAt !== cachedDepartment.lastUpdatedAt ||
+              bgData.isOwner !== cachedDepartment.isOwner;
+            if (serverIsNewer && activeDepartmentIdRef.current === cleanId) {
+              applyDepartmentPayload(bgData, {
+                fromPopState: true,
+                expiresAt: validExpires,
+                skipClientCacheWrite: isBgStale,
+                preserveViewState: true,
+              });
             }
-          })();
-        }
+            if (isBgStale) {
+              pollDepartmentSyncUpdates(cleanId, bgData.lastUpdatedAt);
+            }
+          } catch {
+            // Silent background freshness check
+          }
+        })();
         return;
       }
     }
@@ -778,49 +941,10 @@ export default function App() {
         setActivePage('overview');
       }
       if (isStaleRevalidating) {
-        const prevUpdatedAt = (data as DepartmentDashboardPayload).lastUpdatedAt;
-        const pollDelays = [12000, 25000, 45000];
-        void (async () => {
-          for (const delayMs of pollDelays) {
-            await new Promise((resolve) => window.setTimeout(resolve, delayMs));
-            if (activeDepartmentIdRef.current !== cleanId) return;
-            try {
-              const pollHeaders = await getAuthorizedHeaders(false);
-              const pollRes = await fetch(
-                `/api/departments/${encodeURIComponent(cleanId)}`,
-                { credentials: 'same-origin', headers: pollHeaders }
-              );
-              if (!pollRes.ok) continue;
-              const pollStatus = (
-                pollRes.headers.get('X-ScholarLens-Cache') || ''
-              ).toUpperCase();
-              if (pollStatus === 'STALE-REVALIDATING') continue;
-              const pollExpiresAt = Number(
-                pollRes.headers.get('X-Cache-Expires-At') || ''
-              );
-              const pollData = (await pollRes.json()) as DepartmentDashboardPayload;
-              if (!pollData?.department || !pollData?.aggregatedProfile) continue;
-              const validExpires =
-                Number.isFinite(pollExpiresAt) && pollExpiresAt > Date.now()
-                  ? pollExpiresAt
-                  : undefined;
-              clientDailyCache.setDepartment(pollData, validExpires);
-              if (
-                activeDepartmentIdRef.current === cleanId &&
-                pollData.lastUpdatedAt !== prevUpdatedAt
-              ) {
-                applyDepartmentPayload(pollData, {
-                  fromPopState: true,
-                  expiresAt: validExpires,
-                  preserveViewState: true,
-                });
-              }
-              return;
-            } catch {
-              // Ignore transient polling error
-            }
-          }
-        })();
+        pollDepartmentSyncUpdates(
+          cleanId,
+          (data as DepartmentDashboardPayload).lastUpdatedAt
+        );
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;

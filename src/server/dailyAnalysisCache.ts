@@ -4,7 +4,7 @@ import type { ResearcherProfile } from '../utils/scholarAnalytics';
 import type { DepartmentDashboardPayload } from '../utils/departmentAnalytics';
 
 export const DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-export const DEPARTMENT_REFRESH_TTL_MS = 60 * 60 * 1000;
+export const DEPARTMENT_REFRESH_TTL_MS = 15 * 60 * 1000;
 export const STALE_DEPARTMENT_RETENTION_MS = 7 * DAILY_CACHE_TTL_MS;
 const CACHE_SCHEMA_VERSION = 4;
 const DEFAULT_MAX_PROFILES = 250;
@@ -239,7 +239,8 @@ export class DailyAnalysisCache {
 
   public getProfile(
     scholarUserId?: string,
-    queryName?: string
+    queryName?: string,
+    maxAgeMs?: number
   ): { data: CachedProfilePayload; cachedAt: number; expiresAt: number } | null {
     const currentNow = this.now();
     const cleanId = normalizeLookupKey(scholarUserId);
@@ -271,7 +272,12 @@ export class DailyAnalysisCache {
     const entry = this.profiles.get(targetKey);
     if (!entry) return null;
 
-    if (currentNow >= entry.expiresAt) {
+    const effectiveExpiresAt =
+      typeof maxAgeMs === 'number' && maxAgeMs > 0
+        ? Math.min(entry.expiresAt, entry.cachedAt + maxAgeMs)
+        : entry.expiresAt;
+
+    if (currentNow >= effectiveExpiresAt) {
       if (currentNow >= entry.cachedAt + STALE_DEPARTMENT_RETENTION_MS) {
         this.profiles.delete(targetKey);
         for (const [alias, meta] of this.nameAliases.entries()) {
@@ -287,7 +293,7 @@ export class DailyAnalysisCache {
     return {
       data: entry.data,
       cachedAt: entry.cachedAt,
-      expiresAt: entry.expiresAt,
+      expiresAt: effectiveExpiresAt,
     };
   }
 
@@ -489,11 +495,15 @@ export class DailyAnalysisCache {
 
   public setDepartment(
     departmentId: string,
-    payload: DepartmentDashboardPayload
+    payload: DepartmentDashboardPayload,
+    expiresAtOverride?: number
   ): { cachedAt: number; expiresAt: number } {
     const cleanId = String(departmentId || '').trim();
     const cachedAt = this.now();
-    const expiresAt = cachedAt + this.departmentTtlMs;
+    const expiresAt =
+      typeof expiresAtOverride === 'number'
+        ? expiresAtOverride
+        : cachedAt + this.departmentTtlMs;
     if (!cleanId) return { cachedAt, expiresAt };
 
     const viewerNeutralPayload: DepartmentDashboardPayload = {
