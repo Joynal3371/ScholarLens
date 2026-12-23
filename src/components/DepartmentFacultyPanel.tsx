@@ -212,193 +212,208 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
     <section
       aria-label="Department Faculty Roster"
       data-testid="department-faculty-panel"
-      className="surface-card rounded-2xl p-5 sm:p-6 space-y-4"
+      className="surface-card rounded-2xl overflow-hidden flex flex-col"
     >
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#E7E5DD]">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <Users className="w-4 h-4 text-[#1E3A8A] shrink-0" />
-          <h2 className="font-editorial text-base font-semibold text-[#0B1120]">
-            Faculty Members ({facultyAnalytics.length})
-          </h2>
-        </div>
+      {/* Fixed Top Section: Header + Owner Controls */}
+      <div className="px-5 sm:px-6 pt-5 sm:pt-6 shrink-0 space-y-4">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#E7E5DD]">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Users className="w-4 h-4 text-[#1E3A8A] shrink-0" />
+            <h2 className="font-editorial text-base font-semibold text-[#0B1120]">
+              Faculty Members ({facultyAnalytics.length})
+            </h2>
+          </div>
 
-        {isOwner && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenEditModal}
-              data-testid="edit-department-btn"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1120] bg-[#F3F1EB] hover:bg-[#E7E5DD] border border-[#E7E5DD] rounded-lg transition-colors cursor-pointer"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>Edit Department</span>
-            </button>
-
-            {!confirmDeleteDept ? (
+          {isOwner && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmDeleteDept(true)}
-                data-testid="delete-department-trigger-btn"
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#BE123C] bg-[#FFF1F2] hover:bg-[#FFE4E6] border border-[#FECDD3] rounded-lg transition-colors cursor-pointer"
+                onClick={onOpenEditModal}
+                data-testid="edit-department-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1120] bg-[#F3F1EB] hover:bg-[#E7E5DD] border border-[#E7E5DD] rounded-lg transition-colors cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete Department</span>
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Edit Department</span>
               </button>
-            ) : (
-              <div className="inline-flex items-center gap-1">
+
+              {!confirmDeleteDept ? (
                 <button
                   type="button"
-                  disabled={isDeletingDept}
-                  onClick={() => void handleDeleteDepartment()}
-                  data-testid="confirm-delete-department-btn"
-                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#BE123C] hover:bg-[#9F1239] rounded-lg cursor-pointer disabled:opacity-50"
+                  onClick={() => setConfirmDeleteDept(true)}
+                  data-testid="delete-department-trigger-btn"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#BE123C] bg-[#FFF1F2] hover:bg-[#FFE4E6] border border-[#FECDD3] rounded-lg transition-colors cursor-pointer"
                 >
-                  {isDeletingDept ? 'Deleting...' : 'Confirm Delete'}
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Department</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteDept(false)}
-                  className="px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-[#F3F1EB] rounded-lg cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
+              ) : (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={isDeletingDept}
+                    onClick={() => void handleDeleteDepartment()}
+                    data-testid="confirm-delete-department-btn"
+                    className="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#BE123C] hover:bg-[#9F1239] rounded-lg cursor-pointer disabled:opacity-50"
+                  >
+                    {isDeletingDept ? 'Deleting...' : 'Confirm Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteDept(false)}
+                    className="px-2 py-1.5 text-xs font-medium text-slate-600 hover:bg-[#F3F1EB] rounded-lg cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Owner Repeatable Add Faculty Rows with '+' button */}
+        {isOwner && (
+          <form
+            onSubmit={handleAddFaculty}
+            className="bg-[#F9F8F4] border border-[#E7E5DD] rounded-xl p-3.5 space-y-2.5"
+          >
+            <div className="space-y-2">
+              {facultyRows.map((row, index) => {
+                const isLast = index === facultyRows.length - 1;
+                return (
+                  <div
+                    key={row.id}
+                    data-testid={`inline-faculty-row-${index}`}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={row.scholarInput}
+                      onChange={(e) =>
+                        handleUpdateRow(row.id, 'scholarInput', e.target.value)
+                      }
+                      data-testid={
+                        index === 0
+                          ? 'inline-add-faculty-input'
+                          : `inline-add-faculty-input-${index}`
+                      }
+                      placeholder="Google Scholar Profile URL or ID"
+                      className="flex-1 px-3 py-2 text-xs font-mono text-[#0B1120] bg-white border border-[#E7E5DD] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
+                    />
+                    <input
+                      type="text"
+                      value={row.designation}
+                      onChange={(e) =>
+                        handleUpdateRow(row.id, 'designation', e.target.value)
+                      }
+                      data-testid={
+                        index === 0
+                          ? 'inline-add-faculty-designation'
+                          : `inline-add-faculty-designation-${index}`
+                      }
+                      placeholder="Designation (Optional)"
+                      className="sm:w-44 px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#E7E5DD] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
+                    />
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isLast && (
+                        <button
+                          type="button"
+                          onClick={handleAddBlankRow}
+                          data-testid="inline-add-faculty-row-btn"
+                          aria-label="Add another faculty input row"
+                          title="Add another faculty member row"
+                          className="w-8 h-8 inline-flex items-center justify-center text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      )}
+                      {facultyRows.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDraftRow(row.id)}
+                          data-testid={`inline-remove-faculty-row-${index}`}
+                          aria-label={`Remove row ${index + 1}`}
+                          className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-[#BE123C] hover:bg-[#FFF1F2] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end">
+              <button
+                type="submit"
+                disabled={isAdding || !hasAnyInput}
+                data-testid="inline-add-faculty-btn"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {isAdding ? (
+                  <>
+                    <RotateCcw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Updating Dashboard...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Add Faculty &amp; Update Dashboard</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-lg px-3 py-2"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
           </div>
         )}
       </div>
 
-      {/* Owner Repeatable Add Faculty Rows with '+' button */}
-      {isOwner && (
-        <form
-          onSubmit={handleAddFaculty}
-          className="bg-[#F9F8F4] border border-[#E7E5DD] rounded-xl p-3.5 space-y-2.5"
-        >
-          <div className="space-y-2">
-            {facultyRows.map((row, index) => {
-              const isLast = index === facultyRows.length - 1;
-              return (
-                <div
-                  key={row.id}
-                  data-testid={`inline-faculty-row-${index}`}
-                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    value={row.scholarInput}
-                    onChange={(e) =>
-                      handleUpdateRow(row.id, 'scholarInput', e.target.value)
-                    }
-                    data-testid={
-                      index === 0
-                        ? 'inline-add-faculty-input'
-                        : `inline-add-faculty-input-${index}`
-                    }
-                    placeholder="Google Scholar Profile URL or ID"
-                    className="flex-1 px-3 py-2 text-xs font-mono text-[#0B1120] bg-white border border-[#E7E5DD] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
-                  />
-                  <input
-                    type="text"
-                    value={row.designation}
-                    onChange={(e) =>
-                      handleUpdateRow(row.id, 'designation', e.target.value)
-                    }
-                    data-testid={
-                      index === 0
-                        ? 'inline-add-faculty-designation'
-                        : `inline-add-faculty-designation-${index}`
-                    }
-                    placeholder="Designation (Optional)"
-                    className="sm:w-44 px-3 py-2 text-xs text-[#0B1120] bg-white border border-[#E7E5DD] rounded-lg focus:outline-none focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15"
-                  />
-                  <div className="flex items-center gap-1 shrink-0">
-                    {isLast && (
-                      <button
-                        type="button"
-                        onClick={handleAddBlankRow}
-                        data-testid="inline-add-faculty-row-btn"
-                        aria-label="Add another faculty input row"
-                        title="Add another faculty member row"
-                        className="w-8 h-8 inline-flex items-center justify-center text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8] rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
-                    )}
-                    {facultyRows.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveDraftRow(row.id)}
-                        data-testid={`inline-remove-faculty-row-${index}`}
-                        aria-label={`Remove row ${index + 1}`}
-                        className="w-8 h-8 inline-flex items-center justify-center text-slate-400 hover:text-[#BE123C] hover:bg-[#FFF1F2] rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center justify-end">
-            <button
-              type="submit"
-              disabled={isAdding || !hasAnyInput}
-              data-testid="inline-add-faculty-btn"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B1120] hover:bg-[#1E3A8A] rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-50"
-            >
-              {isAdding ? (
-                <>
-                  <RotateCcw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Updating Dashboard...</span>
-                </>
-              ) : (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Add Faculty &amp; Update Dashboard</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-lg px-3 py-2"
-        >
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {/* Faculty Table */}
+      {/* Scrollable Faculty Table with Fixed Column Headers */}
       {facultyAnalytics.length === 0 ? (
-        <div className="py-6 text-center text-xs text-slate-500">
+        <div className="px-5 sm:px-6 py-8 text-center text-xs text-slate-500">
           No faculty members have been added yet.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+        <div className="overflow-auto max-h-[480px] sm:max-h-[540px] px-5 sm:px-6 pb-5 sm:pb-6 mt-1">
+          <table className="w-full text-left border-separate border-spacing-0">
             <thead>
-              <tr className="border-b border-[#E7E5DD] text-xs font-semibold text-slate-500">
-                <th className="py-2.5 pr-3">Faculty Member</th>
-                <th className="py-2.5 px-3 text-right">Publications</th>
-                <th className="py-2.5 px-3 text-right">Citations</th>
-                <th className="py-2.5 px-3 text-right">h-index</th>
-                <th className="py-2.5 px-3 text-right">i10-index</th>
-                <th className="py-2.5 pl-3 text-right">Actions</th>
+              <tr className="text-xs font-semibold text-slate-500">
+                <th className="sticky top-0 z-10 bg-white pt-3 pb-2.5 pr-3 border-b border-[#E7E5DD]">
+                  Faculty Member
+                </th>
+                <th className="sticky top-0 z-10 bg-white pt-3 pb-2.5 px-3 text-right border-b border-[#E7E5DD] whitespace-nowrap">
+                  Publications
+                </th>
+                <th className="sticky top-0 z-10 bg-white pt-3 pb-2.5 px-3 text-right border-b border-[#E7E5DD] whitespace-nowrap">
+                  Citations
+                </th>
+                <th className="sticky top-0 z-10 bg-white pt-3 pb-2.5 px-3 text-right border-b border-[#E7E5DD] whitespace-nowrap">
+                  h-index
+                </th>
+                <th className="sticky top-0 z-10 bg-white pt-3 pb-2.5 px-3 text-right border-b border-[#E7E5DD] whitespace-nowrap">
+                  i10-index
+                </th>
+                <th className="sticky top-0 z-10 bg-white pt-3 pb-2.5 pl-3 text-right border-b border-[#E7E5DD] whitespace-nowrap">
+                  Actions
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EBE9E1]">
+            <tbody>
               {facultyAnalytics.map((fac) => (
                 <tr
                   key={fac.scholarUserId}
                   data-testid={`faculty-row-${fac.scholarUserId}`}
-                  className="hover:bg-[#F9F8F4] transition-colors"
+                  className="hover:bg-[#F9F8F4] transition-colors [&>td]:border-b [&>td]:border-[#EBE9E1] last:[&>td]:border-b-0"
                 >
                   <td className="py-3 pr-3">
                     <div className="flex items-center gap-3 min-w-[200px]">
@@ -446,7 +461,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                         onClick={() =>
                           onInspectFacultyProfile(fac.name, fac.scholarUserId)
                         }
-                        className="px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8]/70 rounded-md transition-colors cursor-pointer"
+                        className="px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] bg-[#EFF4FF] hover:bg-[#E1ECFF] border border-[#C7D8F8]/70 rounded-md transition-colors cursor-pointer whitespace-nowrap"
                       >
                         View Profile
                       </button>
