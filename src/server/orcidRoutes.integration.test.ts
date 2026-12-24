@@ -151,6 +151,13 @@ test('Express ORCID OAuth 2.0 routes handle full authorization, callback, sessio
       return new Response(scholarHtml, { status: 200, headers: { 'Content-Type': 'text/html' } });
     }
 
+    if (url.includes('scholar.google.com/citations?')) {
+      return new Response('<html><body></body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+
     if (
       url.startsWith('https://api.openalex.org/') ||
       url.startsWith('https://api.ror.org/') ||

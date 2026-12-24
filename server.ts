@@ -1270,11 +1270,54 @@ function decodeHtmlEntities(str: string): string {
 
 let scholarCookieJar = '';
 let nextScholarDirectSlotAt = 0;
+let scholarDirectBlockedUntil = 0;
+let scholarRelayBlockedUntil = 0;
+let scholarConsecutiveRateLimits = 0;
+
+function isScholarRateLimited(): boolean {
+  return Date.now() < scholarDirectBlockedUntil;
+}
+
+function recordScholarRateLimit(retryAfterSeconds?: number): void {
+  scholarCookieJar = '';
+  scholarConsecutiveRateLimits = Math.min(scholarConsecutiveRateLimits + 1, 4);
+  const baseMs = 15 * 60 * 1000;
+  const scaledMs = Math.min(
+    60 * 60 * 1000,
+    baseMs * Math.pow(2, scholarConsecutiveRateLimits - 1)
+  );
+  const headerMs =
+    typeof retryAfterSeconds === 'number' &&
+    Number.isFinite(retryAfterSeconds) &&
+    retryAfterSeconds > 0
+      ? Math.min(60 * 60 * 1000, retryAfterSeconds * 1000)
+      : 0;
+  scholarDirectBlockedUntil = Math.max(
+    scholarDirectBlockedUntil,
+    Date.now() + Math.max(scaledMs, headerMs)
+  );
+}
+
+function clearScholarRateLimit(): void {
+  scholarConsecutiveRateLimits = 0;
+  scholarDirectBlockedUntil = 0;
+}
+
+function isScholarChallengeHtml(html: string): boolean {
+  if (!html) return false;
+  return (
+    html.includes('gs_captcha_f') ||
+    html.includes('/sorry/index') ||
+    /unusual traffic from your computer/i.test(html) ||
+    /automated queries/i.test(html)
+  );
+}
 
 async function acquireScholarDirectSlot(): Promise<void> {
   const now = Date.now();
   const waitMs = Math.max(0, nextScholarDirectSlotAt - now);
-  nextScholarDirectSlotAt = Math.max(now, nextScholarDirectSlotAt) + 350;
+  const jitterMs = Math.floor(Math.random() * 400);
+  nextScholarDirectSlotAt = Math.max(now, nextScholarDirectSlotAt) + 1800 + jitterMs;
   if (waitMs > 0) {
     await new Promise((r) => setTimeout(r, waitMs));
   }
@@ -1309,57 +1352,59 @@ async function fetchScholarPageHtml(
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
   ];
 
-  const maxDirectAttempts = allowRelayFallback ? 2 : 1;
-  // 1. Direct fetch with persistent session cookies & Chrome navigation headers
-  for (let attempt = 0; attempt < maxDirectAttempts; attempt++) {
+  // 1. Direct fetch with polite pacing, session cookies, and 429 circuit-breaker
+  if (!isScholarRateLimited()) {
     try {
       await acquireScholarDirectSlot();
-      const headers: Record<string, string> = {
-        'User-Agent': userAgents[attempt % userAgents.length],
-        'Accept-Language': 'en-US,en;q=0.9',
-        Accept:
-          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-        'Sec-Ch-Ua':
-          '"Google Chrome";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
-        'Sec-Ch-Ua-Mobile': '?0',
-        'Sec-Ch-Ua-Platform': '"Windows"',
-        'Sec-Fetch-Dest': 'document',
-        'Sec-Fetch-Mode': 'navigate',
-        'Sec-Fetch-Site': 'none',
-        'Sec-Fetch-User': '?1',
-        'Upgrade-Insecure-Requests': '1',
-      };
-      if (scholarCookieJar) {
-        headers.Cookie = scholarCookieJar;
-      }
+      if (!isScholarRateLimited()) {
+        const headers: Record<string, string> = {
+          'User-Agent': userAgents[0],
+          'Accept-Language': 'en-US,en;q=0.9',
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+          'Sec-Ch-Ua':
+            '"Google Chrome";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
+          'Sec-Ch-Ua-Mobile': '?0',
+          'Sec-Ch-Ua-Platform': '"Windows"',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'none',
+          'Sec-Fetch-User': '?1',
+          'Upgrade-Insecure-Requests': '1',
+        };
+        if (scholarCookieJar) {
+          headers.Cookie = scholarCookieJar;
+        }
 
-      const resp = await fetch(url, {
-        headers,
-        signal: AbortSignal.timeout(allowRelayFallback ? 4200 : 2200),
-      });
-      updateScholarCookies(resp);
-      if (resp.ok) {
-        const html = await resp.text();
-        if (
-          html.includes('gsc_prf_in') ||
-          html.includes('gsc_a_tr') ||
-          html.includes('gs_ai_chpr') ||
-          html.includes('gsc_uco_b')
-        ) {
-          return html;
+        const resp = await fetch(url, {
+          headers,
+          signal: AbortSignal.timeout(allowRelayFallback ? 4500 : 2200),
+        });
+        if (resp.status === 429 || resp.status === 503) {
+          const retryAfter = Number(resp.headers.get('retry-after') || '');
+          recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : undefined);
+        } else if (resp.ok) {
+          updateScholarCookies(resp);
+          const html = await resp.text();
+          if (isScholarChallengeHtml(html)) {
+            recordScholarRateLimit();
+          } else if (
+            html.includes('gsc_prf_in') ||
+            html.includes('gsc_a_tr') ||
+            html.includes('gs_ai_chpr') ||
+            html.includes('gsc_uco_b')
+          ) {
+            clearScholarRateLimit();
+            return html;
+          }
         }
       }
-      if (allowRelayFallback && (resp.status === 429 || resp.status === 503)) {
-        await new Promise((r) => setTimeout(r, 800));
-        continue;
-      }
-      break;
     } catch {
-      // Fall through to mirrors/relays below if enabled
+      // Fall through to relay fallback below if enabled
     }
   }
 
-  if (!allowRelayFallback) {
+  if (!allowRelayFallback || Date.now() < scholarRelayBlockedUntil) {
     return null;
   }
 
@@ -1382,6 +1427,7 @@ async function fetchScholarPageHtml(
   const isScholarHtmlValid = (pHtml: string) =>
     Boolean(
       pHtml &&
+        !isScholarChallengeHtml(pHtml) &&
         (pHtml.includes('gsc_prf_in') ||
           pHtml.includes('gsc_a_tr') ||
           pHtml.includes('gs_ai_chpr') ||
@@ -1393,7 +1439,7 @@ async function fetchScholarPageHtml(
       fallbackEndpoints.map(async (endpoint) => {
         const pResp = await fetch(endpoint.url, {
           headers: {
-            'User-Agent': userAgents[0],
+            'User-Agent': userAgents[1],
             'Accept-Language': 'en-US,en;q=0.9',
           },
           signal: AbortSignal.timeout(3400),
@@ -1409,7 +1455,8 @@ async function fetchScholarPageHtml(
     );
     if (relayHtml) return relayHtml;
   } catch {
-    // Both relays blocked or timed out
+    // Both relays blocked or challenged — cool down to avoid spamming
+    scholarRelayBlockedUntil = Date.now() + 10 * 60 * 1000;
   }
 
   return null;
@@ -10697,8 +10744,8 @@ async function resolveCachedOrLiveScholarProfile(
         if (digest) {
           void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {});
         }
+        profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
       }
-      profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
       return { ...built, usedStaleFallback };
     } finally {
       inFlightProfileResolves.delete(inflightKey);
@@ -10746,7 +10793,7 @@ async function buildLiveDepartmentDashboardPayload(
     buildPromise = (async () => {
       try {
         const facultyList = department.faculty || [];
-        const concurrency = 4;
+        const concurrency = 1;
         const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
         const seedMeta = new Array<{
           isFreshWithinMaxAge: boolean;
@@ -10835,7 +10882,6 @@ async function buildLiveDepartmentDashboardPayload(
 
         for (let i = 0; i < orderedIndices.length; i += concurrency) {
           const chunkIndices = orderedIndices.slice(i, i + concurrency);
-          let chunkUpdatedFresh = false;
           await Promise.all(
             chunkIndices.map(async (idx) => {
               const fac = facultyList[idx];
@@ -10861,7 +10907,6 @@ async function buildLiveDepartmentDashboardPayload(
                     staleFallbackCount++;
                   } else {
                     freshFacultyCount++;
-                    chunkUpdatedFresh = true;
                   }
                   const p = live.profile;
                   const resolved: ResearcherProfile = {
@@ -10910,33 +10955,22 @@ async function buildLiveDepartmentDashboardPayload(
           });
 
           const isFinalChunk = i + concurrency >= orderedIndices.length;
-          if (!isFinalChunk && chunkUpdatedFresh) {
-            // Save partial progress immediately with expiresAt = now so updated faculty
-            // metrics persist across interruptions and appear live while still flagged stale.
-            const partialAggregated = aggregateDepartmentResearcherProfiles(
-              department,
-              results,
-              null
-            );
-            dailyAnalysisCache.setDepartment(
-              department.departmentId,
-              partialAggregated,
-              Date.now()
-            );
+          if (!isFinalChunk) {
+            // Stop hammering remaining faculty immediately if Scholar rate-limits both direct and relay fetches
+            if (isScholarRateLimited() && Date.now() < scholarRelayBlockedUntil) {
+              for (let j = i + concurrency; j < orderedIndices.length; j++) {
+                if (results[orderedIndices[j]]?.profile) {
+                  staleFallbackCount++;
+                }
+                completedFaculty++;
+              }
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 600));
           }
         }
 
-        if (snapshotsToSync.length > 0) {
-          void getDepartmentStore()
-            .syncFacultySnapshots(department.departmentId, snapshotsToSync)
-            .catch(() => {});
-        }
-
-        const aggregated = aggregateDepartmentResearcherProfiles(
-          department,
-          results,
-          null
-        );
+        const batchSyncedAt = new Date().toISOString();
         const existingCache = dailyAnalysisCache.getDepartmentWithStatus(
           department.departmentId,
           null,
@@ -10946,52 +10980,51 @@ async function buildLiveDepartmentDashboardPayload(
           existingCache &&
             (existingCache.data.department.updatedAt !== department.updatedAt ||
               existingCache.data.metrics.facultyCount !==
-                aggregated.metrics.facultyCount)
+                results.filter((r) => r?.profile).length)
         );
         const allFellBackToStale =
           isRefreshPass &&
           facultyList.length > 0 &&
           freshFacultyCount === 0 &&
-          staleFallbackCount > 0 &&
           !metadataChanged;
         if (allFellBackToStale) {
-          departmentRetryBackoff.set(
-            department.departmentId,
-            Date.now() + DEPARTMENT_RETRY_BACKOFF_MS
-          );
+          const prevBackoff = departmentRetryBackoff.get(department.departmentId) || 0;
+          const baseBackoff =
+            scholarDirectBlockedUntil > Date.now()
+              ? Math.max(DEPARTMENT_RETRY_BACKOFF_MS, scholarDirectBlockedUntil - Date.now())
+              : DEPARTMENT_RETRY_BACKOFF_MS;
+          const nextRetryAt = Math.max(prevBackoff, Date.now() + baseBackoff);
+          departmentRetryBackoff.set(department.departmentId, nextRetryAt);
           if (existingCache) {
             return existingCache.data;
           }
-          return aggregated;
+          return aggregateDepartmentResearcherProfiles(department, results, null);
         }
-        departmentRetryBackoff.delete(department.departmentId);
-        dailyAnalysisCache.setDepartment(department.departmentId, aggregated);
 
-        // Expand 2nd-hop colleague graph in the background so fresh department metrics
-        // are published immediately without waiting on extra graph scrapes.
-        const seedCoAuthorCounts = new Map<string, number>();
-        for (const r of results) {
-          for (const pub of r.profile?.publications || []) {
-            for (const ca of pub.coAuthors || []) {
-              if (ca.scholarUserId && isValidScholarId(ca.scholarUserId)) {
-                seedCoAuthorCounts.set(
-                  ca.scholarUserId,
-                  (seedCoAuthorCounts.get(ca.scholarUserId) || 0) + 1
-                );
+        // Lightly enrich up to 4 top missing co-authors before committing the single atomic snapshot
+        if (process.env.NODE_ENV !== 'test' && !isScholarRateLimited()) {
+          const seedCoAuthorCounts = new Map<string, number>();
+          for (const r of results) {
+            for (const pub of r.profile?.publications || []) {
+              for (const ca of pub.coAuthors || []) {
+                if (ca.scholarUserId && isValidScholarId(ca.scholarUserId)) {
+                  seedCoAuthorCounts.set(
+                    ca.scholarUserId,
+                    (seedCoAuthorCounts.get(ca.scholarUserId) || 0) + 1
+                  );
+                }
               }
             }
           }
-        }
-        const topDeptCoAuthorSeeds = [...seedCoAuthorCounts.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .map(([id]) => id)
-          .slice(0, 12);
-        if (topDeptCoAuthorSeeds.length > 0 && process.env.NODE_ENV !== 'test') {
-          void (async () => {
+          const topDeptCoAuthorSeeds = [...seedCoAuthorCounts.entries()]
+            .sort((a, b) => b[1] - a[1])
+            .map(([id]) => id)
+            .slice(0, 4);
+          if (topDeptCoAuthorSeeds.length > 0) {
             try {
               const added = await expandColleagueGraphFromSeedIds(
                 topDeptCoAuthorSeeds,
-                12
+                4
               );
               if (added > 0) {
                 for (const r of results) {
@@ -11001,21 +11034,32 @@ async function buildLiveDepartmentDashboardPayload(
                     );
                   }
                 }
-                const enrichedAggregated = aggregateDepartmentResearcherProfiles(
-                  department,
-                  results,
-                  null
-                );
-                dailyAnalysisCache.setDepartment(
-                  department.departmentId,
-                  enrichedAggregated
-                );
               }
             } catch {
               // Non-blocking colleague enrichment
             }
-          })();
+          }
         }
+
+        if (snapshotsToSync.length > 0) {
+          void getDepartmentStore()
+            .syncFacultySnapshots(department.departmentId, snapshotsToSync)
+            .catch(() => {});
+        }
+
+        // Stamp every faculty entry with the single atomic batch timestamp so the entire dashboard moves together
+        for (const r of results) {
+          if (r) r.syncedAt = batchSyncedAt;
+        }
+        const aggregated = aggregateDepartmentResearcherProfiles(
+          department,
+          results,
+          null
+        );
+        aggregated.lastUpdatedAt = batchSyncedAt;
+
+        departmentRetryBackoff.delete(department.departmentId);
+        dailyAnalysisCache.setDepartment(department.departmentId, aggregated);
 
         return aggregated;
       } finally {
@@ -11033,8 +11077,8 @@ async function buildLiveDepartmentDashboardPayload(
   };
 }
 
-const DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
-const DEPARTMENT_RETRY_BACKOFF_MS = 5 * 60 * 1000;
+const DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
+const DEPARTMENT_RETRY_BACKOFF_MS = 15 * 60 * 1000;
 const departmentRetryBackoff = new Map<string, number>();
 const inFlightDailyDepartmentSyncs = new Map<string, Promise<void>>();
 let dailyDepartmentSweepPromise: Promise<void> | null = null;
@@ -11529,15 +11573,24 @@ app.get('/api/departments/:departmentId/sync-status', (req, res) => {
       inFlightDepartmentDashboards.has(`${departmentId}:refresh`) ||
       inFlightDepartmentDashboards.has(`${departmentId}:normal`)
   );
+  const retryAt = departmentRetryBackoff.get(departmentId) || null;
+  const activeRetryAt =
+    retryAt && retryAt > Date.now()
+      ? retryAt
+      : isScholarRateLimited()
+      ? scholarDirectBlockedUntil
+      : null;
   res.json({
     departmentId,
     lastUpdatedAt: meta?.data.lastUpdatedAt || null,
-    cachedAt: meta?.cachedAt || null,
-    expiresAt: meta?.expiresAt || null,
+    cachedAt: meta?.cachedAt ?? null,
+    expiresAt: meta ? meta.expiresAt : null,
     isStale: meta ? meta.isStale : true,
     isSyncing,
     completedFaculty: progress?.completedFaculty ?? null,
     totalFaculty: progress?.totalFaculty ?? null,
+    nextRetryAt: activeRetryAt,
+    rateLimited: isScholarRateLimited(),
   });
 });
 

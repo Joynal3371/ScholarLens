@@ -245,6 +245,7 @@ test('DailyAnalysisCache enforces departmentTtlMs independently of 24h profile t
   initialCache.setDepartment('dept_hourly', makeDepartmentPayload('dept_hourly', 'owner_1', 1000));
   initialCache.setProfile(makeProfile('fac_1', 'Dr. One', 500), { requestedUserId: 'fac_1' });
 
+  assert.equal(DEPARTMENT_REFRESH_TTL_MS, 2 * 60 * 60 * 1000);
   const deptCache = new DailyAnalysisCache({
     cacheFilePath: cacheFile,
     ttlMs: DAILY_CACHE_TTL_MS,

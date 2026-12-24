@@ -676,6 +676,8 @@ export default function App() {
               expiresAt: number | null;
               isStale: boolean;
               isSyncing: boolean;
+              nextRetryAt?: number | null;
+              rateLimited?: boolean;
             };
             const hasNewerSnapshot =
               Boolean(status.lastUpdatedAt) &&
@@ -722,6 +724,13 @@ export default function App() {
             if (!status.isStale && !status.isSyncing) {
               return;
             }
+            if (
+              !status.isSyncing &&
+              status.nextRetryAt &&
+              status.nextRetryAt > Date.now()
+            ) {
+              return;
+            }
           } catch {
             // Ignore transient polling error
           }
@@ -732,7 +741,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
+    const checkActiveDepartmentFreshness = () => {
       if (document.visibilityState !== 'visible') return;
       const cleanId = activeDepartmentIdRef.current;
       if (!cleanId) return;
@@ -747,6 +756,7 @@ export default function App() {
             lastUpdatedAt: string | null;
             isStale: boolean;
             isSyncing: boolean;
+            nextRetryAt?: number | null;
           };
           const currentUpdatedAt = activeDepartmentUpdatedAtRef.current;
           const serverHasNewer =
@@ -785,7 +795,12 @@ export default function App() {
               });
             }
           }
-          if (status.isStale || status.isSyncing) {
+          const inCooldown = Boolean(
+            !status.isSyncing &&
+              status.nextRetryAt &&
+              status.nextRetryAt > Date.now()
+          );
+          if ((status.isStale || status.isSyncing) && !inCooldown) {
             pollDepartmentSyncUpdates(
               cleanId,
               status.lastUpdatedAt || currentUpdatedAt
@@ -796,9 +811,17 @@ export default function App() {
         }
       })();
     };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('visibilitychange', checkActiveDepartmentFreshness);
+    const intervalId = window.setInterval(
+      checkActiveDepartmentFreshness,
+      5 * 60 * 1000
+    );
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener(
+        'visibilitychange',
+        checkActiveDepartmentFreshness
+      );
+      window.clearInterval(intervalId);
     };
   }, [applyDepartmentPayload, pollDepartmentSyncUpdates]);
 
