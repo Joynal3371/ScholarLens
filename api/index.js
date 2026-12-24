@@ -1,7 +1,7 @@
 // server.ts
 import express from "express";
-import path5 from "path";
-import fs5 from "fs";
+import path6 from "path";
+import fs6 from "fs";
 import crypto3 from "crypto";
 import dotenv from "dotenv";
 
@@ -3958,6 +3958,291 @@ var DailyAnalysisCache = class {
   }
 };
 
+// src/server/adaptiveRateController.ts
+import fs4 from "fs";
+import path4 from "path";
+var CONSISTENT_BROWSER_PROFILES = [
+  {
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    secChUa: '"Google Chrome";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
+    secChUaMobile: "?0",
+    secChUaPlatform: '"Windows"',
+    acceptLanguage: "en-US,en;q=0.9"
+  },
+  {
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    secChUa: '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+    secChUaMobile: "?0",
+    secChUaPlatform: '"macOS"',
+    acceptLanguage: "en-US,en;q=0.9,en-GB;q=0.8"
+  },
+  {
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    secChUa: '"Google Chrome";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
+    secChUaMobile: "?0",
+    secChUaPlatform: '"Linux"',
+    acceptLanguage: "en-US,en;q=0.9"
+  },
+  {
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:126.0) Gecko/20100101 Firefox/126.0",
+    acceptLanguage: "en-US,en;q=0.8"
+  }
+];
+var DEFAULT_SCHOLAR_DIRECT_PROFILE = {
+  minDelayMs: 1500,
+  baseDelayMs: 2e3,
+  maxDelayMs: 15e3,
+  baseCooldownMs: 15 * 60 * 1e3,
+  maxCooldownMs: 60 * 60 * 1e3,
+  successStreakToSpeedUp: 3,
+  slowLatencyThresholdMs: 3200,
+  transientErrorsToCooldown: 4,
+  jitterRatio: 0.35
+};
+var DEFAULT_SCHOLAR_RELAY_PROFILE = {
+  minDelayMs: 1200,
+  baseDelayMs: 1800,
+  maxDelayMs: 12e3,
+  baseCooldownMs: 10 * 60 * 1e3,
+  maxCooldownMs: 45 * 60 * 1e3,
+  successStreakToSpeedUp: 3,
+  slowLatencyThresholdMs: 3800,
+  transientErrorsToCooldown: 3,
+  jitterRatio: 0.35
+};
+var AdaptiveRateController = class {
+  constructor(options) {
+    this.consecutiveBlocks = 0;
+    this.consecutiveSuccesses = 0;
+    this.consecutiveTransientErrors = 0;
+    this.blockedUntil = 0;
+    this.latencyEmaMs = 0;
+    this.headerProfileIndex = 0;
+    this.nextSlotAt = 0;
+    this.probeInFlight = false;
+    this.lastUpdatedAt = 0;
+    this.profile = options.profile;
+    this.now = options.now || (() => Date.now());
+    this.random = options.random || (() => Math.random());
+    this.onStateChange = options.onStateChange;
+    this.currentDelayMs = options.profile.baseDelayMs;
+    this.lastUpdatedAt = this.now();
+  }
+  getState() {
+    const currentNow = this.now();
+    if (this.blockedUntil <= 0) return "closed";
+    if (currentNow < this.blockedUntil) return "open";
+    return "half-open";
+  }
+  isBlocked() {
+    return this.getState() === "open";
+  }
+  getBlockedUntil() {
+    return this.isBlocked() ? this.blockedUntil : 0;
+  }
+  getCurrentDelayMs() {
+    return this.currentDelayMs;
+  }
+  getSnapshot() {
+    return {
+      state: this.getState(),
+      currentDelayMs: this.currentDelayMs,
+      consecutiveBlocks: this.consecutiveBlocks,
+      consecutiveSuccesses: this.consecutiveSuccesses,
+      consecutiveTransientErrors: this.consecutiveTransientErrors,
+      blockedUntil: this.blockedUntil,
+      latencyEmaMs: Math.round(this.latencyEmaMs),
+      headerProfileIndex: this.headerProfileIndex,
+      lastUpdatedAt: this.lastUpdatedAt
+    };
+  }
+  hydrate(raw) {
+    if (!raw || typeof raw !== "object") return;
+    if (typeof raw.currentDelayMs === "number" && Number.isFinite(raw.currentDelayMs) && raw.currentDelayMs >= this.profile.minDelayMs) {
+      this.currentDelayMs = Math.min(this.profile.maxDelayMs, Math.round(raw.currentDelayMs));
+    }
+    if (typeof raw.consecutiveBlocks === "number" && raw.consecutiveBlocks >= 0) {
+      this.consecutiveBlocks = Math.min(10, Math.floor(raw.consecutiveBlocks));
+    }
+    if (typeof raw.blockedUntil === "number" && Number.isFinite(raw.blockedUntil)) {
+      this.blockedUntil = raw.blockedUntil > this.now() - this.profile.maxCooldownMs ? Math.max(0, raw.blockedUntil) : 0;
+    }
+    if (typeof raw.latencyEmaMs === "number" && raw.latencyEmaMs >= 0) {
+      this.latencyEmaMs = raw.latencyEmaMs;
+    }
+    if (typeof raw.headerProfileIndex === "number" && raw.headerProfileIndex >= 0) {
+      this.headerProfileIndex = Math.floor(raw.headerProfileIndex) % CONSISTENT_BROWSER_PROFILES.length;
+    }
+  }
+  getBrowserHeaders() {
+    const bp = CONSISTENT_BROWSER_PROFILES[this.headerProfileIndex % CONSISTENT_BROWSER_PROFILES.length];
+    const headers = {
+      "User-Agent": bp.userAgent,
+      "Accept-Language": bp.acceptLanguage,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+      "Sec-Fetch-Dest": "document",
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Site": "none",
+      "Sec-Fetch-User": "?1",
+      "Upgrade-Insecure-Requests": "1"
+    };
+    if (bp.secChUa) headers["Sec-Ch-Ua"] = bp.secChUa;
+    if (bp.secChUaMobile) headers["Sec-Ch-Ua-Mobile"] = bp.secChUaMobile;
+    if (bp.secChUaPlatform) headers["Sec-Ch-Ua-Platform"] = bp.secChUaPlatform;
+    return headers;
+  }
+  emitChange() {
+    this.lastUpdatedAt = this.now();
+    this.onStateChange?.(this.getSnapshot());
+  }
+  /**
+   * Reserves the next request slot. Returns false if the circuit is open or
+   * another half-open canary probe is already running.
+   */
+  async tryAcquireSlot() {
+    const state = this.getState();
+    if (state === "open") {
+      return { allowed: false, isCanary: false };
+    }
+    if (state === "half-open") {
+      if (this.probeInFlight) {
+        return { allowed: false, isCanary: false };
+      }
+      this.probeInFlight = true;
+      return { allowed: true, isCanary: true };
+    }
+    const currentNow = this.now();
+    const waitMs = Math.max(0, this.nextSlotAt - currentNow);
+    const jitterMs = Math.floor(
+      this.random() * this.currentDelayMs * this.profile.jitterRatio
+    );
+    this.nextSlotAt = Math.max(currentNow, this.nextSlotAt) + this.currentDelayMs + jitterMs;
+    if (waitMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+    if (this.isBlocked()) {
+      return { allowed: false, isCanary: false };
+    }
+    return { allowed: true, isCanary: false };
+  }
+  releaseCanary() {
+    this.probeInFlight = false;
+  }
+  recordSuccess(latencyMs) {
+    const wasBlockedOrRecovering = this.blockedUntil > 0 || this.consecutiveBlocks > 0;
+    this.probeInFlight = false;
+    this.blockedUntil = 0;
+    this.consecutiveBlocks = 0;
+    this.consecutiveTransientErrors = 0;
+    this.consecutiveSuccesses++;
+    const safeLatency = Math.max(0, latencyMs);
+    this.latencyEmaMs = this.latencyEmaMs <= 0 ? safeLatency : this.latencyEmaMs * 0.7 + safeLatency * 0.3;
+    if (this.latencyEmaMs > this.profile.slowLatencyThresholdMs && safeLatency > this.profile.slowLatencyThresholdMs) {
+      this.currentDelayMs = Math.min(
+        this.profile.maxDelayMs,
+        Math.round(this.currentDelayMs * 1.25)
+      );
+      this.consecutiveSuccesses = 0;
+    } else if (this.consecutiveSuccesses >= this.profile.successStreakToSpeedUp) {
+      this.currentDelayMs = Math.max(
+        this.profile.minDelayMs,
+        this.currentDelayMs - 200
+      );
+      this.consecutiveSuccesses = 0;
+    }
+    if (wasBlockedOrRecovering) {
+      this.emitChange();
+    } else {
+      this.lastUpdatedAt = this.now();
+    }
+  }
+  recordRateLimit(retryAfterSeconds) {
+    this.probeInFlight = false;
+    this.consecutiveSuccesses = 0;
+    this.consecutiveTransientErrors = 0;
+    this.consecutiveBlocks = Math.min(this.consecutiveBlocks + 1, 6);
+    this.currentDelayMs = Math.min(
+      this.profile.maxDelayMs,
+      Math.max(this.profile.baseDelayMs, Math.round(this.currentDelayMs * 2))
+    );
+    this.headerProfileIndex = (this.headerProfileIndex + 1) % CONSISTENT_BROWSER_PROFILES.length;
+    const scaledCooldownMs = Math.min(
+      this.profile.maxCooldownMs,
+      this.profile.baseCooldownMs * Math.pow(2, this.consecutiveBlocks - 1)
+    );
+    const headerMs = typeof retryAfterSeconds === "number" && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? Math.min(this.profile.maxCooldownMs, retryAfterSeconds * 1e3) : 0;
+    const jitterCooldownMs = Math.floor(this.random() * 60 * 1e3);
+    const targetBlockedUntil = this.now() + Math.max(scaledCooldownMs, headerMs) + jitterCooldownMs;
+    this.blockedUntil = Math.max(this.blockedUntil, targetBlockedUntil);
+    this.emitChange();
+  }
+  recordTransientError() {
+    this.probeInFlight = false;
+    this.consecutiveSuccesses = 0;
+    this.consecutiveTransientErrors++;
+    this.currentDelayMs = Math.min(
+      this.profile.maxDelayMs,
+      Math.round(this.currentDelayMs * 1.4)
+    );
+    if (this.consecutiveTransientErrors >= this.profile.transientErrorsToCooldown) {
+      this.consecutiveTransientErrors = 0;
+      const cooldownMs = Math.min(
+        this.profile.maxCooldownMs,
+        Math.max(5 * 60 * 1e3, Math.round(this.profile.baseCooldownMs / 2))
+      );
+      this.blockedUntil = Math.max(this.blockedUntil, this.now() + cooldownMs);
+      this.emitChange();
+      return;
+    }
+    this.lastUpdatedAt = this.now();
+  }
+  /**
+   * Computes an adaptive department refresh window within [minMs, maxMs] (default 1h-3h):
+   * faster when upstream is healthy and automatically wider when under pressure.
+   */
+  getAdaptiveRefreshWindowMs(minMs = 60 * 60 * 1e3, baseMs = 2 * 60 * 60 * 1e3, maxMs = 3 * 60 * 60 * 1e3) {
+    if (this.isBlocked() || this.consecutiveBlocks > 0) {
+      return maxMs;
+    }
+    const pressureRatio = (this.currentDelayMs - this.profile.minDelayMs) / Math.max(1, this.profile.maxDelayMs - this.profile.minDelayMs);
+    if (pressureRatio >= 0.4) {
+      return Math.min(maxMs, Math.round(baseMs + (maxMs - baseMs) * Math.min(1, pressureRatio)));
+    }
+    if (this.latencyEmaMs > 0 && this.latencyEmaMs < 1200 && this.currentDelayMs <= this.profile.baseDelayMs) {
+      return Math.max(minMs, Math.round((minMs + baseMs) / 2));
+    }
+    return baseMs;
+  }
+};
+var AdaptiveRateStateStore = class {
+  constructor(filePath) {
+    this.filePath = filePath || path4.join(process.cwd(), "src/data/adaptiveRateState.json");
+  }
+  load() {
+    try {
+      if (!fs4.existsSync(this.filePath)) return {};
+      const raw = fs4.readFileSync(this.filePath, "utf8");
+      if (!raw.trim()) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  save(state) {
+    try {
+      const dir = path4.dirname(this.filePath);
+      if (!fs4.existsSync(dir)) {
+        fs4.mkdirSync(dir, { recursive: true });
+      }
+      const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+      fs4.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
+      fs4.renameSync(tmp, this.filePath);
+    } catch {
+    }
+  }
+};
+
 // src/server/openAlexDisambiguation.ts
 var AFFIL_STOPWORDS = /* @__PURE__ */ new Set([
   "dept",
@@ -5939,8 +6224,8 @@ function detectFirstAuthorFromGsText(authorsText, targetName, isSameNameFn) {
 }
 
 // src/server/scimagoIndex.ts
-import fs4 from "fs";
-import path4 from "path";
+import fs5 from "fs";
+import path5 from "path";
 var COUNTRY_SUFFIX_REGEX = /\s*\((?:switzerland|united kingdom|uk|united states|usa|netherlands|the netherlands|germany|france|japan|china|india|singapore|brazil|italy|spain|canada|australia|south korea|korea|poland|russia|russian federation|iran|turkey|malaysia|indonesia|taiwan|sweden|norway|denmark|belgium|austria|czech republic|romania|greece|portugal|mexico|egypt|saudi arabia|pakistan|bangladesh|hong kong|new zealand|ireland|finland|hungary|ukraine|serbia|croatia|bulgaria|slovakia|slovenia|lithuania|estonia|latvia|south africa|nigeria|argentina|chile|colombia|peru|ecuador|cambridge|bristol|london|oxford|basingstoke|bingley|new york|moscow|basel|berlin|tokyo|beijing|paris|amsterdam|banja luka)\)\s*$/i;
 var EXACT_ABBREVIATION_EXPANSIONS = {
   "nat commun": "nature communications",
@@ -6064,19 +6349,19 @@ var ScimagoSjrIndex = class {
     if (this.loaded) return;
     this.loaded = true;
     const candidatePaths = [
-      path4.resolve(process.cwd(), "src/data/scimagoSjrIndex.tsv"),
-      path4.resolve(process.cwd(), "data/scimagoSjrIndex.tsv")
+      path5.resolve(process.cwd(), "src/data/scimagoSjrIndex.tsv"),
+      path5.resolve(process.cwd(), "data/scimagoSjrIndex.tsv")
     ];
     let filePath = "";
     for (const p of candidatePaths) {
-      if (fs4.existsSync(p)) {
+      if (fs5.existsSync(p)) {
         filePath = p;
         break;
       }
     }
     if (!filePath) return;
     try {
-      const content = fs4.readFileSync(filePath, "utf8");
+      const content = fs5.readFileSync(filePath, "utf8");
       const lines = content.split(/\r?\n/);
       for (const line of lines) {
         if (!line || line.startsWith("#")) continue;
@@ -6932,43 +7217,36 @@ function decodeHtmlEntities(str) {
   return str.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code))).trim();
 }
 var scholarCookieJar = "";
-var nextScholarDirectSlotAt = 0;
-var scholarDirectBlockedUntil = 0;
-var scholarRelayBlockedUntil = 0;
-var scholarConsecutiveRateLimits = 0;
-function isScholarRateLimited() {
-  return Date.now() < scholarDirectBlockedUntil;
+var adaptiveRateStateStore = new AdaptiveRateStateStore();
+var persistedAdaptiveRateState = process.env.NODE_ENV === "test" ? {} : adaptiveRateStateStore.load();
+var persistAdaptiveRateState = () => {
+};
+var scholarDirectController = new AdaptiveRateController({
+  profile: DEFAULT_SCHOLAR_DIRECT_PROFILE,
+  onStateChange: () => persistAdaptiveRateState()
+});
+var scholarRelayController = new AdaptiveRateController({
+  profile: DEFAULT_SCHOLAR_RELAY_PROFILE,
+  onStateChange: () => persistAdaptiveRateState()
+});
+persistAdaptiveRateState = () => {
+  if (process.env.NODE_ENV === "test") return;
+  adaptiveRateStateStore.save({
+    scholarDirect: scholarDirectController.getSnapshot(),
+    scholarRelay: scholarRelayController.getSnapshot()
+  });
+};
+if (process.env.NODE_ENV !== "test") {
+  scholarDirectController.hydrate(persistedAdaptiveRateState.scholarDirect);
+  scholarRelayController.hydrate(persistedAdaptiveRateState.scholarRelay);
 }
 function recordScholarRateLimit(retryAfterSeconds) {
   scholarCookieJar = "";
-  scholarConsecutiveRateLimits = Math.min(scholarConsecutiveRateLimits + 1, 4);
-  const baseMs = 15 * 60 * 1e3;
-  const scaledMs = Math.min(
-    60 * 60 * 1e3,
-    baseMs * Math.pow(2, scholarConsecutiveRateLimits - 1)
-  );
-  const headerMs = typeof retryAfterSeconds === "number" && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? Math.min(60 * 60 * 1e3, retryAfterSeconds * 1e3) : 0;
-  scholarDirectBlockedUntil = Math.max(
-    scholarDirectBlockedUntil,
-    Date.now() + Math.max(scaledMs, headerMs)
-  );
-}
-function clearScholarRateLimit() {
-  scholarConsecutiveRateLimits = 0;
-  scholarDirectBlockedUntil = 0;
+  scholarDirectController.recordRateLimit(retryAfterSeconds);
 }
 function isScholarChallengeHtml(html) {
   if (!html) return false;
   return html.includes("gs_captcha_f") || html.includes("/sorry/index") || /unusual traffic from your computer/i.test(html) || /automated queries/i.test(html);
-}
-async function acquireScholarDirectSlot() {
-  const now = Date.now();
-  const waitMs = Math.max(0, nextScholarDirectSlotAt - now);
-  const jitterMs = Math.floor(Math.random() * 400);
-  nextScholarDirectSlotAt = Math.max(now, nextScholarDirectSlotAt) + 1800 + jitterMs;
-  if (waitMs > 0) {
-    await new Promise((r) => setTimeout(r, waitMs));
-  }
 }
 function updateScholarCookies(resp) {
   try {
@@ -6982,52 +7260,49 @@ function updateScholarCookies(resp) {
   }
 }
 async function fetchScholarPageHtml(url, allowRelayFallback = true) {
-  const userAgents = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-  ];
-  if (!isScholarRateLimited()) {
+  const directSlot = await scholarDirectController.tryAcquireSlot();
+  if (directSlot.allowed) {
+    let settled = false;
+    const reqStart = Date.now();
     try {
-      await acquireScholarDirectSlot();
-      if (!isScholarRateLimited()) {
-        const headers = {
-          "User-Agent": userAgents[0],
-          "Accept-Language": "en-US,en;q=0.9",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-          "Sec-Ch-Ua": '"Google Chrome";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
-          "Sec-Ch-Ua-Mobile": "?0",
-          "Sec-Ch-Ua-Platform": '"Windows"',
-          "Sec-Fetch-Dest": "document",
-          "Sec-Fetch-Mode": "navigate",
-          "Sec-Fetch-Site": "none",
-          "Sec-Fetch-User": "?1",
-          "Upgrade-Insecure-Requests": "1"
-        };
-        if (scholarCookieJar) {
-          headers.Cookie = scholarCookieJar;
-        }
-        const resp = await fetch(url, {
-          headers,
-          signal: AbortSignal.timeout(allowRelayFallback ? 4500 : 2200)
-        });
-        if (resp.status === 429 || resp.status === 503) {
-          const retryAfter = Number(resp.headers.get("retry-after") || "");
-          recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : void 0);
-        } else if (resp.ok) {
-          updateScholarCookies(resp);
-          const html = await resp.text();
-          if (isScholarChallengeHtml(html)) {
-            recordScholarRateLimit();
-          } else if (html.includes("gsc_prf_in") || html.includes("gsc_a_tr") || html.includes("gs_ai_chpr") || html.includes("gsc_uco_b")) {
-            clearScholarRateLimit();
-            return html;
-          }
+      const headers = scholarDirectController.getBrowserHeaders();
+      if (scholarCookieJar) {
+        headers.Cookie = scholarCookieJar;
+      }
+      const resp = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(allowRelayFallback ? 4500 : 2200)
+      });
+      if (resp.status === 429 || resp.status === 503) {
+        const retryAfter = Number(resp.headers.get("retry-after") || "");
+        settled = true;
+        recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : void 0);
+      } else if (resp.ok) {
+        updateScholarCookies(resp);
+        const html = await resp.text();
+        if (isScholarChallengeHtml(html)) {
+          settled = true;
+          recordScholarRateLimit();
+        } else if (html.includes("gsc_prf_in") || html.includes("gsc_a_tr") || html.includes("gs_ai_chpr") || html.includes("gsc_uco_b")) {
+          settled = true;
+          scholarDirectController.recordSuccess(Date.now() - reqStart);
+          return html;
         }
       }
     } catch {
+      settled = true;
+      scholarDirectController.recordTransientError();
+    } finally {
+      if (!settled && directSlot.isCanary) {
+        scholarDirectController.releaseCanary();
+      }
     }
   }
-  if (!allowRelayFallback || Date.now() < scholarRelayBlockedUntil) {
+  if (!allowRelayFallback) {
+    return null;
+  }
+  const relaySlot = await scholarRelayController.tryAcquireSlot();
+  if (!relaySlot.allowed) {
     return null;
   }
   const fallbackEndpoints = [
@@ -7047,14 +7322,18 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
   const isScholarHtmlValid = (pHtml) => Boolean(
     pHtml && !isScholarChallengeHtml(pHtml) && (pHtml.includes("gsc_prf_in") || pHtml.includes("gsc_a_tr") || pHtml.includes("gs_ai_chpr") || pHtml.includes("gsc_uco_b"))
   );
+  const relayHeadersFull = scholarRelayController.getBrowserHeaders();
+  const relayHeaders = {
+    "User-Agent": relayHeadersFull["User-Agent"],
+    "Accept-Language": relayHeadersFull["Accept-Language"]
+  };
+  let relaySettled = false;
+  const relayStart = Date.now();
   try {
     const relayHtml = await Promise.any(
       fallbackEndpoints.map(async (endpoint) => {
         const pResp = await fetch(endpoint.url, {
-          headers: {
-            "User-Agent": userAgents[1],
-            "Accept-Language": "en-US,en;q=0.9"
-          },
+          headers: relayHeaders,
           signal: AbortSignal.timeout(3400)
         });
         if (!pResp.ok) throw new Error("relay status");
@@ -7063,9 +7342,18 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
         return pHtml;
       })
     );
-    if (relayHtml) return relayHtml;
+    if (relayHtml) {
+      relaySettled = true;
+      scholarRelayController.recordSuccess(Date.now() - relayStart);
+      return relayHtml;
+    }
   } catch {
-    scholarRelayBlockedUntil = Date.now() + 10 * 60 * 1e3;
+    relaySettled = true;
+    scholarRelayController.recordRateLimit();
+  } finally {
+    if (!relaySettled && relaySlot.isCanary) {
+      scholarRelayController.releaseCanary();
+    }
   }
   return null;
 }
@@ -7582,20 +7870,38 @@ async function fetchScholarCitationDetail(scholarUrl) {
   if (!scholarUrl || !scholarUrl.includes("view_op=view_citation")) {
     return null;
   }
+  const directSlot = await scholarDirectController.tryAcquireSlot();
+  if (!directSlot.allowed) {
+    return null;
+  }
+  let settled = false;
+  const reqStart = Date.now();
   try {
-    await acquireScholarDirectSlot();
+    const headers = scholarDirectController.getBrowserHeaders();
+    if (scholarCookieJar) {
+      headers.Cookie = scholarCookieJar;
+    }
     const resp = await fetch(scholarUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-        ...scholarCookieJar ? { Cookie: scholarCookieJar } : {}
-      },
+      headers,
       signal: AbortSignal.timeout(2600)
     });
+    if (resp.status === 429 || resp.status === 503) {
+      const retryAfter = Number(resp.headers.get("retry-after") || "");
+      settled = true;
+      recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : void 0);
+      return null;
+    }
     updateScholarCookies(resp);
     if (!resp.ok) return null;
     const html = await resp.text();
+    if (isScholarChallengeHtml(html)) {
+      settled = true;
+      recordScholarRateLimit();
+      return null;
+    }
     if (!html.includes("gsc_oci_field")) return null;
+    settled = true;
+    scholarDirectController.recordSuccess(Date.now() - reqStart);
     const fields = [
       ...html.matchAll(
         /<div class="gsc_oci_field">([\s\S]*?)<\/div>\s*<div class="gsc_oci_value">([\s\S]*?)<\/div>/gi
@@ -7620,7 +7926,13 @@ async function fetchScholarCitationDetail(scholarUrl) {
     if (!authorsText && !venue && !year) return null;
     return { authorsText, venue, year };
   } catch {
+    settled = true;
+    scholarDirectController.recordTransientError();
     return null;
+  } finally {
+    if (!settled && directSlot.isCanary) {
+      scholarDirectController.releaseCanary();
+    }
   }
 }
 function tokenizeTitle(title) {
@@ -8412,9 +8724,9 @@ var verifiedScholarCacheMap = null;
 function getVerifiedScholarSnapshots() {
   if (verifiedScholarCacheMap !== null) return verifiedScholarCacheMap;
   try {
-    const filePath = path5.join(process.cwd(), "src/data/verifiedScholarCache.json");
-    if (fs5.existsSync(filePath)) {
-      const parsed = JSON.parse(fs5.readFileSync(filePath, "utf8"));
+    const filePath = path6.join(process.cwd(), "src/data/verifiedScholarCache.json");
+    if (fs6.existsSync(filePath)) {
+      const parsed = JSON.parse(fs6.readFileSync(filePath, "utf8"));
       if (parsed && typeof parsed === "object") {
         verifiedScholarCacheMap = parsed;
         return verifiedScholarCacheMap;
@@ -11305,7 +11617,7 @@ var coAuthorPortraitDirectory = /* @__PURE__ */ new Map();
 var runtimeRegisteredColleagueKeys = /* @__PURE__ */ new Set();
 var crawledColleaguesAt = /* @__PURE__ */ new Map();
 var inflightColleagueCrawls = /* @__PURE__ */ new Set();
-var SCHOLAR_COLLEAGUES_CACHE_FILE = path5.resolve(
+var SCHOLAR_COLLEAGUES_CACHE_FILE = path6.resolve(
   process.cwd(),
   "src/data/scholarColleaguesCache.json"
 );
@@ -11316,14 +11628,14 @@ function schedulePersistScholarColleagues() {
   colleaguePersistTimer = setTimeout(() => {
     colleaguePersistTimer = null;
     try {
-      const dir = path5.dirname(SCHOLAR_COLLEAGUES_CACHE_FILE);
-      if (!fs5.existsSync(dir)) {
-        fs5.mkdirSync(dir, { recursive: true });
+      const dir = path6.dirname(SCHOLAR_COLLEAGUES_CACHE_FILE);
+      if (!fs6.existsSync(dir)) {
+        fs6.mkdirSync(dir, { recursive: true });
       }
       const snapshot = scholarColleagueList.slice(-4e3);
       const tmp = `${SCHOLAR_COLLEAGUES_CACHE_FILE}.${process.pid}.${Date.now()}.tmp`;
-      fs5.writeFileSync(tmp, JSON.stringify({ colleagues: snapshot }), "utf8");
-      fs5.renameSync(tmp, SCHOLAR_COLLEAGUES_CACHE_FILE);
+      fs6.writeFileSync(tmp, JSON.stringify({ colleagues: snapshot }), "utf8");
+      fs6.renameSync(tmp, SCHOLAR_COLLEAGUES_CACHE_FILE);
     } catch {
     }
   }, 500);
@@ -11370,8 +11682,8 @@ function registerScholarColleague(name, userId, hasCustomPhoto = true, persist =
 }
 function hydrateColleagueDirectoryAtStartup() {
   try {
-    if (fs5.existsSync(SCHOLAR_COLLEAGUES_CACHE_FILE)) {
-      const raw = fs5.readFileSync(SCHOLAR_COLLEAGUES_CACHE_FILE, "utf8");
+    if (fs6.existsSync(SCHOLAR_COLLEAGUES_CACHE_FILE)) {
+      const raw = fs6.readFileSync(SCHOLAR_COLLEAGUES_CACHE_FILE, "utf8");
       const parsed = JSON.parse(raw);
       for (const item of parsed?.colleagues || []) {
         if (item?.u && item?.n && isValidScholarId(item.u)) {
@@ -12485,11 +12797,11 @@ function enrichAndPrewarmProfileCoAuthors(publications) {
   }, 10);
   return enriched;
 }
-var SCHOLAR_CLAIMS_FILE = path5.resolve(process.cwd(), "src/data/scholarClaims.json");
+var SCHOLAR_CLAIMS_FILE = path6.resolve(process.cwd(), "src/data/scholarClaims.json");
 var scholarClaimsData = { claims: {}, users: {} };
 try {
-  if (fs5.existsSync(SCHOLAR_CLAIMS_FILE)) {
-    const raw = fs5.readFileSync(SCHOLAR_CLAIMS_FILE, "utf-8");
+  if (fs6.existsSync(SCHOLAR_CLAIMS_FILE)) {
+    const raw = fs6.readFileSync(SCHOLAR_CLAIMS_FILE, "utf-8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
       scholarClaimsData.claims = parsed.claims || {};
@@ -12503,7 +12815,7 @@ try {
 function persistScholarClaimsToDisk() {
   try {
     if (process.env.VERCEL || process.env.READ_ONLY_FS === "true") return;
-    fs5.writeFileSync(
+    fs6.writeFileSync(
       SCHOLAR_CLAIMS_FILE,
       JSON.stringify(scholarClaimsData, null, 2),
       "utf-8"
@@ -12561,7 +12873,7 @@ function getOrcidStore() {
   }
   return _orcidStore;
 }
-var SOCIAL_STORE_FILE = path5.resolve(process.cwd(), "src/data/scholarSocial.json");
+var SOCIAL_STORE_FILE = path6.resolve(process.cwd(), "src/data/scholarSocial.json");
 var _socialStore = null;
 function getSocialStore() {
   if (!_socialStore) {
@@ -12582,7 +12894,7 @@ function getSocialStore() {
   }
   return _socialStore;
 }
-var DEPARTMENTS_STORE_FILE = path5.resolve(process.cwd(), "src/data/departmentsStore.json");
+var DEPARTMENTS_STORE_FILE = path6.resolve(process.cwd(), "src/data/departmentsStore.json");
 var _departmentStore = null;
 var _preRegisteredDeptsPromise = null;
 function getDepartmentStore() {
@@ -14206,7 +14518,7 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
           });
           const isFinalChunk = i + concurrency >= orderedIndices.length;
           if (!isFinalChunk) {
-            if (isScholarRateLimited() && Date.now() < scholarRelayBlockedUntil) {
+            if (scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
               for (let j = i + concurrency; j < orderedIndices.length; j++) {
                 if (results[orderedIndices[j]]?.profile) {
                   staleFallbackCount++;
@@ -14230,7 +14542,8 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
         const allFellBackToStale = isRefreshPass && facultyList.length > 0 && freshFacultyCount === 0 && !metadataChanged;
         if (allFellBackToStale) {
           const prevBackoff = departmentRetryBackoff.get(department.departmentId) || 0;
-          const baseBackoff = scholarDirectBlockedUntil > Date.now() ? Math.max(DEPARTMENT_RETRY_BACKOFF_MS, scholarDirectBlockedUntil - Date.now()) : DEPARTMENT_RETRY_BACKOFF_MS;
+          const directBlockedUntil = scholarDirectController.getBlockedUntil();
+          const baseBackoff = directBlockedUntil > Date.now() ? Math.max(DEPARTMENT_RETRY_BACKOFF_MS, directBlockedUntil - Date.now()) : DEPARTMENT_RETRY_BACKOFF_MS;
           const nextRetryAt = Math.max(prevBackoff, Date.now() + baseBackoff);
           departmentRetryBackoff.set(department.departmentId, nextRetryAt);
           if (existingCache) {
@@ -14238,7 +14551,7 @@ async function buildLiveDepartmentDashboardPayload(department, options) {
           }
           return aggregateDepartmentResearcherProfiles(department, results, null);
         }
-        if (process.env.NODE_ENV !== "test" && !isScholarRateLimited()) {
+        if (process.env.NODE_ENV !== "test" && !scholarDirectController.isBlocked()) {
           const seedCoAuthorCounts = /* @__PURE__ */ new Map();
           for (const r of results) {
             for (const pub of r.profile?.publications || []) {
@@ -14317,19 +14630,27 @@ function isDepartmentInRetryBackoff(departmentId) {
   return true;
 }
 function isDepartmentCacheDueForDailyRefresh(dept) {
-  const fresh = dailyAnalysisCache.getDepartment(
+  const cached = dailyAnalysisCache.getDepartmentWithStatus(
     dept.departmentId,
     null,
     dept.ownerUid
   );
-  if (fresh) {
-    if (fresh.data.department.updatedAt !== dept.updatedAt) return true;
-    const cachedFacCount = fresh.data.department.faculty?.length ?? fresh.data.metrics.facultyCount;
-    const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
-    if (cachedFacCount !== currentFacCount) return true;
-    return false;
+  if (!cached) {
+    return !isDepartmentInRetryBackoff(dept.departmentId);
   }
-  return !isDepartmentInRetryBackoff(dept.departmentId);
+  if (cached.data.department.updatedAt !== dept.updatedAt) return true;
+  const cachedFacCount = cached.data.department.faculty?.length ?? cached.data.metrics.facultyCount;
+  const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
+  if (cachedFacCount !== currentFacCount) return true;
+  const adaptiveWindowMs = scholarDirectController.getAdaptiveRefreshWindowMs(
+    60 * 60 * 1e3,
+    DEPARTMENT_REFRESH_TTL_MS,
+    3 * 60 * 60 * 1e3
+  );
+  if (Date.now() - cached.cachedAt >= adaptiveWindowMs) {
+    return !isDepartmentInRetryBackoff(dept.departmentId);
+  }
+  return false;
 }
 async function refreshRegisteredDepartmentById(departmentOrId, forceFacultyRefresh = false, profileMaxAgeMs = DEPARTMENT_PROFILE_MAX_AGE_MS) {
   const cleanId = typeof departmentOrId === "string" ? departmentOrId.trim() : String(departmentOrId.departmentId || "").trim();
@@ -14681,8 +15002,10 @@ app.get("/api/departments/:departmentId/sync-status", (req, res) => {
   const isSyncing = Boolean(
     progress || inFlightDailyDepartmentSyncs.has(departmentId) || inFlightDepartmentDashboards.has(`${departmentId}:refresh`) || inFlightDepartmentDashboards.has(`${departmentId}:normal`)
   );
+  const directBlockedUntil = scholarDirectController.getBlockedUntil();
+  const isRateLimited = scholarDirectController.isBlocked();
   const retryAt = departmentRetryBackoff.get(departmentId) || null;
-  const activeRetryAt = retryAt && retryAt > Date.now() ? retryAt : isScholarRateLimited() ? scholarDirectBlockedUntil : null;
+  const activeRetryAt = retryAt && retryAt > Date.now() ? retryAt : isRateLimited ? directBlockedUntil : null;
   res.json({
     departmentId,
     lastUpdatedAt: meta?.data.lastUpdatedAt || null,
@@ -14693,7 +15016,12 @@ app.get("/api/departments/:departmentId/sync-status", (req, res) => {
     completedFaculty: progress?.completedFaculty ?? null,
     totalFaculty: progress?.totalFaculty ?? null,
     nextRetryAt: activeRetryAt,
-    rateLimited: isScholarRateLimited()
+    rateLimited: isRateLimited,
+    adaptiveRefreshWindowMs: scholarDirectController.getAdaptiveRefreshWindowMs(
+      60 * 60 * 1e3,
+      DEPARTMENT_REFRESH_TTL_MS,
+      3 * 60 * 60 * 1e3
+    )
   });
 });
 app.get("/api/departments/:departmentId", async (req, res) => {
@@ -15371,10 +15699,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path5.join(process.cwd(), "dist");
+    const distPath = path6.join(process.cwd(), "dist");
     app.use(express.static(distPath));
     app.get("*all", (_req, res) => {
-      res.sendFile(path5.join(distPath, "index.html"));
+      res.sendFile(path6.join(distPath, "index.html"));
     });
   }
   if (!process.env.VERCEL) {

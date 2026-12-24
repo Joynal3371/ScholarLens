@@ -63,6 +63,12 @@ import {
   DailyAnalysisCache,
 } from './src/server/dailyAnalysisCache';
 import {
+  AdaptiveRateController,
+  AdaptiveRateStateStore,
+  DEFAULT_SCHOLAR_DIRECT_PROFILE,
+  DEFAULT_SCHOLAR_RELAY_PROFILE,
+} from './src/server/adaptiveRateController';
+import {
   areOrcidsConflicting,
   buildYahooScholarSearchQueries,
   doesInstitutionTextStrictlyMatchKeywords,
@@ -1269,38 +1275,41 @@ function decodeHtmlEntities(str: string): string {
 }
 
 let scholarCookieJar = '';
-let nextScholarDirectSlotAt = 0;
-let scholarDirectBlockedUntil = 0;
-let scholarRelayBlockedUntil = 0;
-let scholarConsecutiveRateLimits = 0;
+const adaptiveRateStateStore = new AdaptiveRateStateStore();
+const persistedAdaptiveRateState =
+  process.env.NODE_ENV === 'test' ? {} : adaptiveRateStateStore.load();
+
+let persistAdaptiveRateState = () => {};
+
+const scholarDirectController = new AdaptiveRateController({
+  profile: DEFAULT_SCHOLAR_DIRECT_PROFILE,
+  onStateChange: () => persistAdaptiveRateState(),
+});
+const scholarRelayController = new AdaptiveRateController({
+  profile: DEFAULT_SCHOLAR_RELAY_PROFILE,
+  onStateChange: () => persistAdaptiveRateState(),
+});
+
+persistAdaptiveRateState = () => {
+  if (process.env.NODE_ENV === 'test') return;
+  adaptiveRateStateStore.save({
+    scholarDirect: scholarDirectController.getSnapshot(),
+    scholarRelay: scholarRelayController.getSnapshot(),
+  });
+};
+
+if (process.env.NODE_ENV !== 'test') {
+  scholarDirectController.hydrate(persistedAdaptiveRateState.scholarDirect);
+  scholarRelayController.hydrate(persistedAdaptiveRateState.scholarRelay);
+}
 
 function isScholarRateLimited(): boolean {
-  return Date.now() < scholarDirectBlockedUntil;
+  return scholarDirectController.isBlocked();
 }
 
 function recordScholarRateLimit(retryAfterSeconds?: number): void {
   scholarCookieJar = '';
-  scholarConsecutiveRateLimits = Math.min(scholarConsecutiveRateLimits + 1, 4);
-  const baseMs = 15 * 60 * 1000;
-  const scaledMs = Math.min(
-    60 * 60 * 1000,
-    baseMs * Math.pow(2, scholarConsecutiveRateLimits - 1)
-  );
-  const headerMs =
-    typeof retryAfterSeconds === 'number' &&
-    Number.isFinite(retryAfterSeconds) &&
-    retryAfterSeconds > 0
-      ? Math.min(60 * 60 * 1000, retryAfterSeconds * 1000)
-      : 0;
-  scholarDirectBlockedUntil = Math.max(
-    scholarDirectBlockedUntil,
-    Date.now() + Math.max(scaledMs, headerMs)
-  );
-}
-
-function clearScholarRateLimit(): void {
-  scholarConsecutiveRateLimits = 0;
-  scholarDirectBlockedUntil = 0;
+  scholarDirectController.recordRateLimit(retryAfterSeconds);
 }
 
 function isScholarChallengeHtml(html: string): boolean {
@@ -1311,16 +1320,6 @@ function isScholarChallengeHtml(html: string): boolean {
     /unusual traffic from your computer/i.test(html) ||
     /automated queries/i.test(html)
   );
-}
-
-async function acquireScholarDirectSlot(): Promise<void> {
-  const now = Date.now();
-  const waitMs = Math.max(0, nextScholarDirectSlotAt - now);
-  const jitterMs = Math.floor(Math.random() * 400);
-  nextScholarDirectSlotAt = Math.max(now, nextScholarDirectSlotAt) + 1800 + jitterMs;
-  if (waitMs > 0) {
-    await new Promise((r) => setTimeout(r, waitMs));
-  }
 }
 
 function updateScholarCookies(resp: Response): void {
@@ -1347,68 +1346,62 @@ async function fetchScholarPageHtml(
   url: string,
   allowRelayFallback: boolean = true
 ): Promise<string | null> {
-  const userAgents = [
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-  ];
-
-  // 1. Direct fetch with polite pacing, session cookies, and 429 circuit-breaker
-  if (!isScholarRateLimited()) {
+  // 1. Direct fetch with AIMD pacing, jitter, rotating consistent headers, and half-open canary recovery
+  const directSlot = await scholarDirectController.tryAcquireSlot();
+  if (directSlot.allowed) {
+    let settled = false;
+    const reqStart = Date.now();
     try {
-      await acquireScholarDirectSlot();
-      if (!isScholarRateLimited()) {
-        const headers: Record<string, string> = {
-          'User-Agent': userAgents[0],
-          'Accept-Language': 'en-US,en;q=0.9',
-          Accept:
-            'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-          'Sec-Ch-Ua':
-            '"Google Chrome";v="125", "Chromium";v="125", "Not.A/Brand";v="24"',
-          'Sec-Ch-Ua-Mobile': '?0',
-          'Sec-Ch-Ua-Platform': '"Windows"',
-          'Sec-Fetch-Dest': 'document',
-          'Sec-Fetch-Mode': 'navigate',
-          'Sec-Fetch-Site': 'none',
-          'Sec-Fetch-User': '?1',
-          'Upgrade-Insecure-Requests': '1',
-        };
-        if (scholarCookieJar) {
-          headers.Cookie = scholarCookieJar;
-        }
+      const headers = scholarDirectController.getBrowserHeaders();
+      if (scholarCookieJar) {
+        headers.Cookie = scholarCookieJar;
+      }
 
-        const resp = await fetch(url, {
-          headers,
-          signal: AbortSignal.timeout(allowRelayFallback ? 4500 : 2200),
-        });
-        if (resp.status === 429 || resp.status === 503) {
-          const retryAfter = Number(resp.headers.get('retry-after') || '');
-          recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : undefined);
-        } else if (resp.ok) {
-          updateScholarCookies(resp);
-          const html = await resp.text();
-          if (isScholarChallengeHtml(html)) {
-            recordScholarRateLimit();
-          } else if (
-            html.includes('gsc_prf_in') ||
-            html.includes('gsc_a_tr') ||
-            html.includes('gs_ai_chpr') ||
-            html.includes('gsc_uco_b')
-          ) {
-            clearScholarRateLimit();
-            return html;
-          }
+      const resp = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(allowRelayFallback ? 4500 : 2200),
+      });
+      if (resp.status === 429 || resp.status === 503) {
+        const retryAfter = Number(resp.headers.get('retry-after') || '');
+        settled = true;
+        recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : undefined);
+      } else if (resp.ok) {
+        updateScholarCookies(resp);
+        const html = await resp.text();
+        if (isScholarChallengeHtml(html)) {
+          settled = true;
+          recordScholarRateLimit();
+        } else if (
+          html.includes('gsc_prf_in') ||
+          html.includes('gsc_a_tr') ||
+          html.includes('gs_ai_chpr') ||
+          html.includes('gsc_uco_b')
+        ) {
+          settled = true;
+          scholarDirectController.recordSuccess(Date.now() - reqStart);
+          return html;
         }
       }
     } catch {
-      // Fall through to relay fallback below if enabled
+      settled = true;
+      scholarDirectController.recordTransientError();
+    } finally {
+      if (!settled && directSlot.isCanary) {
+        scholarDirectController.releaseCanary();
+      }
     }
   }
 
-  if (!allowRelayFallback || Date.now() < scholarRelayBlockedUntil) {
+  if (!allowRelayFallback) {
     return null;
   }
 
-  // 2. Fallback via Hexlet AllOrigins relays in parallel (with disableCache=true so stale snapshots are never served)
+  // 2. Fallback via Hexlet AllOrigins relays gated by its own adaptive circuit breaker
+  const relaySlot = await scholarRelayController.tryAcquireSlot();
+  if (!relaySlot.allowed) {
+    return null;
+  }
+
   const fallbackEndpoints = [
     {
       type: 'json',
@@ -1434,14 +1427,18 @@ async function fetchScholarPageHtml(
           pHtml.includes('gsc_uco_b'))
     );
 
+  const relayHeadersFull = scholarRelayController.getBrowserHeaders();
+  const relayHeaders: Record<string, string> = {
+    'User-Agent': relayHeadersFull['User-Agent'],
+    'Accept-Language': relayHeadersFull['Accept-Language'],
+  };
+  let relaySettled = false;
+  const relayStart = Date.now();
   try {
     const relayHtml = await Promise.any(
       fallbackEndpoints.map(async (endpoint) => {
         const pResp = await fetch(endpoint.url, {
-          headers: {
-            'User-Agent': userAgents[1],
-            'Accept-Language': 'en-US,en;q=0.9',
-          },
+          headers: relayHeaders,
           signal: AbortSignal.timeout(3400),
         });
         if (!pResp.ok) throw new Error('relay status');
@@ -1453,10 +1450,18 @@ async function fetchScholarPageHtml(
         return pHtml;
       })
     );
-    if (relayHtml) return relayHtml;
+    if (relayHtml) {
+      relaySettled = true;
+      scholarRelayController.recordSuccess(Date.now() - relayStart);
+      return relayHtml;
+    }
   } catch {
-    // Both relays blocked or challenged — cool down to avoid spamming
-    scholarRelayBlockedUntil = Date.now() + 10 * 60 * 1000;
+    relaySettled = true;
+    scholarRelayController.recordRateLimit();
+  } finally {
+    if (!relaySettled && relaySlot.isCanary) {
+      scholarRelayController.releaseCanary();
+    }
   }
 
   return null;
@@ -2112,21 +2117,38 @@ async function fetchScholarCitationDetail(scholarUrl: string): Promise<{
   if (!scholarUrl || !scholarUrl.includes('view_op=view_citation')) {
     return null;
   }
+  const directSlot = await scholarDirectController.tryAcquireSlot();
+  if (!directSlot.allowed) {
+    return null;
+  }
+  let settled = false;
+  const reqStart = Date.now();
   try {
-    await acquireScholarDirectSlot();
+    const headers = scholarDirectController.getBrowserHeaders();
+    if (scholarCookieJar) {
+      headers.Cookie = scholarCookieJar;
+    }
     const resp = await fetch(scholarUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-        'Accept-Language': 'en-US,en;q=0.9',
-        ...(scholarCookieJar ? { Cookie: scholarCookieJar } : {}),
-      },
+      headers,
       signal: AbortSignal.timeout(2600),
     });
+    if (resp.status === 429 || resp.status === 503) {
+      const retryAfter = Number(resp.headers.get('retry-after') || '');
+      settled = true;
+      recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : undefined);
+      return null;
+    }
     updateScholarCookies(resp);
     if (!resp.ok) return null;
     const html = await resp.text();
+    if (isScholarChallengeHtml(html)) {
+      settled = true;
+      recordScholarRateLimit();
+      return null;
+    }
     if (!html.includes('gsc_oci_field')) return null;
+    settled = true;
+    scholarDirectController.recordSuccess(Date.now() - reqStart);
 
     const fields = [
       ...html.matchAll(
@@ -2162,7 +2184,13 @@ async function fetchScholarCitationDetail(scholarUrl: string): Promise<{
     if (!authorsText && !venue && !year) return null;
     return { authorsText, venue, year };
   } catch {
+    settled = true;
+    scholarDirectController.recordTransientError();
     return null;
+  } finally {
+    if (!settled && directSlot.isCanary) {
+      scholarDirectController.releaseCanary();
+    }
   }
 }
 
@@ -10957,7 +10985,7 @@ async function buildLiveDepartmentDashboardPayload(
           const isFinalChunk = i + concurrency >= orderedIndices.length;
           if (!isFinalChunk) {
             // Stop hammering remaining faculty immediately if Scholar rate-limits both direct and relay fetches
-            if (isScholarRateLimited() && Date.now() < scholarRelayBlockedUntil) {
+            if (scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
               for (let j = i + concurrency; j < orderedIndices.length; j++) {
                 if (results[orderedIndices[j]]?.profile) {
                   staleFallbackCount++;
@@ -10989,9 +11017,10 @@ async function buildLiveDepartmentDashboardPayload(
           !metadataChanged;
         if (allFellBackToStale) {
           const prevBackoff = departmentRetryBackoff.get(department.departmentId) || 0;
+          const directBlockedUntil = scholarDirectController.getBlockedUntil();
           const baseBackoff =
-            scholarDirectBlockedUntil > Date.now()
-              ? Math.max(DEPARTMENT_RETRY_BACKOFF_MS, scholarDirectBlockedUntil - Date.now())
+            directBlockedUntil > Date.now()
+              ? Math.max(DEPARTMENT_RETRY_BACKOFF_MS, directBlockedUntil - Date.now())
               : DEPARTMENT_RETRY_BACKOFF_MS;
           const nextRetryAt = Math.max(prevBackoff, Date.now() + baseBackoff);
           departmentRetryBackoff.set(department.departmentId, nextRetryAt);
@@ -11002,7 +11031,7 @@ async function buildLiveDepartmentDashboardPayload(
         }
 
         // Lightly enrich up to 4 top missing co-authors before committing the single atomic snapshot
-        if (process.env.NODE_ENV !== 'test' && !isScholarRateLimited()) {
+        if (process.env.NODE_ENV !== 'test' && !scholarDirectController.isBlocked()) {
           const seedCoAuthorCounts = new Map<string, number>();
           for (const r of results) {
             for (const pub of r.profile?.publications || []) {
@@ -11095,20 +11124,29 @@ function isDepartmentInRetryBackoff(departmentId: string): boolean {
 }
 
 function isDepartmentCacheDueForDailyRefresh(dept: DepartmentSummary): boolean {
-  const fresh = dailyAnalysisCache.getDepartment(
+  const cached = dailyAnalysisCache.getDepartmentWithStatus(
     dept.departmentId,
     null,
     dept.ownerUid
   );
-  if (fresh) {
-    if (fresh.data.department.updatedAt !== dept.updatedAt) return true;
-    const cachedFacCount =
-      fresh.data.department.faculty?.length ?? fresh.data.metrics.facultyCount;
-    const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
-    if (cachedFacCount !== currentFacCount) return true;
-    return false;
+  if (!cached) {
+    return !isDepartmentInRetryBackoff(dept.departmentId);
   }
-  return !isDepartmentInRetryBackoff(dept.departmentId);
+  if (cached.data.department.updatedAt !== dept.updatedAt) return true;
+  const cachedFacCount =
+    cached.data.department.faculty?.length ?? cached.data.metrics.facultyCount;
+  const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
+  if (cachedFacCount !== currentFacCount) return true;
+
+  const adaptiveWindowMs = scholarDirectController.getAdaptiveRefreshWindowMs(
+    60 * 60 * 1000,
+    DEPARTMENT_REFRESH_TTL_MS,
+    3 * 60 * 60 * 1000
+  );
+  if (Date.now() - cached.cachedAt >= adaptiveWindowMs) {
+    return !isDepartmentInRetryBackoff(dept.departmentId);
+  }
+  return false;
 }
 
 async function refreshRegisteredDepartmentById(
@@ -11573,12 +11611,14 @@ app.get('/api/departments/:departmentId/sync-status', (req, res) => {
       inFlightDepartmentDashboards.has(`${departmentId}:refresh`) ||
       inFlightDepartmentDashboards.has(`${departmentId}:normal`)
   );
+  const directBlockedUntil = scholarDirectController.getBlockedUntil();
+  const isRateLimited = scholarDirectController.isBlocked();
   const retryAt = departmentRetryBackoff.get(departmentId) || null;
   const activeRetryAt =
     retryAt && retryAt > Date.now()
       ? retryAt
-      : isScholarRateLimited()
-      ? scholarDirectBlockedUntil
+      : isRateLimited
+      ? directBlockedUntil
       : null;
   res.json({
     departmentId,
@@ -11590,7 +11630,12 @@ app.get('/api/departments/:departmentId/sync-status', (req, res) => {
     completedFaculty: progress?.completedFaculty ?? null,
     totalFaculty: progress?.totalFaculty ?? null,
     nextRetryAt: activeRetryAt,
-    rateLimited: isScholarRateLimited(),
+    rateLimited: isRateLimited,
+    adaptiveRefreshWindowMs: scholarDirectController.getAdaptiveRefreshWindowMs(
+      60 * 60 * 1000,
+      DEPARTMENT_REFRESH_TTL_MS,
+      3 * 60 * 60 * 1000
+    ),
   });
 });
 
