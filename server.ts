@@ -11737,7 +11737,7 @@ app.get('/api/departments/:departmentId', async (req, res) => {
       return;
     }
     const dashboard = await buildLiveDepartmentDashboardPayload(dept, {
-      forceRefresh,
+      forceRefresh: true,
       profileMaxAgeMs: DEPARTMENT_PROFILE_MAX_AGE_MS,
       skipDepartmentCache: true,
       viewerUid: sessionUser?.uid || null,
