@@ -68,27 +68,27 @@ export const CONSISTENT_BROWSER_PROFILES: readonly BrowserHeaderProfile[] = [
 ];
 
 export const DEFAULT_SCHOLAR_DIRECT_PROFILE: AdaptiveRateProfile = {
-  minDelayMs: 1500,
-  baseDelayMs: 2000,
-  maxDelayMs: 15000,
-  baseCooldownMs: 15 * 60 * 1000,
-  maxCooldownMs: 60 * 60 * 1000,
+  minDelayMs: 1400,
+  baseDelayMs: 1800,
+  maxDelayMs: 12000,
+  baseCooldownMs: 90 * 1000,
+  maxCooldownMs: 30 * 60 * 1000,
   successStreakToSpeedUp: 3,
-  slowLatencyThresholdMs: 3200,
-  transientErrorsToCooldown: 4,
-  jitterRatio: 0.35,
+  slowLatencyThresholdMs: 3800,
+  transientErrorsToCooldown: 5,
+  jitterRatio: 0.3,
 };
 
 export const DEFAULT_SCHOLAR_RELAY_PROFILE: AdaptiveRateProfile = {
   minDelayMs: 1200,
   baseDelayMs: 1800,
   maxDelayMs: 12000,
-  baseCooldownMs: 10 * 60 * 1000,
-  maxCooldownMs: 45 * 60 * 1000,
+  baseCooldownMs: 3 * 60 * 1000,
+  maxCooldownMs: 20 * 60 * 1000,
   successStreakToSpeedUp: 3,
-  slowLatencyThresholdMs: 3800,
+  slowLatencyThresholdMs: 4000,
   transientErrorsToCooldown: 3,
-  jitterRatio: 0.35,
+  jitterRatio: 0.3,
 };
 
 export interface AdaptiveRateControllerOptions {

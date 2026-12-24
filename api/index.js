@@ -3989,26 +3989,26 @@ var CONSISTENT_BROWSER_PROFILES = [
   }
 ];
 var DEFAULT_SCHOLAR_DIRECT_PROFILE = {
-  minDelayMs: 1500,
-  baseDelayMs: 2e3,
-  maxDelayMs: 15e3,
-  baseCooldownMs: 15 * 60 * 1e3,
-  maxCooldownMs: 60 * 60 * 1e3,
+  minDelayMs: 1400,
+  baseDelayMs: 1800,
+  maxDelayMs: 12e3,
+  baseCooldownMs: 90 * 1e3,
+  maxCooldownMs: 30 * 60 * 1e3,
   successStreakToSpeedUp: 3,
-  slowLatencyThresholdMs: 3200,
-  transientErrorsToCooldown: 4,
-  jitterRatio: 0.35
+  slowLatencyThresholdMs: 3800,
+  transientErrorsToCooldown: 5,
+  jitterRatio: 0.3
 };
 var DEFAULT_SCHOLAR_RELAY_PROFILE = {
   minDelayMs: 1200,
   baseDelayMs: 1800,
   maxDelayMs: 12e3,
-  baseCooldownMs: 10 * 60 * 1e3,
-  maxCooldownMs: 45 * 60 * 1e3,
+  baseCooldownMs: 3 * 60 * 1e3,
+  maxCooldownMs: 20 * 60 * 1e3,
   successStreakToSpeedUp: 3,
-  slowLatencyThresholdMs: 3800,
+  slowLatencyThresholdMs: 4e3,
   transientErrorsToCooldown: 3,
-  jitterRatio: 0.35
+  jitterRatio: 0.3
 };
 var AdaptiveRateController = class {
   constructor(options) {
@@ -7259,7 +7259,8 @@ function updateScholarCookies(resp) {
   } catch {
   }
 }
-async function fetchScholarPageHtml(url, allowRelayFallback = true) {
+async function fetchScholarPageResult(url, allowRelayFallback = true) {
+  let sawRateLimit = false;
   const directSlot = await scholarDirectController.tryAcquireSlot();
   if (directSlot.allowed) {
     let settled = false;
@@ -7271,22 +7272,29 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
       }
       const resp = await fetch(url, {
         headers,
-        signal: AbortSignal.timeout(allowRelayFallback ? 5e3 : 2800)
+        signal: AbortSignal.timeout(allowRelayFallback ? 6e3 : 5200)
       });
+      if (resp.status === 404) {
+        settled = true;
+        scholarDirectController.recordSuccess(Date.now() - reqStart);
+        return { html: null, status: "not_found" };
+      }
       if (resp.status === 429 || resp.status === 503) {
         const retryAfter = Number(resp.headers.get("retry-after") || "");
         settled = true;
+        sawRateLimit = true;
         recordScholarRateLimit(Number.isFinite(retryAfter) ? retryAfter : void 0);
       } else if (resp.ok) {
         updateScholarCookies(resp);
         const html = await resp.text();
         if (isScholarChallengeHtml(html)) {
           settled = true;
+          sawRateLimit = true;
           recordScholarRateLimit();
         } else if (html.includes("gsc_prf_in") || html.includes("gsc_a_tr") || html.includes("gs_ai_chpr") || html.includes("gsc_uco_b")) {
           settled = true;
           scholarDirectController.recordSuccess(Date.now() - reqStart);
-          return html;
+          return { html, status: "ok" };
         }
       }
     } catch {
@@ -7297,13 +7305,24 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
         scholarDirectController.releaseCanary();
       }
     }
+  } else if (scholarDirectController.isBlocked()) {
+    sawRateLimit = true;
   }
   if (!allowRelayFallback) {
-    return null;
+    return {
+      html: null,
+      status: sawRateLimit ? "rate_limited" : "error"
+    };
   }
   const relaySlot = await scholarRelayController.tryAcquireSlot();
   if (!relaySlot.allowed) {
-    return null;
+    const blockedUntil2 = scholarDirectController.getBlockedUntil();
+    const retryAfterSeconds2 = blockedUntil2 > Date.now() ? Math.max(10, Math.ceil((blockedUntil2 - Date.now()) / 1e3)) : 30;
+    return {
+      html: null,
+      status: sawRateLimit || scholarRelayController.isBlocked() ? "rate_limited" : "error",
+      retryAfterSeconds: retryAfterSeconds2
+    };
   }
   const fallbackEndpoints = [
     {
@@ -7345,7 +7364,7 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
     if (relayHtml) {
       relaySettled = true;
       scholarRelayController.recordSuccess(Date.now() - relayStart);
-      return relayHtml;
+      return { html: relayHtml, status: "ok" };
     }
   } catch {
     relaySettled = true;
@@ -7355,7 +7374,17 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
       scholarRelayController.releaseCanary();
     }
   }
-  return null;
+  const blockedUntil = scholarDirectController.getBlockedUntil();
+  const retryAfterSeconds = blockedUntil > Date.now() ? Math.max(10, Math.ceil((blockedUntil - Date.now()) / 1e3)) : 30;
+  return {
+    html: null,
+    status: sawRateLimit ? "rate_limited" : "error",
+    retryAfterSeconds
+  };
+}
+async function fetchScholarPageHtml(url, allowRelayFallback = true) {
+  const result = await fetchScholarPageResult(url, allowRelayFallback);
+  return result.html;
 }
 var scholarExtractedPhotoUrlsCache = /* @__PURE__ */ new Map();
 function isDefaultScholarPlaceholderUrl(url) {
@@ -7513,12 +7542,15 @@ async function fetchScholarPhotoBuffer(initialUrl, timeoutMs = 4200, allowRelayF
   }
   return null;
 }
-async function scrapeGoogleScholarFullProfile(userId) {
+async function scrapeGoogleScholarFullProfile(userId, onStatus) {
   try {
+    const stripBidi = (s) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
     const makePageUrl = (cstart) => `https://scholar.google.com/citations?user=${encodeURIComponent(
       userId
     )}&hl=en&cstart=${cstart}&pagesize=100`;
-    const firstPageHtml = await fetchScholarPageHtml(makePageUrl(0), true);
+    const firstRes = await fetchScholarPageResult(makePageUrl(0), true);
+    onStatus?.(firstRes.status, firstRes.retryAfterSeconds);
+    const firstPageHtml = firstRes.html;
     if (!firstPageHtml) return null;
     const pagesHtml = [firstPageHtml];
     const firstRows = [...firstPageHtml.matchAll(/<tr class="gsc_a_tr">/g)];
@@ -7527,13 +7559,15 @@ async function scrapeGoogleScholarFullProfile(userId) {
     const titleMatch = firstPage.match(
       /<title>([^<-]+)\s*[-–]\s*Google Scholar/i
     );
-    const name = decodeHtmlEntities(nameMatch?.[1] || titleMatch?.[1] || "");
+    const name = stripBidi(decodeHtmlEntities(nameMatch?.[1] || titleMatch?.[1] || ""));
     if (!name) return null;
     const affilMatch = firstPage.match(
       /class="gsc_prf_il"[^>]*>([\s\S]*?)<\/div>/i
     );
-    const affiliation = decodeHtmlEntities(
-      (affilMatch?.[1] || "Academic Researcher").replace(/<[^>]+>/g, "")
+    const affiliation = stripBidi(
+      decodeHtmlEntities(
+        (affilMatch?.[1] || "Academic Researcher").replace(/<[^>]+>/g, "")
+      )
     );
     const ivhBlock = firstPage.match(/id="gsc_prf_ivh"[^>]*>([\s\S]*?)<\/div>/i)?.[1] || "";
     const domainMatch = ivhBlock.match(
@@ -7632,7 +7666,7 @@ async function scrapeGoogleScholarFullProfile(userId) {
     const extraPagesTask = (async () => {
       if (firstRows.length < 100) return;
       const MAX_PAGES = 15;
-      const BATCH_SIZE = 3;
+      const BATCH_SIZE = 2;
       for (let startPage = 1; startPage < MAX_PAGES; startPage += BATCH_SIZE) {
         if (scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
           break;
@@ -7644,15 +7678,16 @@ async function scrapeGoogleScholarFullProfile(userId) {
         const batchResults = await Promise.all(
           batchIndices.map(async (pageIdx) => {
             const url = makePageUrl(pageIdx * 100);
-            let html = await fetchScholarPageHtml(url, false);
-            if (!html && !scholarRelayController.isBlocked()) {
-              html = await fetchScholarPageHtml(url, true);
-            }
-            return { pageIdx, html };
+            const res = await fetchScholarPageResult(url, false);
+            return { pageIdx, html: res.html, status: res.status };
           })
         );
         let reachedEnd = false;
         for (const item of batchResults) {
+          if (item.status === "rate_limited" || item.status === "not_found") {
+            reachedEnd = true;
+            break;
+          }
           if (!item.html) {
             reachedEnd = true;
             continue;
@@ -7675,6 +7710,7 @@ async function scrapeGoogleScholarFullProfile(userId) {
       const seenCandidate = /* @__PURE__ */ new Set();
       const pushCand = (u) => {
         if (!u || seenCandidate.has(u)) return;
+        if (/^https?:\/\/scholar\.google\.com\//i.test(u)) return;
         seenCandidate.add(u);
         photoCandidateUrls.push(u);
       };
@@ -7693,11 +7729,6 @@ async function scrapeGoogleScholarFullProfile(userId) {
       );
       pushCand(
         `https://scholar.googleusercontent.com/citations?view_op=small_photo&user=${encodeURIComponent(
-          userId
-        )}`
-      );
-      pushCand(
-        `https://scholar.google.com/citations?view_op=view_photo&user=${encodeURIComponent(
           userId
         )}`
       );
@@ -7739,63 +7770,16 @@ async function scrapeGoogleScholarFullProfile(userId) {
         }
       }
     })();
-    const runColleaguesTask = async () => {
-      try {
-        const colleaguesUrl = `https://scholar.google.com/citations?view_op=list_colleagues&hl=en&user=${encodeURIComponent(
-          userId
-        )}`;
-        const collHtml = await fetchScholarPageHtml(colleaguesUrl, true);
-        if (collHtml) {
-          const collChunks = collHtml.split(/<div class="gs_ai gs_scl[^"]*">/i).slice(1);
-          for (const bHtml of collChunks) {
-            const uMatch = bHtml.match(/user=([a-zA-Z0-9_-]+)/i);
-            const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
-            const imgMatch = bHtml.match(/<img[^>]*src="([^"]+)"/i);
-            const affMatch = bHtml.match(/class="gs_ai_aff"[^>]*>([\s\S]*?)<\/div>/i);
-            const emlMatch = bHtml.match(/class="gs_ai_eml"[^>]*>([\s\S]*?)<\/div>/i);
-            if (uMatch?.[1] && nMatch?.[1]) {
-              const cUser = uMatch[1];
-              const cName = decodeHtmlEntities(nMatch[1]).replace(/,\s*(PhD|SMIEEE|MIEEE|FIEEE|Dr\.|Prof\.)/gi, "").trim();
-              const imgSrc = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : "";
-              const hasCustomPhoto = Boolean(imgSrc) && !imgSrc.includes("avatar_scholar") && !imgSrc.includes("cleardot");
-              registerScholarColleague(cName, cUser, hasCustomPhoto);
-              if (!seenSidebarNames.has(cName.toLowerCase())) {
-                seenSidebarNames.add(cName.toLowerCase());
-                const cAff = affMatch?.[1] ? decodeHtmlEntities(affMatch[1].replace(/<[^>]+>/g, "")) : "";
-                const cDomMatch = (emlMatch?.[1] || "").match(
-                  /Verified email at\s+([a-zA-Z0-9.-]+)/i
-                );
-                const cDom = cDomMatch?.[1]?.replace(/\.$/, "") || void 0;
-                sidebarCoAuthors.push({
-                  name: cName,
-                  affiliation: cAff,
-                  ...cDom ? { verifiedDomain: cDom } : {},
-                  scholarUserId: cUser
-                });
-              }
-            }
-          }
-          crawledColleaguesAt.set(userId.trim(), Date.now());
-        }
-      } catch {
-      }
-    };
     await Promise.race([
       extraPagesTask,
       new Promise(
-        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 28e3 : 1e3)
+        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 32e3 : 1e3)
       )
     ]);
     await Promise.race([
       avatarTask,
       new Promise((resolve) => setTimeout(resolve, 2600))
     ]);
-    if (firstRows.length < 100 && !scholarDirectController.isBlocked()) {
-      await Promise.race([
-        runColleaguesTask(),
-        new Promise((resolve) => setTimeout(resolve, 2500))
-      ]);
-    }
     const publications = [];
     const seenNormTitles = /* @__PURE__ */ new Set();
     for (const pageHtml of pagesHtml) {
@@ -8859,7 +8843,7 @@ async function resolveScholarIdentityByUserIdFallback(scholarId) {
   }
   return null;
 }
-async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
+async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) {
   const cleanQueryNameInput = String(queryNameInput || "").trim();
   const effectiveQueryName = cleanQueryNameInput && cleanQueryNameInput !== String(userIdInput || "").trim() && !isValidScholarId(cleanQueryNameInput) ? cleanQueryNameInput : "";
   let effectiveUserId = isDerivedNameSlug(userIdInput, effectiveQueryName) ? "" : String(userIdInput || "").trim();
@@ -8888,20 +8872,27 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     digests: bundledMirrorDigests,
     registeredUsers: deptFacultyRegs
   }) : { knownWorkTitles: [], knownCollaboratorNames: [] };
-  const needParallelFallback = !effectiveQueryName && isValidScholarId(effectiveUserId) && (!fastStoreIdentity?.name || !fastStoreIdentity?.affiliationHint || !fastStoreIdentity?.orcid);
+  const needParallelFallback = !options?.strictScholarForId && !effectiveQueryName && isValidScholarId(effectiveUserId) && (!fastStoreIdentity?.name || !fastStoreIdentity?.affiliationHint || !fastStoreIdentity?.orcid);
   const parallelFallbackPromise = needParallelFallback ? resolveScholarIdentityByUserIdFallback(effectiveUserId).catch(() => null) : Promise.resolve(null);
+  const directScholarState = { status: "error" };
   let scraped = effectiveUserId ? await Promise.race([
-    scrapeGoogleScholarFullProfile(effectiveUserId),
-    new Promise((resolve) => setTimeout(() => resolve(null), 45e3))
+    scrapeGoogleScholarFullProfile(effectiveUserId, (status, retryAfter) => {
+      directScholarState.status = status;
+      options?.onScholarStatus?.(status, retryAfter);
+    }),
+    new Promise((resolve) => setTimeout(() => resolve(null), 48e3))
   ]) : null;
   if (scraped && effectiveQueryName && !isSameResearcherName2(scraped.name, effectiveQueryName)) {
     scraped = null;
+  }
+  if (!scraped && options?.strictScholarForId && isValidScholarId(effectiveUserId) && (directScholarState.status === "not_found" || directScholarState.status === "rate_limited")) {
+    return null;
   }
   if (!scraped && !effectiveQueryName && effectiveUserId && !isValidScholarId(effectiveUserId)) {
     const byNameId = await resolveGoogleScholarIdByName(effectiveUserId);
     if (byNameId && byNameId !== effectiveUserId) {
       effectiveUserId = byNameId;
-      scraped = await scrapeGoogleScholarFullProfile(effectiveUserId);
+      scraped = await scrapeGoogleScholarFullProfile(effectiveUserId, options?.onScholarStatus);
     }
   }
   let fallbackIdentity = fastStoreIdentity;
@@ -10064,6 +10055,15 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
     } catch {
     }
   }
+  const matchedInstNameLower = String(matchedInstRecord?.display_name || "").toLowerCase();
+  const rawAffilLowerForSubUnit = `${rawAffil || ""} ${primaryUniCandidate || ""}`.toLowerCase();
+  const matchedInstIsUnrequestedSubUnit = Boolean(
+    matchedInstRecord && primaryUniCandidate && /\b(medical\s+cent(?:re|er)|hospital|clinic|dental|pharmacy|nursing|laboratory|lab|media\s+lab|press)\b/.test(
+      matchedInstNameLower
+    ) && !/\b(medical\s+cent(?:re|er)|hospital|clinic|dental|pharmacy|nursing|laboratory|lab|media\s+lab|press)\b/.test(
+      rawAffilLowerForSubUnit
+    )
+  );
   if (orcidCurrentEmployment?.name) {
     homeMapped = await resolveInstitutionFromOfficialSources(
       orcidCurrentEmployment.name,
@@ -10072,7 +10072,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
       geoCache,
       true
     );
-  } else if (matchedInstRecord) {
+  } else if (matchedInstRecord && !matchedInstIsUnrequestedSubUnit) {
     const shortId = String(matchedInstRecord.id || "").replace(
       "https://openalex.org/",
       ""
@@ -10878,29 +10878,24 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
         })
       );
     }
-    const stillTruncated = unmatchedIndices.filter((x) => {
+    const stillTruncated = scraped.publications.length < 100 && !scholarDirectController.isBlocked() && scholarDirectController.getCurrentDelayMs() <= 2e3 ? unmatchedIndices.filter((x) => {
       if (gsMatchedOaWorkByIndex.has(x.idx)) return false;
       const cr = crossrefByGsIndex.get(x.idx);
       if (cr?.authors && cr.authors.length > 0 && cr.venue) return false;
       const hasTruncAuthors = x.pub.authorsText.includes("...") || x.pub.authorsText.includes("\u2026");
       const hasMissingVenue = !x.pub.venueText || x.pub.venueText === "Academic Venue" || x.pub.venueText.endsWith("...") || x.pub.venueText.endsWith("\u2026");
       return Boolean(x.pub.scholarUrl) && (hasTruncAuthors || hasMissingVenue);
-    }).slice(0, 12);
+    }).slice(0, 3) : [];
     if (stillTruncated.length > 0) {
-      const gsDetailQueue = [...stillTruncated];
-      const gsDetailDeadline = Date.now() + 4200;
-      await Promise.all(
-        Array.from({ length: Math.min(3, gsDetailQueue.length) }, async () => {
-          while (gsDetailQueue.length > 0 && Date.now() < gsDetailDeadline) {
-            const item = gsDetailQueue.shift();
-            if (!item || !item.pub.scholarUrl) break;
-            const detail = await fetchScholarCitationDetail(item.pub.scholarUrl);
-            if (detail) {
-              gsDetailByGsIndex.set(item.idx, detail);
-            }
-          }
-        })
-      );
+      const gsDetailDeadline = Date.now() + 4500;
+      for (const item of stillTruncated) {
+        if (Date.now() >= gsDetailDeadline || scholarDirectController.isBlocked()) break;
+        if (!item.pub.scholarUrl) continue;
+        const detail = await fetchScholarCitationDetail(item.pub.scholarUrl);
+        if (detail) {
+          gsDetailByGsIndex.set(item.idx, detail);
+        }
+      }
     }
     const candidateVenues = /* @__PURE__ */ new Map();
     const gsIndicesByCitations = scraped.publications.map((pub, idx) => ({ idx, citations: pub.citations })).sort((a, b) => b.citations - a.citations);
@@ -15475,24 +15470,27 @@ app.get("/api/scholar/analyze", async (req, res) => {
       }
     }
     const inflightKey = `${(resolvedId || userId).toLowerCase()}::${queryName.toLowerCase()}:${forceRefresh ? "refresh" : "normal"}`;
+    const isDirectScholarIdLookup = isValidScholarId(resolvedId || userId);
+    const scholarOutcome = {
+      status: "error"
+    };
     let analysisPromise = inFlightProfileResolves.get(inflightKey);
     if (!analysisPromise) {
       analysisPromise = (async () => {
         try {
-          let built = await buildLiveResearcherProfile(resolvedId, queryName);
+          let built = await buildLiveResearcherProfile(resolvedId, queryName, {
+            strictScholarForId: isDirectScholarIdLookup,
+            onScholarStatus: (status, retryAfter) => {
+              scholarOutcome.status = status;
+              scholarOutcome.retryAfterSeconds = retryAfter;
+            }
+          });
           let usedStaleFallback = false;
           const lookupId = resolvedId || userId;
-          if ((!built || built.source !== "google-scholar-official") && isValidScholarId(lookupId)) {
+          if ((!built || built.source !== "google-scholar-official") && isValidScholarId(lookupId) && scholarOutcome.status !== "not_found") {
             const staleEntry = dailyAnalysisCache.getStaleProfile(lookupId, queryName);
-            const verifiedSnap = getVerifiedScholarSnapshots()[lookupId]?.profile || getVerifiedScholarSnapshots()[lookupId];
             if (staleEntry?.data?.source === "google-scholar-official" && staleEntry.data.profile?.publications?.length > 0 && (!queryName || isSameResearcherName2(staleEntry.data.profile.name, queryName))) {
               built = staleEntry.data;
-              usedStaleFallback = true;
-            } else if (verifiedSnap?.publications?.length > 0 && (!queryName || isSameResearcherName2(verifiedSnap.name, queryName))) {
-              built = {
-                profile: verifiedSnap,
-                source: "google-scholar-official"
-              };
               usedStaleFallback = true;
             }
           }
@@ -15534,6 +15532,24 @@ app.get("/api/scholar/analyze", async (req, res) => {
     }
     const finalResult = await analysisPromise;
     if (!finalResult) {
+      if (scholarOutcome.status === "rate_limited" || scholarDirectController.isBlocked()) {
+        const blockedUntil = scholarDirectController.getBlockedUntil();
+        const retryAfter = scholarOutcome.retryAfterSeconds || (blockedUntil > Date.now() ? Math.max(10, Math.ceil((blockedUntil - Date.now()) / 1e3)) : 30);
+        res.setHeader("Retry-After", String(retryAfter));
+        res.status(503).json({
+          error: "Google Scholar is temporarily rate-limiting requests right now. Please try again in a moment.",
+          code: "SCHOLAR_RATE_LIMITED",
+          retryAfterSeconds: retryAfter
+        });
+        return;
+      }
+      if (scholarOutcome.status === "not_found") {
+        res.status(404).json({
+          error: "No public Google Scholar profile was found for that ID.",
+          code: "SCHOLAR_NOT_FOUND"
+        });
+        return;
+      }
       res.status(404).json({
         error: "Could not find public publications for that Google Scholar profile."
       });
