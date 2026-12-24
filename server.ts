@@ -10821,7 +10821,7 @@ async function buildLiveDepartmentDashboardPayload(
     buildPromise = (async () => {
       try {
         const facultyList = department.faculty || [];
-        const concurrency = 1;
+        const concurrency = 3;
         const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
         const seedMeta = new Array<{
           isFreshWithinMaxAge: boolean;
@@ -10994,7 +10994,6 @@ async function buildLiveDepartmentDashboardPayload(
               }
               break;
             }
-            await new Promise((resolve) => setTimeout(resolve, 600));
           }
         }
 
@@ -11030,45 +11029,8 @@ async function buildLiveDepartmentDashboardPayload(
           return aggregateDepartmentResearcherProfiles(department, results, null);
         }
 
-        // Lightly enrich up to 4 top missing co-authors before committing the single atomic snapshot
-        if (process.env.NODE_ENV !== 'test' && !scholarDirectController.isBlocked()) {
-          const seedCoAuthorCounts = new Map<string, number>();
-          for (const r of results) {
-            for (const pub of r.profile?.publications || []) {
-              for (const ca of pub.coAuthors || []) {
-                if (ca.scholarUserId && isValidScholarId(ca.scholarUserId)) {
-                  seedCoAuthorCounts.set(
-                    ca.scholarUserId,
-                    (seedCoAuthorCounts.get(ca.scholarUserId) || 0) + 1
-                  );
-                }
-              }
-            }
-          }
-          const topDeptCoAuthorSeeds = [...seedCoAuthorCounts.entries()]
-            .sort((a, b) => b[1] - a[1])
-            .map(([id]) => id)
-            .slice(0, 4);
-          if (topDeptCoAuthorSeeds.length > 0) {
-            try {
-              const added = await expandColleagueGraphFromSeedIds(
-                topDeptCoAuthorSeeds,
-                4
-              );
-              if (added > 0) {
-                for (const r of results) {
-                  if (r.profile?.publications) {
-                    r.profile.publications = applyColleagueDirectoryToPublications(
-                      r.profile.publications
-                    );
-                  }
-                }
-              }
-            } catch {
-              // Non-blocking colleague enrichment
-            }
-          }
-        }
+        // Skip blocking colleague graph crawling during the synchronous real-time department fetch;
+        // existing colleague directory mappings are still applied immediately by aggregation.
 
         if (snapshotsToSync.length > 0) {
           void getDepartmentStore()
@@ -11471,20 +11433,12 @@ app.get('/api/departments', async (req, res) => {
     await ensurePreRegisteredDepartments();
     const q = String(req.query.q || '').trim();
     const departments = await getDepartmentStore().listDepartments(q);
-    let anyDue = false;
     const enrichedDepartments = departments.map((dept) => {
       const cachedStatus = dailyAnalysisCache.getDepartmentWithStatus(
         dept.departmentId,
         null,
         dept.ownerUid
       );
-      if (
-        !cachedStatus ||
-        cachedStatus.isStale ||
-        cachedStatus.data.department.updatedAt !== dept.updatedAt
-      ) {
-        anyDue = true;
-      }
       if (!cachedStatus) return dept;
       return {
         ...dept,
@@ -11495,9 +11449,6 @@ app.get('/api/departments', async (req, res) => {
       };
     });
     res.setHeader('Cache-Control', 'no-store');
-    if (anyDue && process.env.NODE_ENV !== 'test') {
-      void refreshDueRegisteredDepartments();
-    }
     res.json({ departments: enrichedDepartments });
   } catch (err) {
     sendDepartmentError(res, err);
@@ -11726,18 +11677,16 @@ app.get('/api/departments/:departmentId/sync-status', (req, res) => {
   });
 });
 
-// Retrieve & automatically aggregate latest Google Scholar data for a Department (instant SWR fast path)
+// Retrieve & aggregate Google Scholar data for a Department (24-hour lazy read-through cache)
 app.get('/api/departments/:departmentId', async (req, res) => {
   try {
     const departmentId = String(req.params.departmentId || '').trim();
     const forceRefresh = req.query.refresh === '1';
 
     if (!forceRefresh && departmentId) {
-      const fastCached = dailyAnalysisCache.getDepartmentWithStatus(
-        departmentId,
-        null
-      );
-      if (fastCached) {
+      // Only serve immediately when the cached snapshot is fresh (< 24 hours old)
+      const freshCached = dailyAnalysisCache.getDepartment(departmentId, null);
+      if (freshCached) {
         const hasAuthCredentials =
           Boolean(req.headers.authorization?.toLowerCase().startsWith('bearer ')) ||
           Boolean(parseCookies(req.headers.cookie)[ORCID_SESSION_COOKIE_NAME]);
@@ -11751,32 +11700,18 @@ app.get('/api/departments/:departmentId', async (req, res) => {
           DESIGNATED_DEPARTMENT_OWNERS.some(
             (entry) =>
               entry.ownerEmail.toLowerCase() === userEmail &&
-              isSameDepartmentIdentity(entry, fastCached.data.department) &&
-              fastCached.data.department.ownerUid !== sessionUser!.uid
+              isSameDepartmentIdentity(entry, freshCached.data.department) &&
+              freshCached.data.department.ownerUid !== sessionUser!.uid
           );
 
         if (!needsDesignatedSync) {
-          const viewerDashboard = dailyAnalysisCache.getDepartmentWithStatus(
+          const viewerDashboard = dailyAnalysisCache.getDepartment(
             departmentId,
             sessionUser?.uid || null
           );
           if (viewerDashboard) {
-            if (
-              viewerDashboard.isStale &&
-              !isDepartmentInRetryBackoff(departmentId) &&
-              process.env.NODE_ENV !== 'test'
-            ) {
-              void refreshRegisteredDepartmentById(
-                departmentId,
-                false,
-                DEPARTMENT_PROFILE_MAX_AGE_MS
-              );
-            }
             res.setHeader('Cache-Control', 'no-store');
-            res.setHeader(
-              'X-ScholarLens-Cache',
-              viewerDashboard.isStale ? 'STALE-REVALIDATING' : 'HIT'
-            );
+            res.setHeader('X-ScholarLens-Cache', 'HIT');
             res.setHeader(
               'X-Cache-Updated-At',
               viewerDashboard.data.lastUpdatedAt ||
@@ -11790,6 +11725,7 @@ app.get('/api/departments/:departmentId', async (req, res) => {
       }
     }
 
+    // Cache miss or 24h expired: fetch full fresh data in real time, store for 24h, and return it
     await ensurePreRegisteredDepartments();
     const [sessionUser, fetchedDept] = await Promise.all([
       verifySessionUserFromRequest(req),
@@ -11802,11 +11738,16 @@ app.get('/api/departments/:departmentId', async (req, res) => {
     }
     const dashboard = await buildLiveDepartmentDashboardPayload(dept, {
       forceRefresh,
+      profileMaxAgeMs: DEPARTMENT_PROFILE_MAX_AGE_MS,
+      skipDepartmentCache: true,
       viewerUid: sessionUser?.uid || null,
     });
     const storedMeta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-ScholarLens-Cache', 'MISS');
+    res.setHeader(
+      'X-ScholarLens-Cache',
+      storedMeta?.isStale ? 'STALE' : 'MISS'
+    );
     res.setHeader(
       'X-Cache-Updated-At',
       dashboard.lastUpdatedAt ||
@@ -12743,9 +12684,6 @@ async function startServer() {
   if (!process.env.VERCEL) {
     app.listen(PORT, '0.0.0.0', () => {
       console.log(`ScholarLens server running on http://localhost:${PORT}`);
-      if (process.env.NODE_ENV !== 'test') {
-        scheduleDailyRegisteredDepartmentsRefresh();
-      }
     });
   }
 }
