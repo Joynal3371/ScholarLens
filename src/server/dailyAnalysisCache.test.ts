@@ -245,27 +245,29 @@ test('DailyAnalysisCache enforces departmentTtlMs independently of 24h profile t
   initialCache.setDepartment('dept_hourly', makeDepartmentPayload('dept_hourly', 'owner_1', 1000));
   initialCache.setProfile(makeProfile('fac_1', 'Dr. One', 500), { requestedUserId: 'fac_1' });
 
-  assert.equal(DEPARTMENT_REFRESH_TTL_MS, 2 * 60 * 60 * 1000);
+  assert.equal(DEPARTMENT_REFRESH_TTL_MS, 24 * 60 * 60 * 1000);
+  assert.equal(DEPARTMENT_REFRESH_TTL_MS, DAILY_CACHE_TTL_MS);
+  const customDeptTtlMs = 2 * 60 * 60 * 1000;
   const deptCache = new DailyAnalysisCache({
     cacheFilePath: cacheFile,
     ttlMs: DAILY_CACHE_TTL_MS,
-    departmentTtlMs: DEPARTMENT_REFRESH_TTL_MS,
+    departmentTtlMs: customDeptTtlMs,
     now: () => clock,
     persistDebounceMs: 0,
   });
 
   // Before half TTL: both department and profile are fresh (including under maxAgeMs)
-  clock += Math.floor(DEPARTMENT_REFRESH_TTL_MS / 2);
+  clock += Math.floor(customDeptTtlMs / 2);
   assert.ok(deptCache.getDepartment('dept_hourly', null));
   assert.equal(deptCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, false);
   assert.ok(deptCache.getProfile('fac_1'));
-  assert.ok(deptCache.getProfile('fac_1', undefined, DEPARTMENT_REFRESH_TTL_MS));
+  assert.ok(deptCache.getProfile('fac_1', undefined, customDeptTtlMs));
 
-  // Just past DEPARTMENT_REFRESH_TTL_MS: department is stale and maxAgeMs expires profile, while 24h profile stays fresh
-  clock += Math.floor(DEPARTMENT_REFRESH_TTL_MS / 2) + 1000;
+  // Just past customDeptTtlMs: department is stale and maxAgeMs expires profile, while 24h profile stays fresh
+  clock += Math.floor(customDeptTtlMs / 2) + 1000;
   assert.equal(deptCache.getDepartment('dept_hourly', null), null);
   assert.equal(deptCache.getDepartmentWithStatus('dept_hourly', null)?.isStale, true);
-  assert.equal(deptCache.getProfile('fac_1', undefined, DEPARTMENT_REFRESH_TTL_MS), null);
+  assert.equal(deptCache.getProfile('fac_1', undefined, customDeptTtlMs), null);
   assert.ok(deptCache.getProfile('fac_1'));
 
   // Progressive partial save with expiresAtOverride = clock keeps snapshot updated but marked stale until complete

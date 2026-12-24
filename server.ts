@@ -11108,6 +11108,49 @@ async function buildLiveDepartmentDashboardPayload(
 
 const DAILY_DEPARTMENT_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 const DEPARTMENT_RETRY_BACKOFF_MS = 15 * 60 * 1000;
+const DAILY_DEPARTMENT_SCHEDULE_PATH = path.join(
+  process.cwd(),
+  'src/data/dailyDepartmentSchedule.json'
+);
+interface DailyDepartmentScheduleState {
+  lastAttemptAt: number | null;
+  lastCompletedAt: number | null;
+  nextRunAt: number;
+}
+function loadDailyDepartmentSchedule(): DailyDepartmentScheduleState {
+  if (process.env.NODE_ENV === 'test') {
+    return { lastAttemptAt: null, lastCompletedAt: null, nextRunAt: 0 };
+  }
+  try {
+    if (!fs.existsSync(DAILY_DEPARTMENT_SCHEDULE_PATH)) {
+      return { lastAttemptAt: null, lastCompletedAt: null, nextRunAt: 0 };
+    }
+    const raw = JSON.parse(fs.readFileSync(DAILY_DEPARTMENT_SCHEDULE_PATH, 'utf8'));
+    return {
+      lastAttemptAt: typeof raw?.lastAttemptAt === 'number' ? raw.lastAttemptAt : null,
+      lastCompletedAt:
+        typeof raw?.lastCompletedAt === 'number' ? raw.lastCompletedAt : null,
+      nextRunAt: typeof raw?.nextRunAt === 'number' ? raw.nextRunAt : 0,
+    };
+  } catch {
+    return { lastAttemptAt: null, lastCompletedAt: null, nextRunAt: 0 };
+  }
+}
+function saveDailyDepartmentSchedule(state: DailyDepartmentScheduleState): void {
+  if (process.env.NODE_ENV === 'test') return;
+  try {
+    const dir = path.dirname(DAILY_DEPARTMENT_SCHEDULE_PATH);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmp = `${DAILY_DEPARTMENT_SCHEDULE_PATH}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+    fs.renameSync(tmp, DAILY_DEPARTMENT_SCHEDULE_PATH);
+  } catch {
+    // Ignore read-only filesystem errors
+  }
+}
+let dailyDepartmentSchedule = loadDailyDepartmentSchedule();
 const departmentRetryBackoff = new Map<string, number>();
 const inFlightDailyDepartmentSyncs = new Map<string, Promise<void>>();
 let dailyDepartmentSweepPromise: Promise<void> | null = null;
@@ -11138,12 +11181,7 @@ function isDepartmentCacheDueForDailyRefresh(dept: DepartmentSummary): boolean {
   const currentFacCount = dept.faculty?.length ?? dept.facultyCount;
   if (cachedFacCount !== currentFacCount) return true;
 
-  const adaptiveWindowMs = scholarDirectController.getAdaptiveRefreshWindowMs(
-    60 * 60 * 1000,
-    DEPARTMENT_REFRESH_TTL_MS,
-    3 * 60 * 60 * 1000
-  );
-  if (Date.now() - cached.cachedAt >= adaptiveWindowMs) {
+  if (Date.now() - cached.cachedAt >= DEPARTMENT_REFRESH_TTL_MS) {
     return !isDepartmentInRetryBackoff(dept.departmentId);
   }
   return false;
@@ -11192,7 +11230,9 @@ async function refreshRegisteredDepartmentById(
   return job;
 }
 
-function refreshDueRegisteredDepartments(): Promise<void> {
+function refreshDueRegisteredDepartments(
+  forceAllNow: boolean = false
+): Promise<void> {
   if (dailyDepartmentSweepPromise) {
     return dailyDepartmentSweepPromise;
   }
@@ -11201,23 +11241,71 @@ function refreshDueRegisteredDepartments(): Promise<void> {
     try {
       await ensurePreRegisteredDepartments();
       const departments = await getDepartmentStore().listDepartments();
-      const dueDepartments = departments.filter((dept) =>
-        isDepartmentCacheDueForDailyRefresh(dept)
-      );
+      const dueDepartments = forceAllNow
+        ? departments
+        : departments.filter((dept) => isDepartmentCacheDueForDailyRefresh(dept));
       if (dueDepartments.length === 0) return;
 
+      const attemptStartedAt = Date.now();
+      let updatedCount = 0;
+      let earliestBackoffAt = 0;
+
       for (let i = 0; i < dueDepartments.length; i++) {
+        const dept = dueDepartments[i];
+        const beforeMeta = dailyAnalysisCache.getDepartmentWithStatus(
+          dept.departmentId,
+          null,
+          dept.ownerUid
+        );
         await refreshRegisteredDepartmentById(
-          dueDepartments[i],
-          false,
+          dept,
+          forceAllNow,
           DEPARTMENT_PROFILE_MAX_AGE_MS
         );
+        const afterMeta = dailyAnalysisCache.getDepartmentWithStatus(
+          dept.departmentId,
+          null,
+          dept.ownerUid
+        );
+        if (afterMeta && afterMeta.cachedAt !== beforeMeta?.cachedAt) {
+          updatedCount++;
+        } else {
+          const retryAt = departmentRetryBackoff.get(dept.departmentId) || 0;
+          if (retryAt > Date.now()) {
+            earliestBackoffAt =
+              earliestBackoffAt === 0 ? retryAt : Math.min(earliestBackoffAt, retryAt);
+          }
+        }
         if (i < dueDepartments.length - 1) {
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
       }
+
+      const now = Date.now();
+      if (updatedCount > 0 && earliestBackoffAt === 0) {
+        dailyDepartmentSchedule = {
+          lastAttemptAt: attemptStartedAt,
+          lastCompletedAt: now,
+          nextRunAt: now + DEPARTMENT_REFRESH_TTL_MS,
+        };
+      } else {
+        const nextRetryAt =
+          earliestBackoffAt > now
+            ? earliestBackoffAt
+            : now + DEPARTMENT_RETRY_BACKOFF_MS;
+        dailyDepartmentSchedule = {
+          lastAttemptAt: attemptStartedAt,
+          lastCompletedAt:
+            updatedCount > 0 ? now : dailyDepartmentSchedule.lastCompletedAt,
+          nextRunAt: nextRetryAt,
+        };
+      }
+      saveDailyDepartmentSchedule(dailyDepartmentSchedule);
+
       console.log(
-        `[ScholarLens DailySync] Refreshed ${dueDepartments.length} registered department(s).`
+        `[ScholarLens DailySync] Updated ${updatedCount}/${dueDepartments.length} registered department(s). Next run at ${new Date(
+          dailyDepartmentSchedule.nextRunAt
+        ).toISOString()}.`
       );
     } catch (err) {
       console.warn(
@@ -11631,11 +11719,10 @@ app.get('/api/departments/:departmentId/sync-status', (req, res) => {
     totalFaculty: progress?.totalFaculty ?? null,
     nextRetryAt: activeRetryAt,
     rateLimited: isRateLimited,
-    adaptiveRefreshWindowMs: scholarDirectController.getAdaptiveRefreshWindowMs(
-      60 * 60 * 1000,
-      DEPARTMENT_REFRESH_TTL_MS,
-      3 * 60 * 60 * 1000
-    ),
+    adaptiveRefreshWindowMs: DEPARTMENT_REFRESH_TTL_MS,
+    nextScheduledSyncAt: meta
+      ? meta.cachedAt + DEPARTMENT_REFRESH_TTL_MS
+      : dailyDepartmentSchedule.nextRunAt || null,
   });
 });
 
