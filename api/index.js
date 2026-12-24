@@ -7542,7 +7542,158 @@ async function fetchScholarPhotoBuffer(initialUrl, timeoutMs = 4200, allowRelayF
   }
   return null;
 }
+async function scrapeGoogleScholarViaSerpApi(userId) {
+  const apiKey = String(process.env.SERPAPI_API_KEY || "").trim();
+  if (!apiKey) return null;
+  const stripBidi = (s) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  try {
+    const firstUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${encodeURIComponent(
+      userId
+    )}&hl=en&num=100&start=0&api_key=${encodeURIComponent(apiKey)}`;
+    const firstResp = await fetch(firstUrl, { signal: AbortSignal.timeout(1e4) });
+    if (!firstResp.ok) return null;
+    const firstJson = await firstResp.json();
+    const author = firstJson?.author;
+    if (!author?.name) return null;
+    const name = stripBidi(String(author.name));
+    const affiliation = stripBidi(String(author.affiliations || "Academic Researcher"));
+    const emailText = String(author.email || "");
+    const domainMatch = emailText.match(/Verified email at\s+([a-zA-Z0-9.-]+)/i);
+    const verifiedDomain = domainMatch?.[1]?.replace(/\.$/, "") || "";
+    const fields = Array.isArray(author.interests) ? author.interests.map((item) => stripBidi(String(item?.title || ""))).filter(Boolean) : [];
+    let totalCitations = 0;
+    let hIndex = 0;
+    let i10Index = 0;
+    const table = Array.isArray(firstJson?.cited_by?.table) ? firstJson.cited_by.table : [];
+    for (const row of table) {
+      if (row?.citations?.all !== void 0) {
+        totalCitations = Number(row.citations.all) || 0;
+      } else if (row?.h_index?.all !== void 0) {
+        hIndex = Number(row.h_index.all) || 0;
+      } else if (row?.i10_index?.all !== void 0) {
+        i10Index = Number(row.i10_index.all) || 0;
+      }
+    }
+    const citationsByYear = {};
+    const graph = Array.isArray(firstJson?.cited_by?.graph) ? firstJson.cited_by.graph : [];
+    for (const point of graph) {
+      const yr = Number(point?.year);
+      if (Number.isFinite(yr) && yr >= 1950) {
+        citationsByYear[yr] = Number(point?.citations) || 0;
+      }
+    }
+    const sidebarCoAuthors = [];
+    const coAuthorsRaw = Array.isArray(firstJson?.co_authors) ? firstJson.co_authors : [];
+    for (const co of coAuthorsRaw) {
+      const coName = stripBidi(String(co?.name || ""));
+      if (!coName) continue;
+      const coUserId = co?.author_id ? String(co.author_id).trim() : void 0;
+      const coEmail = String(co?.email || "");
+      const coDomMatch = coEmail.match(/Verified email at\s+([a-zA-Z0-9.-]+)/i);
+      const coDom = coDomMatch?.[1]?.replace(/\.$/, "") || void 0;
+      if (coUserId) {
+        registerScholarColleague(coName, coUserId, true);
+      }
+      sidebarCoAuthors.push({
+        name: coName,
+        affiliation: stripBidi(String(co?.affiliations || "")),
+        ...coDom ? { verifiedDomain: coDom } : {},
+        ...coUserId ? { scholarUserId: coUserId } : {}
+      });
+    }
+    let avatarDataUrl;
+    const thumbUrl = String(author.thumbnail || "").trim();
+    if (thumbUrl.startsWith("https://")) {
+      const fetchedAvatar = await fetchScholarPhotoBuffer(thumbUrl, 3e3, false);
+      if (fetchedAvatar && fetchedAvatar.status === 200 && fetchedAvatar.buffer.length > 250) {
+        avatarDataUrl = `data:${fetchedAvatar.contentType};base64,${fetchedAvatar.buffer.toString(
+          "base64"
+        )}`;
+        avatarBufferCache.set(userId.trim(), {
+          contentType: fetchedAvatar.contentType,
+          buffer: fetchedAvatar.buffer,
+          timestamp: Date.now()
+        });
+      }
+    }
+    const publications = [];
+    const seenNormTitles = /* @__PURE__ */ new Set();
+    const appendArticles = (articles) => {
+      for (const art of articles) {
+        const rawTitle = stripBidi(String(art?.title || ""));
+        if (!rawTitle || rawTitle.length < 4) continue;
+        const year = Number(art?.year) || 0;
+        const citations = Number(art?.cited_by?.value) || 0;
+        const venueText = cleanVenueName(
+          stripBidi(String(art?.publication || "")).replace(/,\s*\d{4}\s*$/, "")
+        );
+        if (shouldExcludeNonPaperRecord({
+          title: rawTitle,
+          venue: venueText,
+          citations,
+          year,
+          fromGoogleScholar: true
+        })) {
+          continue;
+        }
+        const normKey = `${rawTitle.toLowerCase().replace(/[^a-z0-9]/g, "")}::${year}`;
+        if (seenNormTitles.has(normKey)) continue;
+        seenNormTitles.add(normKey);
+        publications.push({
+          title: rawTitle,
+          authorsText: stripBidi(String(art?.authors || "")),
+          venueText,
+          year,
+          citations,
+          scholarUrl: art?.link ? String(art.link) : void 0
+        });
+      }
+    };
+    const firstArticles = Array.isArray(firstJson?.articles) ? firstJson.articles : [];
+    appendArticles(firstArticles);
+    let hasNext = Boolean(firstJson?.serpapi_pagination?.next) && firstArticles.length >= 100;
+    for (let page = 1; page < 15 && hasNext; page++) {
+      const pageUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${encodeURIComponent(
+        userId
+      )}&hl=en&num=100&start=${page * 100}&api_key=${encodeURIComponent(apiKey)}`;
+      const pageResp = await fetch(pageUrl, { signal: AbortSignal.timeout(9e3) }).catch(
+        () => null
+      );
+      if (!pageResp?.ok) break;
+      const pageJson = await pageResp.json();
+      const articles = Array.isArray(pageJson?.articles) ? pageJson.articles : [];
+      if (articles.length === 0) break;
+      appendArticles(articles);
+      hasNext = Boolean(pageJson?.serpapi_pagination?.next) && articles.length >= 100;
+    }
+    return {
+      userId,
+      name,
+      affiliation,
+      verifiedDomain,
+      fields,
+      avatarDataUrl,
+      officialMetrics: {
+        totalCitations,
+        hIndex,
+        i10Index,
+        ...Object.keys(citationsByYear).length > 0 ? { citationsByYear } : {}
+      },
+      sidebarCoAuthors,
+      publications
+    };
+  } catch {
+    return null;
+  }
+}
 async function scrapeGoogleScholarFullProfile(userId, onStatus) {
+  if (process.env.SERPAPI_API_KEY) {
+    const serpResult = await scrapeGoogleScholarViaSerpApi(userId);
+    if (serpResult) {
+      onStatus?.("ok");
+      return serpResult;
+    }
+  }
   try {
     const stripBidi = (s) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
     const makePageUrl = (cstart) => `https://scholar.google.com/citations?user=${encodeURIComponent(
@@ -8872,7 +9023,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
     digests: bundledMirrorDigests,
     registeredUsers: deptFacultyRegs
   }) : { knownWorkTitles: [], knownCollaboratorNames: [] };
-  const needParallelFallback = !options?.strictScholarForId && !effectiveQueryName && isValidScholarId(effectiveUserId) && (!fastStoreIdentity?.name || !fastStoreIdentity?.affiliationHint || !fastStoreIdentity?.orcid);
+  const needParallelFallback = !effectiveQueryName && isValidScholarId(effectiveUserId) && (!fastStoreIdentity?.name || !fastStoreIdentity?.affiliationHint || !fastStoreIdentity?.orcid);
   const parallelFallbackPromise = needParallelFallback ? resolveScholarIdentityByUserIdFallback(effectiveUserId).catch(() => null) : Promise.resolve(null);
   const directScholarState = { status: "error" };
   let scraped = effectiveUserId ? await Promise.race([
@@ -8885,7 +9036,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
   if (scraped && effectiveQueryName && !isSameResearcherName2(scraped.name, effectiveQueryName)) {
     scraped = null;
   }
-  if (!scraped && options?.strictScholarForId && isValidScholarId(effectiveUserId) && (directScholarState.status === "not_found" || directScholarState.status === "rate_limited")) {
+  if (!scraped && options?.strictScholarForId && isValidScholarId(effectiveUserId) && directScholarState.status === "not_found") {
     return null;
   }
   if (!scraped && !effectiveQueryName && effectiveUserId && !isValidScholarId(effectiveUserId)) {
@@ -15478,15 +15629,27 @@ app.get("/api/scholar/analyze", async (req, res) => {
     if (!analysisPromise) {
       analysisPromise = (async () => {
         try {
-          let built = await buildLiveResearcherProfile(resolvedId, queryName, {
-            strictScholarForId: isDirectScholarIdLookup,
-            onScholarStatus: (status, retryAfter) => {
-              scholarOutcome.status = status;
-              scholarOutcome.retryAfterSeconds = retryAfter;
-            }
-          });
+          const isRateLimitedLookup = scholarDirectController.isBlocked() && !process.env.SERPAPI_API_KEY;
+          let built = null;
           let usedStaleFallback = false;
           const lookupId = resolvedId || userId;
+          if (isRateLimitedLookup && isValidScholarId(lookupId)) {
+            const staleEntry = dailyAnalysisCache.getStaleProfile(lookupId, queryName);
+            if (staleEntry?.data?.source === "google-scholar-official" && staleEntry.data.profile?.publications?.length > 0 && (!queryName || isSameResearcherName2(staleEntry.data.profile.name, queryName))) {
+              built = staleEntry.data;
+              usedStaleFallback = true;
+              scholarOutcome.status = "rate_limited";
+            }
+          }
+          if (!built) {
+            built = await buildLiveResearcherProfile(resolvedId, queryName, {
+              strictScholarForId: isDirectScholarIdLookup,
+              onScholarStatus: (status, retryAfter) => {
+                scholarOutcome.status = status;
+                scholarOutcome.retryAfterSeconds = retryAfter;
+              }
+            });
+          }
           if ((!built || built.source !== "google-scholar-official") && isValidScholarId(lookupId) && scholarOutcome.status !== "not_found") {
             const staleEntry = dailyAnalysisCache.getStaleProfile(lookupId, queryName);
             if (staleEntry?.data?.source === "google-scholar-official" && staleEntry.data.profile?.publications?.length > 0 && (!queryName || isSameResearcherName2(staleEntry.data.profile.name, queryName))) {
