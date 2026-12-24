@@ -528,6 +528,9 @@ export default function App() {
       const res = await fetch(`/api/scholar/analyze?${params.toString()}`, {
         signal: controller.signal,
       });
+      const cacheStatus = (
+        res.headers.get('X-ScholarLens-Cache') || ''
+      ).toUpperCase();
       const expiresAtHeader = Number(res.headers.get('X-Cache-Expires-At') || '');
       const data = await res.json();
       if (!res.ok || !data.profile) {
@@ -549,13 +552,20 @@ export default function App() {
           rawProfile.publications || []
         ),
       };
-      clientDailyCache.setProfile(
-        resolved,
-        { requestedUserId: userId, queryName },
-        Number.isFinite(expiresAtHeader) && expiresAtHeader > Date.now()
-          ? expiresAtHeader
-          : undefined
-      );
+      const isFreshOfficialProfile =
+        cacheStatus !== 'STALE' &&
+        cacheStatus !== 'FALLBACK' &&
+        !data.usedStaleFallback &&
+        (!data.source || data.source === 'google-scholar-official');
+      if (isFreshOfficialProfile) {
+        clientDailyCache.setProfile(
+          resolved,
+          { requestedUserId: userId, queryName },
+          Number.isFinite(expiresAtHeader) && expiresAtHeader > Date.now()
+            ? expiresAtHeader
+            : undefined
+        );
+      }
       applyResolvedProfile(resolved, options);
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
@@ -704,6 +714,7 @@ export default function App() {
                   activeDepartmentIdRef.current === cleanId
                 ) {
                   const isStillStale =
+                    pollCacheStatus === 'STALE' ||
                     pollCacheStatus === 'STALE-REVALIDATING';
                   const validExpires =
                     !isStillStale &&
@@ -781,7 +792,9 @@ export default function App() {
               data?.aggregatedProfile &&
               activeDepartmentIdRef.current === cleanId
             ) {
-              const isStaleResp = cacheStatus === 'STALE-REVALIDATING';
+              const isStaleResp =
+                cacheStatus === 'STALE' ||
+                cacheStatus === 'STALE-REVALIDATING';
               applyDepartmentPayload(data, {
                 fromPopState: true,
                 skipClientCacheWrite: isStaleResp,
@@ -875,7 +888,9 @@ export default function App() {
             const bgCacheStatus = (
               bgRes.headers.get('X-ScholarLens-Cache') || ''
             ).toUpperCase();
-            const isBgStale = bgCacheStatus === 'STALE-REVALIDATING';
+            const isBgStale =
+              bgCacheStatus === 'STALE' ||
+              bgCacheStatus === 'STALE-REVALIDATING';
             const bgExpiresAt = Number(
               bgRes.headers.get('X-Cache-Expires-At') || ''
             );
@@ -941,7 +956,8 @@ export default function App() {
       const cacheStatus = (
         res.headers.get('X-ScholarLens-Cache') || ''
       ).toUpperCase();
-      const isStaleRevalidating = cacheStatus === 'STALE-REVALIDATING';
+      const isStaleRevalidating =
+        cacheStatus === 'STALE' || cacheStatus === 'STALE-REVALIDATING';
       const expiresAtHeader = Number(res.headers.get('X-Cache-Expires-At') || '');
       const data = await res.json();
       if (!res.ok || !data.department) {

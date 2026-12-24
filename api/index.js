@@ -7271,7 +7271,7 @@ async function fetchScholarPageHtml(url, allowRelayFallback = true) {
       }
       const resp = await fetch(url, {
         headers,
-        signal: AbortSignal.timeout(allowRelayFallback ? 4500 : 2200)
+        signal: AbortSignal.timeout(allowRelayFallback ? 5e3 : 2800)
       });
       if (resp.status === 429 || resp.status === 503) {
         const retryAfter = Number(resp.headers.get("retry-after") || "");
@@ -7634,6 +7634,9 @@ async function scrapeGoogleScholarFullProfile(userId) {
       const MAX_PAGES = 15;
       const BATCH_SIZE = 3;
       for (let startPage = 1; startPage < MAX_PAGES; startPage += BATCH_SIZE) {
+        if (scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
+          break;
+        }
         const batchIndices = [];
         for (let p = startPage; p < Math.min(MAX_PAGES, startPage + BATCH_SIZE); p++) {
           batchIndices.push(p);
@@ -7642,7 +7645,7 @@ async function scrapeGoogleScholarFullProfile(userId) {
           batchIndices.map(async (pageIdx) => {
             const url = makePageUrl(pageIdx * 100);
             let html = await fetchScholarPageHtml(url, false);
-            if (!html) {
+            if (!html && !scholarRelayController.isBlocked()) {
               html = await fetchScholarPageHtml(url, true);
             }
             return { pageIdx, html };
@@ -7736,7 +7739,7 @@ async function scrapeGoogleScholarFullProfile(userId) {
         }
       }
     })();
-    const colleaguesTask = (async () => {
+    const runColleaguesTask = async () => {
       try {
         const colleaguesUrl = `https://scholar.google.com/citations?view_op=list_colleagues&hl=en&user=${encodeURIComponent(
           userId
@@ -7776,17 +7779,23 @@ async function scrapeGoogleScholarFullProfile(userId) {
         }
       } catch {
       }
-    })();
+    };
     await Promise.race([
-      Promise.allSettled([extraPagesTask, colleaguesTask]),
+      extraPagesTask,
       new Promise(
-        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 14e3 : 2800)
+        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 28e3 : 1e3)
       )
     ]);
     await Promise.race([
       avatarTask,
       new Promise((resolve) => setTimeout(resolve, 2600))
     ]);
+    if (firstRows.length < 100 && !scholarDirectController.isBlocked()) {
+      await Promise.race([
+        runColleaguesTask(),
+        new Promise((resolve) => setTimeout(resolve, 2500))
+      ]);
+    }
     const publications = [];
     const seenNormTitles = /* @__PURE__ */ new Set();
     for (const pageHtml of pagesHtml) {
@@ -8883,7 +8892,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput) {
   const parallelFallbackPromise = needParallelFallback ? resolveScholarIdentityByUserIdFallback(effectiveUserId).catch(() => null) : Promise.resolve(null);
   let scraped = effectiveUserId ? await Promise.race([
     scrapeGoogleScholarFullProfile(effectiveUserId),
-    new Promise((resolve) => setTimeout(() => resolve(null), 24e3))
+    new Promise((resolve) => setTimeout(() => resolve(null), 45e3))
   ]) : null;
   if (scraped && effectiveQueryName && !isSameResearcherName2(scraped.name, effectiveQueryName)) {
     scraped = null;
@@ -14312,12 +14321,12 @@ async function resolveCachedOrLiveScholarProfile(scholarUserId, forceRefresh = f
   const cacheKey = `${cleanId.toLowerCase()}::`;
   if (!forceRefresh) {
     const dailyCached = dailyAnalysisCache.getProfile(cleanId, void 0, maxAgeMs);
-    if (dailyCached) {
+    if (dailyCached && dailyCached.data.source === "google-scholar-official") {
       return dailyCached.data;
     }
     const memCached = profileCache.get(cacheKey);
     const effectiveMemTtl = typeof maxAgeMs === "number" && maxAgeMs > 0 ? Math.min(PROFILE_FRESH_TTL_MS, maxAgeMs) : PROFILE_FRESH_TTL_MS;
-    if (memCached && Date.now() - memCached.timestamp < effectiveMemTtl) {
+    if (memCached && memCached.data.source === "google-scholar-official" && Date.now() - memCached.timestamp < effectiveMemTtl) {
       return memCached.data;
     }
   }
@@ -14348,7 +14357,8 @@ async function resolveCachedOrLiveScholarProfile(scholarUserId, forceRefresh = f
       built.profile.publications = enrichAndPrewarmProfileCoAuthors(
         built.profile.publications || []
       );
-      if (!usedStaleFallback) {
+      const isFreshOfficial = !usedStaleFallback && built.source === "google-scholar-official";
+      if (isFreshOfficial) {
         dailyAnalysisCache.setProfile(built, {
           requestedUserId: cleanId,
           queryName: built.profile.name
@@ -14360,7 +14370,7 @@ async function resolveCachedOrLiveScholarProfile(scholarUserId, forceRefresh = f
         }
         profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
       }
-      return { ...built, usedStaleFallback };
+      return { ...built, usedStaleFallback: !isFreshOfficial };
     } finally {
       inFlightProfileResolves.delete(inflightKey);
     }
@@ -15431,14 +15441,14 @@ app.get("/api/scholar/analyze", async (req, res) => {
   const cacheKey = `${userId.toLowerCase()}::${queryName.toLowerCase()}`;
   if (!forceRefresh) {
     const dailyCached = dailyAnalysisCache.getProfile(userId, queryName);
-    if (dailyCached) {
+    if (dailyCached && dailyCached.data.source === "google-scholar-official") {
       res.setHeader("X-ScholarLens-Cache", "HIT");
       res.setHeader("X-Cache-Expires-At", String(dailyCached.expiresAt));
       res.json(dailyCached.data);
       return;
     }
     const memCached = profileCache.get(cacheKey);
-    if (memCached && Date.now() - memCached.timestamp < PROFILE_FRESH_TTL_MS) {
+    if (memCached && memCached.data.source === "google-scholar-official" && Date.now() - memCached.timestamp < PROFILE_FRESH_TTL_MS) {
       res.setHeader("X-ScholarLens-Cache", "HIT");
       res.setHeader(
         "X-Cache-Expires-At",
@@ -15453,7 +15463,7 @@ app.get("/api/scholar/analyze", async (req, res) => {
     const resolvedId = hasRealUserId ? userId : queryName ? await resolveGoogleScholarIdByName(queryName) || "" : userId;
     if (!forceRefresh && resolvedId) {
       const resolvedCached = dailyAnalysisCache.getProfile(resolvedId, queryName);
-      if (resolvedCached) {
+      if (resolvedCached && resolvedCached.data.source === "google-scholar-official") {
         dailyAnalysisCache.setProfile(resolvedCached.data, {
           requestedUserId: userId || resolvedId,
           queryName
@@ -15490,7 +15500,8 @@ app.get("/api/scholar/analyze", async (req, res) => {
           built.profile.publications = enrichAndPrewarmProfileCoAuthors(
             built.profile.publications || []
           );
-          if (!usedStaleFallback) {
+          const isFreshOfficial = !usedStaleFallback && built.source === "google-scholar-official";
+          if (isFreshOfficial) {
             dailyAnalysisCache.setProfile(built, {
               requestedUserId: userId || resolvedId,
               queryName
@@ -15500,21 +15511,21 @@ app.get("/api/scholar/analyze", async (req, res) => {
               void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {
               });
             }
+            profileCache.set(cacheKey, {
+              timestamp: Date.now(),
+              data: built
+            });
+            if (built.profile.scholarUserId) {
+              profileCache.set(
+                `${built.profile.scholarUserId.toLowerCase()}::`,
+                {
+                  timestamp: Date.now(),
+                  data: built
+                }
+              );
+            }
           }
-          profileCache.set(cacheKey, {
-            timestamp: Date.now(),
-            data: built
-          });
-          if (built.profile.scholarUserId) {
-            profileCache.set(
-              `${built.profile.scholarUserId.toLowerCase()}::`,
-              {
-                timestamp: Date.now(),
-                data: built
-              }
-            );
-          }
-          return built;
+          return { ...built, usedStaleFallback: !isFreshOfficial };
         } finally {
           inFlightProfileResolves.delete(inflightKey);
         }
@@ -15528,14 +15539,17 @@ app.get("/api/scholar/analyze", async (req, res) => {
       });
       return;
     }
-    const storedProfileMeta = dailyAnalysisCache.getProfile(
+    const isStaleOrFallback = Boolean(finalResult.usedStaleFallback) || finalResult.source !== "google-scholar-official";
+    const storedProfileMeta = !isStaleOrFallback ? dailyAnalysisCache.getProfile(
       finalResult.profile.scholarUserId || resolvedId || userId,
       queryName
-    );
-    res.setHeader("X-ScholarLens-Cache", "MISS");
+    ) : null;
+    res.setHeader("X-ScholarLens-Cache", isStaleOrFallback ? "STALE" : "MISS");
     res.setHeader(
       "X-Cache-Expires-At",
-      String(storedProfileMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS)
+      String(
+        isStaleOrFallback ? Date.now() + 2 * 60 * 1e3 : storedProfileMeta?.expiresAt || Date.now() + DAILY_CACHE_TTL_MS
+      )
     );
     res.json(finalResult);
   } catch {
