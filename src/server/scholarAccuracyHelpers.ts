@@ -404,14 +404,12 @@ export function shouldExcludeNonPaperRecord(params: {
     'open science framework',
     'osf.io',
     'virological',
-    'thesis',
-    'dissertation',
-    'master thesis',
-    'phd thesis',
-    'bachelor thesis',
-    'poster',
-    'patent',
-    'us patent',
+  ];
+  const alwaysExcludedVenueRegexes: RegExp[] = [
+    /\b(?:phd|master'?s?|bachelor'?s?|doctoral|honor'?s?)?\s*thesis\b/i,
+    /\bdissertation\b/i,
+    /\bposter(?:s|\s+session|\s+presentation)?\b/i,
+    /\b(?:us\s+)?patents?\b/i,
   ];
   const oaOnlyPreprintVenuePatterns = [
     'arxiv',
@@ -432,7 +430,10 @@ export function shouldExcludeNonPaperRecord(params: {
   const nonPaperVenuePatterns = fromGs
     ? alwaysExcludedVenuePatterns
     : [...alwaysExcludedVenuePatterns, ...oaOnlyPreprintVenuePatterns];
-  if (nonPaperVenuePatterns.some((pat) => vLower.includes(pat))) {
+  if (
+    nonPaperVenuePatterns.some((pat) => vLower.includes(pat)) ||
+    alwaysExcludedVenueRegexes.some((rx) => rx.test(vLower))
+  ) {
     return true;
   }
 

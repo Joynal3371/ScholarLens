@@ -4058,6 +4058,20 @@ var AdaptiveRateController = class {
   }
   hydrate(raw) {
     if (!raw || typeof raw !== "object") return;
+    if (typeof raw.headerProfileIndex === "number" && raw.headerProfileIndex >= 0) {
+      this.headerProfileIndex = Math.floor(raw.headerProfileIndex) % CONSISTENT_BROWSER_PROFILES.length;
+    }
+    const currentNow = this.now();
+    const isStaleSnapshot = typeof raw.lastUpdatedAt === "number" && raw.lastUpdatedAt > 0 && currentNow - raw.lastUpdatedAt > 30 * 60 * 1e3;
+    if (isStaleSnapshot) {
+      this.currentDelayMs = this.profile.baseDelayMs;
+      this.consecutiveBlocks = 0;
+      this.consecutiveTransientErrors = 0;
+      this.blockedUntil = 0;
+      this.latencyEmaMs = 0;
+      this.lastUpdatedAt = currentNow;
+      return;
+    }
     if (typeof raw.currentDelayMs === "number" && Number.isFinite(raw.currentDelayMs) && raw.currentDelayMs >= this.profile.minDelayMs) {
       this.currentDelayMs = Math.min(this.profile.maxDelayMs, Math.round(raw.currentDelayMs));
     }
@@ -4065,13 +4079,13 @@ var AdaptiveRateController = class {
       this.consecutiveBlocks = Math.min(10, Math.floor(raw.consecutiveBlocks));
     }
     if (typeof raw.blockedUntil === "number" && Number.isFinite(raw.blockedUntil)) {
-      this.blockedUntil = raw.blockedUntil > this.now() - this.profile.maxCooldownMs ? Math.max(0, raw.blockedUntil) : 0;
+      this.blockedUntil = raw.blockedUntil > currentNow - this.profile.maxCooldownMs ? Math.max(0, raw.blockedUntil) : 0;
     }
     if (typeof raw.latencyEmaMs === "number" && raw.latencyEmaMs >= 0) {
       this.latencyEmaMs = raw.latencyEmaMs;
     }
-    if (typeof raw.headerProfileIndex === "number" && raw.headerProfileIndex >= 0) {
-      this.headerProfileIndex = Math.floor(raw.headerProfileIndex) % CONSISTENT_BROWSER_PROFILES.length;
+    if (typeof raw.lastUpdatedAt === "number" && raw.lastUpdatedAt > 0) {
+      this.lastUpdatedAt = raw.lastUpdatedAt;
     }
   }
   getBrowserHeaders() {
@@ -4112,6 +4126,11 @@ var AdaptiveRateController = class {
       return { allowed: true, isCanary: true };
     }
     const currentNow = this.now();
+    if (this.lastUpdatedAt > 0 && currentNow - this.lastUpdatedAt > 15 * 60 * 1e3 && this.currentDelayMs > this.profile.baseDelayMs) {
+      this.currentDelayMs = this.profile.baseDelayMs;
+      this.consecutiveSuccesses = 0;
+      this.consecutiveTransientErrors = 0;
+    }
     const waitMs = Math.max(0, this.nextSlotAt - currentNow);
     const jitterMs = Math.floor(
       this.random() * this.currentDelayMs * this.profile.jitterRatio
@@ -6085,15 +6104,13 @@ function shouldExcludeNonPaperRecord(params) {
     "code ocean",
     "open science framework",
     "osf.io",
-    "virological",
-    "thesis",
-    "dissertation",
-    "master thesis",
-    "phd thesis",
-    "bachelor thesis",
-    "poster",
-    "patent",
-    "us patent"
+    "virological"
+  ];
+  const alwaysExcludedVenueRegexes = [
+    /\b(?:phd|master'?s?|bachelor'?s?|doctoral|honor'?s?)?\s*thesis\b/i,
+    /\bdissertation\b/i,
+    /\bposter(?:s|\s+session|\s+presentation)?\b/i,
+    /\b(?:us\s+)?patents?\b/i
   ];
   const oaOnlyPreprintVenuePatterns = [
     "arxiv",
@@ -6112,7 +6129,7 @@ function shouldExcludeNonPaperRecord(params) {
     "white paper"
   ];
   const nonPaperVenuePatterns = fromGs ? alwaysExcludedVenuePatterns : [...alwaysExcludedVenuePatterns, ...oaOnlyPreprintVenuePatterns];
-  if (nonPaperVenuePatterns.some((pat) => vLower.includes(pat))) {
+  if (nonPaperVenuePatterns.some((pat) => vLower.includes(pat)) || alwaysExcludedVenueRegexes.some((rx) => rx.test(vLower))) {
     return true;
   }
   const repositoryPatterns = [
@@ -7686,7 +7703,7 @@ async function scrapeGoogleScholarViaSerpApi(userId) {
     return null;
   }
 }
-async function scrapeGoogleScholarFullProfile(userId, onStatus) {
+async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile) {
   if (process.env.SERPAPI_API_KEY) {
     const serpResult = await scrapeGoogleScholarViaSerpApi(userId);
     if (serpResult) {
@@ -7812,7 +7829,89 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus) {
         });
       }
     }
+    const parsePublicationsFromPagesHtml = (targetPagesHtml) => {
+      const parsed = [];
+      const seenNormTitles = /* @__PURE__ */ new Set();
+      for (const pageHtml of targetPagesHtml) {
+        const rowMatches = [
+          ...pageHtml.matchAll(/<tr class="gsc_a_tr">([\s\S]*?)<\/tr>/gi)
+        ];
+        for (const row of rowMatches) {
+          const rowHtml = row[1];
+          if (rowHtml.includes('class="gsc_a_e"')) continue;
+          const hrefMatch = rowHtml.match(
+            /<a[^>]*href="([^"]+)"[^>]*class="gsc_a_at"/i
+          );
+          const rawHref = hrefMatch?.[1] ? decodeHtmlEntities(hrefMatch[1]) : "";
+          const scholarUrl = rawHref ? rawHref.startsWith("http") ? rawHref : `https://scholar.google.com${rawHref}` : void 0;
+          const tMatch = rowHtml.match(/class="gsc_a_at"[^>]*>([\s\S]*?)<\/a>/i);
+          const rawTitle = decodeHtmlEntities(
+            (tMatch?.[1] || "").replace(/<[^>]+>/g, " ")
+          ).replace(/\s+/g, " ");
+          if (!rawTitle || rawTitle.length < 4) continue;
+          const grays = [
+            ...rowHtml.matchAll(/class="gs_gray"[^>]*>([\s\S]*?)<\/div>/gi)
+          ].map(
+            (m) => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ")
+          );
+          const authorsText = grays[0] || "";
+          const rawVenueLine = grays[1] || "";
+          const venueText = rawVenueLine.replace(/,\s*\d{4}\s*$/, "").trim();
+          const citMatch = rowHtml.match(
+            /class="gsc_a_ac[^"]*"[^>]*>([\d,\s\u00A0\u202F]+)<\/a>/i
+          );
+          const citations = parseScholarCitationCount(citMatch?.[1]);
+          const yrMatch = rowHtml.match(
+            /class="gsc_a_h gsc_a_hc[^"]*"[^>]*>(\d{4})<\/span>/i
+          );
+          let year = yrMatch?.[1] ? Number(yrMatch[1]) : 0;
+          if (!year) {
+            const fallbackYr = rawVenueLine.match(/\b(19[5-9]\d|20[0-3]\d)\b/) || rawTitle.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
+            year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 0;
+          }
+          if (shouldExcludeNonPaperRecord({
+            title: rawTitle,
+            venue: venueText,
+            citations,
+            year,
+            fromGoogleScholar: true
+          })) {
+            continue;
+          }
+          const fullNormTitle = rawTitle.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const normTitleKey = `${fullNormTitle}::${year || 0}`;
+          if (seenNormTitles.has(normTitleKey)) {
+            continue;
+          }
+          seenNormTitles.add(normTitleKey);
+          parsed.push({
+            title: rawTitle,
+            authorsText,
+            venueText: cleanVenueName(venueText),
+            year,
+            citations,
+            scholarUrl
+          });
+        }
+      }
+      return parsed;
+    };
     let avatarDataUrl;
+    const emitPartial = () => {
+      if (!onPartialProfile) return;
+      onPartialProfile({
+        userId,
+        name,
+        affiliation,
+        verifiedDomain,
+        fields,
+        avatarDataUrl,
+        officialMetrics,
+        sidebarCoAuthors,
+        publications: parsePublicationsFromPagesHtml(pagesHtml)
+      });
+    };
+    emitPartial();
     const extractedPhotoMeta = extractScholarPhotoUrlsFromHtml(firstPage, userId);
     const extraPagesTask = (async () => {
       if (firstRows.length < 100) return;
@@ -7834,6 +7933,7 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus) {
           })
         );
         let reachedEnd = false;
+        let addedAny = false;
         for (const item of batchResults) {
           if (item.status === "rate_limited" || item.status === "not_found") {
             reachedEnd = true;
@@ -7847,11 +7947,13 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus) {
           const hasEmptyMarker = item.html.includes('class="gsc_a_e"');
           if (rowsInPage.length > 0 && !hasEmptyMarker) {
             pagesHtml.push(item.html);
+            addedAny = true;
           }
           if (rowsInPage.length < 100 || hasEmptyMarker) {
             reachedEnd = true;
           }
         }
+        if (addedAny) emitPartial();
         if (reachedEnd) break;
       }
     })();
@@ -7894,6 +7996,7 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus) {
             timestamp: Date.now()
           });
           negativeScholarPhotoCache.delete(userId.trim());
+          emitPartial();
         };
         try {
           const fastWinner = await Promise.any(
@@ -7924,77 +8027,14 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus) {
     await Promise.race([
       extraPagesTask,
       new Promise(
-        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 32e3 : 1e3)
+        (resolve) => setTimeout(resolve, firstRows.length >= 100 ? 25e3 : 1e3)
       )
     ]);
     await Promise.race([
       avatarTask,
       new Promise((resolve) => setTimeout(resolve, 2600))
     ]);
-    const publications = [];
-    const seenNormTitles = /* @__PURE__ */ new Set();
-    for (const pageHtml of pagesHtml) {
-      const rowMatches = [
-        ...pageHtml.matchAll(/<tr class="gsc_a_tr">([\s\S]*?)<\/tr>/gi)
-      ];
-      for (const row of rowMatches) {
-        const rowHtml = row[1];
-        if (rowHtml.includes('class="gsc_a_e"')) continue;
-        const hrefMatch = rowHtml.match(
-          /<a[^>]*href="([^"]+)"[^>]*class="gsc_a_at"/i
-        );
-        const rawHref = hrefMatch?.[1] ? decodeHtmlEntities(hrefMatch[1]) : "";
-        const scholarUrl = rawHref ? rawHref.startsWith("http") ? rawHref : `https://scholar.google.com${rawHref}` : void 0;
-        const tMatch = rowHtml.match(/class="gsc_a_at"[^>]*>([\s\S]*?)<\/a>/i);
-        const rawTitle = decodeHtmlEntities(
-          (tMatch?.[1] || "").replace(/<[^>]+>/g, " ")
-        ).replace(/\s+/g, " ");
-        if (!rawTitle || rawTitle.length < 4) continue;
-        const grays = [
-          ...rowHtml.matchAll(/class="gs_gray"[^>]*>([\s\S]*?)<\/div>/gi)
-        ].map(
-          (m) => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ")
-        );
-        const authorsText = grays[0] || "";
-        const rawVenueLine = grays[1] || "";
-        const venueText = rawVenueLine.replace(/,\s*\d{4}\s*$/, "").trim();
-        const citMatch = rowHtml.match(
-          /class="gsc_a_ac[^"]*"[^>]*>([\d,\s\u00A0\u202F]+)<\/a>/i
-        );
-        const citations = parseScholarCitationCount(citMatch?.[1]);
-        const yrMatch = rowHtml.match(
-          /class="gsc_a_h gsc_a_hc[^"]*"[^>]*>(\d{4})<\/span>/i
-        );
-        let year = yrMatch?.[1] ? Number(yrMatch[1]) : 0;
-        if (!year) {
-          const fallbackYr = rawVenueLine.match(/\b(19[5-9]\d|20[0-3]\d)\b/) || rawTitle.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
-          year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 0;
-        }
-        if (shouldExcludeNonPaperRecord({
-          title: rawTitle,
-          venue: venueText,
-          citations,
-          year,
-          fromGoogleScholar: true
-        })) {
-          continue;
-        }
-        const fullNormTitle = rawTitle.toLowerCase().replace(/[^a-z0-9]/g, "");
-        const normTitleKey = `${fullNormTitle}::${year || 0}`;
-        if (seenNormTitles.has(normTitleKey)) {
-          continue;
-        }
-        seenNormTitles.add(normTitleKey);
-        publications.push({
-          title: rawTitle,
-          authorsText,
-          venueText: cleanVenueName(venueText),
-          year,
-          citations,
-          scholarUrl
-        });
-      }
-    }
+    const publications = parsePublicationsFromPagesHtml(pagesHtml);
     return {
       userId,
       name,
@@ -9026,13 +9066,23 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
   const needParallelFallback = !effectiveQueryName && isValidScholarId(effectiveUserId) && (!fastStoreIdentity?.name || !fastStoreIdentity?.affiliationHint || !fastStoreIdentity?.orcid);
   const parallelFallbackPromise = needParallelFallback ? resolveScholarIdentityByUserIdFallback(effectiveUserId).catch(() => null) : Promise.resolve(null);
   const directScholarState = { status: "error" };
+  let partialScraped = null;
   let scraped = effectiveUserId ? await Promise.race([
-    scrapeGoogleScholarFullProfile(effectiveUserId, (status, retryAfter) => {
-      directScholarState.status = status;
-      options?.onScholarStatus?.(status, retryAfter);
-    }),
+    scrapeGoogleScholarFullProfile(
+      effectiveUserId,
+      (status, retryAfter) => {
+        directScholarState.status = status;
+        options?.onScholarStatus?.(status, retryAfter);
+      },
+      (partial) => {
+        partialScraped = partial;
+      }
+    ),
     new Promise((resolve) => setTimeout(() => resolve(null), 48e3))
   ]) : null;
+  if (!scraped && partialScraped) {
+    scraped = partialScraped;
+  }
   if (scraped && effectiveQueryName && !isSameResearcherName2(scraped.name, effectiveQueryName)) {
     scraped = null;
   }

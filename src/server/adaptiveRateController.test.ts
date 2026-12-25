@@ -128,3 +128,39 @@ test('AdaptiveRateController respects transient error threshold without immediat
   controller.recordTransientError();
   assert.equal(controller.isBlocked(), true);
 });
+
+test('AdaptiveRateController resets stale backoff snapshots and idle elevated delays', async () => {
+  let clock = Date.UTC(2026, 11, 24, 10, 0, 0);
+  const controller = new AdaptiveRateController({
+    profile: {
+      ...DEFAULT_SCHOLAR_DIRECT_PROFILE,
+      baseDelayMs: 1800,
+    },
+    now: () => clock,
+    random: () => 0,
+  });
+
+  // Snapshot from 2 hours ago should reset delay, blocks, and cooldown
+  controller.hydrate({
+    state: 'open',
+    currentDelayMs: 9000,
+    consecutiveBlocks: 4,
+    blockedUntil: clock - 60 * 60 * 1000,
+    lastUpdatedAt: clock - 2 * 60 * 60 * 1000,
+  });
+  assert.equal(controller.getState(), 'closed');
+  assert.equal(controller.getCurrentDelayMs(), 1800);
+
+  // Elevated delay in closed state decays back to baseDelayMs after >15m idle
+  controller.hydrate({
+    state: 'closed',
+    currentDelayMs: 6000,
+    consecutiveBlocks: 0,
+    blockedUntil: 0,
+    lastUpdatedAt: clock - 16 * 60 * 1000,
+  });
+  assert.equal(controller.getCurrentDelayMs(), 6000);
+  const slot = await controller.tryAcquireSlot();
+  assert.equal(slot.allowed, true);
+  assert.equal(controller.getCurrentDelayMs(), 1800);
+});

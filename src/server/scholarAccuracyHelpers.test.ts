@@ -316,3 +316,56 @@ test('shouldExcludeNonPaperRecord preserves peer-reviewed Data in Brief data art
   );
 });
 
+test('shouldExcludeNonPaperRecord does not falsely match thesis/poster/patent inside words like synthesis or posterior', () => {
+  assert.equal(
+    shouldExcludeNonPaperRecord({
+      title: 'Equivalence in answer set programming',
+      venue: 'International Workshop on Logic-Based Program Synthesis and Transformation …',
+      citations: 99,
+      year: 2001,
+      fromGoogleScholar: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExcludeNonPaperRecord({
+      title: 'Photosynthetic efficiency study',
+      venue: 'Journal of Photosynthesis Research',
+      citations: 12,
+      year: 2020,
+      fromGoogleScholar: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExcludeNonPaperRecord({
+      title: 'Bayesian posterior estimation',
+      venue: 'Posterior Analysis Symposium',
+      citations: 5,
+      year: 2021,
+      fromGoogleScholar: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExcludeNonPaperRecord({
+      title: 'On Algorithms in Quantum Computing',
+      venue: 'PhD Thesis, University of Waterloo, Canada',
+      citations: 2,
+      year: 2007,
+      fromGoogleScholar: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldExcludeNonPaperRecord({
+      title: 'Neural network accelerator',
+      venue: 'US Patent 10,123,456',
+      citations: 4,
+      year: 2019,
+      fromGoogleScholar: true,
+    }),
+    true
+  );
+});
+

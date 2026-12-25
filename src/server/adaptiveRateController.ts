@@ -164,6 +164,28 @@ export class AdaptiveRateController {
 
   public hydrate(raw: Partial<AdaptiveRateSnapshot> | null | undefined): void {
     if (!raw || typeof raw !== 'object') return;
+    if (typeof raw.headerProfileIndex === 'number' && raw.headerProfileIndex >= 0) {
+      this.headerProfileIndex =
+        Math.floor(raw.headerProfileIndex) % CONSISTENT_BROWSER_PROFILES.length;
+    }
+
+    const currentNow = this.now();
+    const isStaleSnapshot =
+      typeof raw.lastUpdatedAt === 'number' &&
+      raw.lastUpdatedAt > 0 &&
+      currentNow - raw.lastUpdatedAt > 30 * 60 * 1000;
+
+    if (isStaleSnapshot) {
+      // Do not drag old backoff delays or cooldowns across long idle periods
+      this.currentDelayMs = this.profile.baseDelayMs;
+      this.consecutiveBlocks = 0;
+      this.consecutiveTransientErrors = 0;
+      this.blockedUntil = 0;
+      this.latencyEmaMs = 0;
+      this.lastUpdatedAt = currentNow;
+      return;
+    }
+
     if (
       typeof raw.currentDelayMs === 'number' &&
       Number.isFinite(raw.currentDelayMs) &&
@@ -177,16 +199,15 @@ export class AdaptiveRateController {
     if (typeof raw.blockedUntil === 'number' && Number.isFinite(raw.blockedUntil)) {
       // Only preserve active/recent cooldowns (ignore stale timestamps from long ago)
       this.blockedUntil =
-        raw.blockedUntil > this.now() - this.profile.maxCooldownMs
+        raw.blockedUntil > currentNow - this.profile.maxCooldownMs
           ? Math.max(0, raw.blockedUntil)
           : 0;
     }
     if (typeof raw.latencyEmaMs === 'number' && raw.latencyEmaMs >= 0) {
       this.latencyEmaMs = raw.latencyEmaMs;
     }
-    if (typeof raw.headerProfileIndex === 'number' && raw.headerProfileIndex >= 0) {
-      this.headerProfileIndex =
-        Math.floor(raw.headerProfileIndex) % CONSISTENT_BROWSER_PROFILES.length;
+    if (typeof raw.lastUpdatedAt === 'number' && raw.lastUpdatedAt > 0) {
+      this.lastUpdatedAt = raw.lastUpdatedAt;
     }
   }
 
@@ -235,6 +256,15 @@ export class AdaptiveRateController {
     }
 
     const currentNow = this.now();
+    if (
+      this.lastUpdatedAt > 0 &&
+      currentNow - this.lastUpdatedAt > 15 * 60 * 1000 &&
+      this.currentDelayMs > this.profile.baseDelayMs
+    ) {
+      this.currentDelayMs = this.profile.baseDelayMs;
+      this.consecutiveSuccesses = 0;
+      this.consecutiveTransientErrors = 0;
+    }
     const waitMs = Math.max(0, this.nextSlotAt - currentNow);
     const jitterMs = Math.floor(
       this.random() * this.currentDelayMs * this.profile.jitterRatio

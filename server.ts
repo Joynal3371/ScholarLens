@@ -1899,7 +1899,8 @@ async function scrapeGoogleScholarViaSerpApi(
 
 async function scrapeGoogleScholarFullProfile(
   userId: string,
-  onStatus?: (status: ScholarPageFetchStatus, retryAfterSeconds?: number) => void
+  onStatus?: (status: ScholarPageFetchStatus, retryAfterSeconds?: number) => void,
+  onPartialProfile?: (partial: ScrapedScholarProfile) => void
 ): Promise<ScrapedScholarProfile | null> {
   if (process.env.SERPAPI_API_KEY) {
     const serpResult = await scrapeGoogleScholarViaSerpApi(userId);
@@ -2045,8 +2046,113 @@ async function scrapeGoogleScholarFullProfile(
       }
     }
 
+    const parsePublicationsFromPagesHtml = (
+      targetPagesHtml: string[]
+    ): ScrapedScholarPublication[] => {
+      const parsed: ScrapedScholarPublication[] = [];
+      const seenNormTitles = new Set<string>();
+
+      for (const pageHtml of targetPagesHtml) {
+        const rowMatches = [
+          ...pageHtml.matchAll(/<tr class="gsc_a_tr">([\s\S]*?)<\/tr>/gi),
+        ];
+        for (const row of rowMatches) {
+          const rowHtml = row[1];
+          if (rowHtml.includes('class="gsc_a_e"')) continue;
+          const hrefMatch = rowHtml.match(
+            /<a[^>]*href="([^"]+)"[^>]*class="gsc_a_at"/i
+          );
+          const rawHref = hrefMatch?.[1] ? decodeHtmlEntities(hrefMatch[1]) : '';
+          const scholarUrl = rawHref
+            ? rawHref.startsWith('http')
+              ? rawHref
+              : `https://scholar.google.com${rawHref}`
+            : undefined;
+
+          const tMatch = rowHtml.match(/class="gsc_a_at"[^>]*>([\s\S]*?)<\/a>/i);
+          const rawTitle = decodeHtmlEntities(
+            (tMatch?.[1] || '').replace(/<[^>]+>/g, ' ')
+          ).replace(/\s+/g, ' ');
+          if (!rawTitle || rawTitle.length < 4) continue;
+
+          const grays = [
+            ...rowHtml.matchAll(/class="gs_gray"[^>]*>([\s\S]*?)<\/div>/gi),
+          ].map((m) =>
+            decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ')
+          );
+          const authorsText = grays[0] || '';
+          const rawVenueLine = grays[1] || '';
+          const venueText = rawVenueLine.replace(/,\s*\d{4}\s*$/, '').trim();
+
+          const citMatch = rowHtml.match(
+            /class="gsc_a_ac[^"]*"[^>]*>([\d,\s\u00A0\u202F]+)<\/a>/i
+          );
+          const citations = parseScholarCitationCount(citMatch?.[1]);
+
+          const yrMatch = rowHtml.match(
+            /class="gsc_a_h gsc_a_hc[^"]*"[^>]*>(\d{4})<\/span>/i
+          );
+          let year = yrMatch?.[1] ? Number(yrMatch[1]) : 0;
+          if (!year) {
+            const fallbackYr =
+              rawVenueLine.match(/\b(19[5-9]\d|20[0-3]\d)\b/) ||
+              rawTitle.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
+            year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 0;
+          }
+
+          // Ignore datasets, open data, code repositories, theses, patents, and corrupted strings immediately
+          if (
+            shouldExcludeNonPaperRecord({
+              title: rawTitle,
+              venue: venueText,
+              citations,
+              year,
+              fromGoogleScholar: true,
+            })
+          ) {
+            continue;
+          }
+
+          // Deduplicate by full normalized title + year so distinct editions/works sharing a title
+          // (e.g. a journal article and a book in a different year, or Part I vs Part II) are never dropped.
+          const fullNormTitle = rawTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const normTitleKey = `${fullNormTitle}::${year || 0}`;
+          if (seenNormTitles.has(normTitleKey)) {
+            continue;
+          }
+          seenNormTitles.add(normTitleKey);
+
+          parsed.push({
+            title: rawTitle,
+            authorsText,
+            venueText: cleanVenueName(venueText),
+            year,
+            citations,
+            scholarUrl,
+          });
+        }
+      }
+      return parsed;
+    };
+
     // Run secondary pagination, avatar fetch, and colleague modal fetch concurrently
     let avatarDataUrl: string | undefined;
+    const emitPartial = () => {
+      if (!onPartialProfile) return;
+      onPartialProfile({
+        userId,
+        name,
+        affiliation,
+        verifiedDomain,
+        fields,
+        avatarDataUrl,
+        officialMetrics,
+        sidebarCoAuthors,
+        publications: parsePublicationsFromPagesHtml(pagesHtml),
+      });
+    };
+    emitPartial();
+
     const extractedPhotoMeta = extractScholarPhotoUrlsFromHtml(firstPage, userId);
 
     const extraPagesTask = (async () => {
@@ -2071,6 +2177,7 @@ async function scrapeGoogleScholarFullProfile(
           })
         );
         let reachedEnd = false;
+        let addedAny = false;
         for (const item of batchResults) {
           if (item.status === 'rate_limited' || item.status === 'not_found') {
             reachedEnd = true;
@@ -2084,11 +2191,13 @@ async function scrapeGoogleScholarFullProfile(
           const hasEmptyMarker = item.html.includes('class="gsc_a_e"');
           if (rowsInPage.length > 0 && !hasEmptyMarker) {
             pagesHtml.push(item.html);
+            addedAny = true;
           }
           if (rowsInPage.length < 100 || hasEmptyMarker) {
             reachedEnd = true;
           }
         }
+        if (addedAny) emitPartial();
         if (reachedEnd) break;
       }
     })();
@@ -2140,6 +2249,7 @@ async function scrapeGoogleScholarFullProfile(
             timestamp: Date.now(),
           });
           negativeScholarPhotoCache.delete(userId.trim());
+          emitPartial();
         };
 
         try {
@@ -2172,7 +2282,7 @@ async function scrapeGoogleScholarFullProfile(
     await Promise.race([
       extraPagesTask,
       new Promise<void>((resolve) =>
-        setTimeout(resolve, firstRows.length >= 100 ? 32000 : 1000)
+        setTimeout(resolve, firstRows.length >= 100 ? 25000 : 1000)
       ),
     ]);
     await Promise.race([
@@ -2180,89 +2290,7 @@ async function scrapeGoogleScholarFullProfile(
       new Promise<void>((resolve) => setTimeout(resolve, 2600)),
     ]);
 
-    const publications: ScrapedScholarPublication[] = [];
-    const seenNormTitles = new Set<string>();
-
-    for (const pageHtml of pagesHtml) {
-      const rowMatches = [
-        ...pageHtml.matchAll(/<tr class="gsc_a_tr">([\s\S]*?)<\/tr>/gi),
-      ];
-      for (const row of rowMatches) {
-        const rowHtml = row[1];
-        if (rowHtml.includes('class="gsc_a_e"')) continue;
-        const hrefMatch = rowHtml.match(
-          /<a[^>]*href="([^"]+)"[^>]*class="gsc_a_at"/i
-        );
-        const rawHref = hrefMatch?.[1] ? decodeHtmlEntities(hrefMatch[1]) : '';
-        const scholarUrl = rawHref
-          ? rawHref.startsWith('http')
-            ? rawHref
-            : `https://scholar.google.com${rawHref}`
-          : undefined;
-
-        const tMatch = rowHtml.match(/class="gsc_a_at"[^>]*>([\s\S]*?)<\/a>/i);
-        const rawTitle = decodeHtmlEntities(
-          (tMatch?.[1] || '').replace(/<[^>]+>/g, ' ')
-        ).replace(/\s+/g, ' ');
-        if (!rawTitle || rawTitle.length < 4) continue;
-
-        const grays = [
-          ...rowHtml.matchAll(/class="gs_gray"[^>]*>([\s\S]*?)<\/div>/gi),
-        ].map((m) =>
-          decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ')
-        );
-        const authorsText = grays[0] || '';
-        const rawVenueLine = grays[1] || '';
-        const venueText = rawVenueLine.replace(/,\s*\d{4}\s*$/, '').trim();
-
-        const citMatch = rowHtml.match(
-          /class="gsc_a_ac[^"]*"[^>]*>([\d,\s\u00A0\u202F]+)<\/a>/i
-        );
-        const citations = parseScholarCitationCount(citMatch?.[1]);
-
-        const yrMatch = rowHtml.match(
-          /class="gsc_a_h gsc_a_hc[^"]*"[^>]*>(\d{4})<\/span>/i
-        );
-        let year = yrMatch?.[1] ? Number(yrMatch[1]) : 0;
-        if (!year) {
-          const fallbackYr =
-            rawVenueLine.match(/\b(19[5-9]\d|20[0-3]\d)\b/) ||
-            rawTitle.match(/\b(19[5-9]\d|20[0-3]\d)\b/);
-          year = fallbackYr?.[1] ? Number(fallbackYr[1]) : 0;
-        }
-
-        // Ignore datasets, open data, code repositories, theses, patents, and corrupted strings immediately
-        if (
-          shouldExcludeNonPaperRecord({
-            title: rawTitle,
-            venue: venueText,
-            citations,
-            year,
-            fromGoogleScholar: true,
-          })
-        ) {
-          continue;
-        }
-
-        // Deduplicate by full normalized title + year so distinct editions/works sharing a title
-        // (e.g. a journal article and a book in a different year, or Part I vs Part II) are never dropped.
-        const fullNormTitle = rawTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const normTitleKey = `${fullNormTitle}::${year || 0}`;
-        if (seenNormTitles.has(normTitleKey)) {
-          continue;
-        }
-        seenNormTitles.add(normTitleKey);
-
-        publications.push({
-          title: rawTitle,
-          authorsText,
-          venueText: cleanVenueName(venueText),
-          year,
-          citations,
-          scholarUrl,
-        });
-      }
-    }
+    const publications = parsePublicationsFromPagesHtml(pagesHtml);
 
     return {
       userId,
@@ -3763,15 +3791,25 @@ export async function buildLiveResearcherProfile(
     : Promise.resolve(null);
 
   const directScholarState: { status: ScholarPageFetchStatus } = { status: 'error' };
+  let partialScraped: ScrapedScholarProfile | null = null;
   let scraped = effectiveUserId
     ? await Promise.race([
-        scrapeGoogleScholarFullProfile(effectiveUserId, (status, retryAfter) => {
-          directScholarState.status = status;
-          options?.onScholarStatus?.(status, retryAfter);
-        }),
+        scrapeGoogleScholarFullProfile(
+          effectiveUserId,
+          (status, retryAfter) => {
+            directScholarState.status = status;
+            options?.onScholarStatus?.(status, retryAfter);
+          },
+          (partial) => {
+            partialScraped = partial;
+          }
+        ),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 48000)),
       ])
     : null;
+  if (!scraped && partialScraped) {
+    scraped = partialScraped;
+  }
 
   if (scraped && effectiveQueryName && !isSameResearcherName(scraped.name, effectiveQueryName)) {
     scraped = null;
