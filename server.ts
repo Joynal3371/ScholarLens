@@ -11661,8 +11661,14 @@ async function buildLiveDepartmentDashboardPayload(
   }
 
   const baseDashboard = await buildPromise;
+  const effectiveDepartment =
+    baseDashboard.department.ownerUid === department.ownerUid &&
+    baseDashboard.department.updatedAt === department.updatedAt
+      ? baseDashboard.department
+      : department;
   return {
     ...baseDashboard,
+    department: effectiveDepartment,
     isOwner: Boolean(viewerUid && department.ownerUid === viewerUid),
   };
 }
@@ -12335,10 +12341,53 @@ app.get('/api/departments/:departmentId', async (req, res) => {
       res.status(404).json({ error: 'Department not found.' });
       return;
     }
+
+    if (!forceRefresh) {
+      const staleMeta = dailyAnalysisCache.getDepartmentWithStatus(
+        departmentId,
+        null,
+        dept.ownerUid
+      );
+      const currentFacultyCount = dept.faculty?.length ?? dept.facultyCount;
+      const staleFacultyCount =
+        staleMeta?.data.department.faculty?.length ??
+        staleMeta?.data.metrics.facultyCount;
+      if (
+        staleMeta &&
+        staleFacultyCount === currentFacultyCount &&
+        staleMeta.data.department.ownerUid === dept.ownerUid
+      ) {
+        if (staleMeta.isStale && !isDepartmentInRetryBackoff(departmentId)) {
+          void refreshRegisteredDepartmentById(
+            dept,
+            false,
+            DEPARTMENT_PROFILE_MAX_AGE_MS
+          );
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader(
+          'X-ScholarLens-Cache',
+          staleMeta.isStale ? 'STALE-REVALIDATING' : 'HIT'
+        );
+        res.setHeader(
+          'X-Cache-Updated-At',
+          staleMeta.data.lastUpdatedAt ||
+            new Date(staleMeta.cachedAt).toISOString()
+        );
+        res.setHeader('X-Cache-Expires-At', String(staleMeta.expiresAt));
+        res.json({
+          ...staleMeta.data,
+          department: dept,
+          isOwner: Boolean(sessionUser?.uid && dept.ownerUid === sessionUser.uid),
+        });
+        return;
+      }
+    }
+
     const dashboard = await buildLiveDepartmentDashboardPayload(dept, {
-      forceRefresh: true,
+      forceRefresh,
       profileMaxAgeMs: DEPARTMENT_PROFILE_MAX_AGE_MS,
-      skipDepartmentCache: true,
+      skipDepartmentCache: forceRefresh,
       viewerUid: sessionUser?.uid || null,
     });
     const storedMeta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);

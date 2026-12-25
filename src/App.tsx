@@ -2347,10 +2347,24 @@ export default function App() {
 
           {/* PAGE 6: UNIVERSITY DEPARTMENTS DIRECTORY */}
           {!isAnalyzing && activePage === 'departments' && (
-            <DepartmentDirectorySection
-              onSelectDepartment={handleOpenDepartmentDashboard}
-              onCreateDepartment={handleOpenCreateDepartment}
-            />
+            <>
+              {urlError && (
+                <div className="max-w-5xl mx-auto mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                  <span>{urlError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUrlError(null)}
+                    className="text-xs font-semibold underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              <DepartmentDirectorySection
+                onSelectDepartment={handleOpenDepartmentDashboard}
+                onCreateDepartment={handleOpenCreateDepartment}
+              />
+            </>
           )}
         </main>
       </div>
