@@ -20,6 +20,14 @@ export const DESIGNATED_DEPARTMENT_OWNERS: DesignatedDepartmentOwner[] = [
     previousOwnerUids: ['qyswngTMSoY97qWQNlLLQjVWq7E2'],
     ownerName: 'ASM Shihavuddin',
   },
+  {
+    universityName: 'Green University of Bangladesh',
+    departmentName: 'Department of Electrical and Electronic Engineering',
+    ownerEmail: 'mdsaimon3371@gmail.com',
+    ownerUid: '',
+    pendingOwnerUid: 'pending_mdsaimon3371_gmail_com',
+    ownerName: 'Md Saimon',
+  },
 ];
 
 /**
