@@ -167,12 +167,12 @@ export const COUNTRY_AND_DEMONYM_WORDS = new Set([
   'african',
 ]);
 
+import { foldLatinExtendedAccents } from './scholarAccuracyHelpers';
+
 export function normalizeAsciiWords(input: string): string {
-  return String(input || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  return foldLatinExtendedAccents(input)
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -332,26 +332,24 @@ export function isSameResearcherNameMatch(
   candidateName: string,
   targetName: string
 ): boolean {
-  const c = String(candidateName || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const t = String(targetName || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const normForName = (raw: string) =>
+    foldLatinExtendedAccents(raw)
+      .toLowerCase()
+      .replace(/[^\p{L}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const c = normForName(candidateName);
+  const t = normForName(targetName);
   if (!c || !t) return false;
   if (c === t) return true;
 
-  const cNorm = c.replace(/v|w/g, 'b');
-  const tNorm = t.replace(/v|w/g, 'b');
-  if (cNorm === tNorm) return true;
+  const isAsciiName = /^[a-z\s]+$/.test(c) && /^[a-z\s]+$/.test(t);
+  if (isAsciiName) {
+    const cNorm = c.replace(/v|w/g, 'b');
+    const tNorm = t.replace(/v|w/g, 'b');
+    if (cNorm === tNorm) return true;
+  }
 
   const cTokens = c.split(/\s+/).filter(Boolean);
   const tTokens = t.split(/\s+/).filter(Boolean);
@@ -369,10 +367,12 @@ export function isSameResearcherNameMatch(
 
   const cLast = cTokens[cTokens.length - 1];
   const tLast = tTokens[tTokens.length - 1];
-  if (
-    cLast !== tLast &&
-    cLast.replace(/v|w/g, 'b') !== tLast.replace(/v|w/g, 'b')
-  ) {
+  const lastTokensEquivalent =
+    cLast === tLast ||
+    (/^[a-z]+$/.test(cLast) &&
+      /^[a-z]+$/.test(tLast) &&
+      cLast.replace(/v|w/g, 'b') === tLast.replace(/v|w/g, 'b'));
+  if (!lastTokensEquivalent) {
     // Allow hyphenated compound surnames (e.g. "Caroline Barrère‐Mangote" <-> "Caroline Barrere")
     const getHyphenSurnameParts = (raw: string): string[] | null => {
       const lastRaw = String(raw || '').trim().split(/\s+/).pop() || '';
@@ -380,11 +380,9 @@ export function isSameResearcherNameMatch(
       const parts = lastRaw
         .split(/[-‐‑‒–—]+/)
         .map((p) =>
-          p
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
+          foldLatinExtendedAccents(p)
             .toLowerCase()
-            .replace(/[^a-z]/g, '')
+            .replace(/[^\p{L}]/gu, '')
         )
         .filter((p) => p.length >= 2);
       return parts.length >= 2 ? parts : null;

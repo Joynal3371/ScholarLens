@@ -45,6 +45,12 @@ test('scholarFetchProviders detects configured providers and builds encoded URLs
 
 test('isValidScholarHtmlDocument accepts real Scholar HTML and rejects CAPTCHA challenge pages', () => {
   assert.equal(isValidScholarHtmlDocument(SAMPLE_VALID_HTML), true);
+  assert.equal(
+    isValidScholarHtmlDocument(
+      '<html><body><div id="gsc_sa_ccl"><div class="gsc_1usr"><h3 class="gs_ai_name"><a href="/citations?user=xhR9KN8AAAAJ"><b>Magdalena</b> <b>Cerdá</b></a></h3></div></div></body></html>'
+    ),
+    true
+  );
   assert.equal(isValidScholarHtmlDocument(SAMPLE_CAPTCHA_HTML), false);
   assert.equal(isValidScholarHtmlDocument('<html><body>Empty</body></html>'), false);
 });

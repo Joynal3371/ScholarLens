@@ -744,3 +744,17 @@ test('scoreOpenAlexAuthorCandidate and rankOpenAlexAuthorsFromWorks block shared
   assert.equal(rankedUlab[0]?.affilHits ?? 0, 0);
 });
 
+test('isSameResearcherNameMatch supports extended Latin characters and non-Latin scripts worldwide', () => {
+  assert.equal(isSameResearcherNameMatch('Søren Østergaard', 'Soren Ostergaard'), true);
+  assert.equal(isSameResearcherNameMatch('Łukasz Kowalczyk', 'Lukasz Kowalczyk'), true);
+  assert.equal(isSameResearcherNameMatch('Stefan Weiß', 'Stefan Weiss'), true);
+  assert.equal(isSameResearcherNameMatch('Nguyễn Văn Đinh', 'Nguyen Van Dinh'), true);
+  assert.equal(isSameResearcherNameMatch('Mehmet Yılmaz', 'Mehmet Yilmaz'), true);
+  assert.equal(isSameResearcherNameMatch('Magdalena Cerdá', 'Magdalena Cerda'), true);
+  assert.equal(isSameResearcherNameMatch('张伟', '张伟'), true);
+  assert.equal(isSameResearcherNameMatch('张伟', '李娜'), false);
+  assert.equal(isSameResearcherNameMatch('Александр Иванов', 'Александр Иванов'), true);
+  assert.equal(isSameResearcherNameMatch('Александр Иванов', 'Сергей Петров'), false);
+});
+
+

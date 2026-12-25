@@ -73,3 +73,18 @@ test('extractInstitutionFromRawAffiliations filters street addresses while keepi
   assert.equal(streetInst.institutionName, '');
   assert.equal(streetInst.countryCode, 'RU');
 });
+
+test('getCountryGeoInfo avoids silent US fallback and inferCountryCodeFromAffiliationString recognizes native country names', () => {
+  const unknownCountry = getCountryGeoInfo('');
+  assert.equal(unknownCountry.country, 'International');
+  const unCountry = getCountryGeoInfo('UN');
+  assert.equal(unCountry.country, 'International');
+
+  assert.equal(inferCountryCodeFromAffiliationString('清华大学, 北京, 中国'), 'CN');
+  assert.equal(inferCountryCodeFromAffiliationString('東京大学, 日本'), 'JP');
+  assert.equal(inferCountryCodeFromAffiliationString('서울대학교, 대한민국'), 'KR');
+  assert.equal(inferCountryCodeFromAffiliationString('KTH, Sverige'), 'SE');
+  assert.equal(inferCountryCodeFromAffiliationString('Universität Wien, Österreich'), 'AT');
+  assert.equal(inferCountryCodeFromAffiliationString('Middle East Technical University, Türkiye'), 'TR');
+});
+

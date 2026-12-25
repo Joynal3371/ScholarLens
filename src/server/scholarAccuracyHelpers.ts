@@ -6,10 +6,57 @@ import { ISO_COUNTRY_INFO } from './affiliationParser';
  */
 export function parseScholarCitationCount(raw: string | undefined | null): number {
   if (!raw) return 0;
-  const cleaned = String(raw).replace(/[,\s\u00A0\u202F]/g, '').trim();
+  const trimmed = String(raw).trim();
+  // Normalize standard thousands separators (commas, NBSP, narrow NBSP, spaces) and dot-grouped integers (e.g. "1.234")
+  const normalizedDots = /^\d{1,3}(?:\.\d{3})+$/.test(trimmed)
+    ? trimmed.replace(/\./g, '')
+    : trimmed;
+  const cleaned = normalizedDots.replace(/[,\s\u00A0\u202F]/g, '').trim();
   if (!/^\d+$/.test(cleaned)) return 0;
   const n = Number(cleaned);
   return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+const EXTENDED_LATIN_MAP: Record<string, string> = {
+  ø: 'o',
+  Ø: 'O',
+  ł: 'l',
+  Ł: 'L',
+  đ: 'd',
+  Đ: 'D',
+  ð: 'd',
+  Ð: 'D',
+  þ: 'th',
+  Þ: 'Th',
+  ß: 'ss',
+  ẞ: 'Ss',
+  ı: 'i',
+  İ: 'I',
+  æ: 'ae',
+  Æ: 'Ae',
+  œ: 'oe',
+  Œ: 'Oe',
+};
+
+/**
+ * Folds Latin diacritics and non-decomposing Latin characters (ø, ł, đ, ß, ı, æ, œ)
+ * while preserving all non-Latin scripts (CJK, Arabic, Cyrillic, Greek, Hebrew, Indic, etc.).
+ */
+export function foldLatinExtendedAccents(input: string): string {
+  return String(input || '')
+    .normalize('NFKC')
+    .replace(/[øØłŁđĐðÐþÞßẞıİæÆœŒ]/g, (ch) => EXTENDED_LATIN_MAP[ch] || ch)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Unicode-safe title key for deduplication and matching across all writing systems worldwide.
+ */
+export function normalizeUnicodeTitleKey(title: string): string {
+  return foldLatinExtendedAccents(title)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 const COMMERCIALIZED_CCTLDS = new Set([
@@ -124,12 +171,10 @@ const INSTITUTION_GENERIC_WORDS = new Set([
 ]);
 
 export function normalizeInstitutionText(name: string): string {
-  return String(name || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  return foldLatinExtendedAccents(name)
     .toLowerCase()
     .replace(/[–—-]/g, ' ')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -187,10 +232,32 @@ export interface InstitutionScoreResult {
   extraDistTokens: number;
 }
 
+const INSTITUTION_SUBUNIT_QUALIFIERS = new Set([
+  'medical',
+  'hospital',
+  'clinic',
+  'dental',
+  'pharmacy',
+  'nursing',
+  'veterinary',
+  'school',
+  'faculty',
+  'department',
+  'laboratory',
+  'labs',
+  'lab',
+  'center',
+  'centre',
+  'press',
+  'museum',
+  'library',
+  'observatory',
+]);
+
 /**
  * Scores an official institution candidate (from OpenAlex or ROR) against a parsed
  * query name and optional ISO country hint, with compound-word awareness and strict
- * penalty for extra distinguishing qualifiers or wrong country.
+ * penalty for extra distinguishing qualifiers, unrequested sub-units, or wrong country.
  */
 export function scoreInstitutionCandidate(params: {
   queryName: string;
@@ -201,6 +268,8 @@ export function scoreInstitutionCandidate(params: {
 }): InstitutionScoreResult {
   const qNorm = normalizeInstitutionText(params.queryName);
   const qCompact = qNorm.replace(/\s+/g, '');
+  const qAllWords = qNorm.split(/\s+/).filter(Boolean);
+  const qAllWordSet = new Set(qAllWords);
   const qTokens = extractDistinctiveInstitutionTokens(qNorm);
   const qJoined = qTokens.join('');
 
@@ -226,13 +295,24 @@ export function scoreInstitutionCandidate(params: {
     const cNorm = normalizeInstitutionText(rawCand);
     if (!cNorm) continue;
     const cCompact = cNorm.replace(/\s+/g, '');
+    const cAllWords = cNorm.split(/\s+/).filter(Boolean);
+    const cAllWordSet = new Set(cAllWords);
     const cTokens = extractDistinctiveInstitutionTokens(cNorm);
     const cJoined = cTokens.join('');
 
+    const unrequestedSubunits = cAllWords.filter(
+      (w) => INSTITUTION_SUBUNIT_QUALIFIERS.has(w) && !qAllWordSet.has(w)
+    ).length;
+    const missingSubunits = qAllWords.filter(
+      (w) => INSTITUTION_SUBUNIT_QUALIFIERS.has(w) && !cAllWordSet.has(w)
+    ).length;
+
     const isExact =
-      cNorm === qNorm ||
-      cCompact === qCompact ||
-      (qJoined.length >= 4 && qJoined === cJoined);
+      unrequestedSubunits === 0 &&
+      missingSubunits === 0 &&
+      (cNorm === qNorm ||
+        cCompact === qCompact ||
+        (qJoined.length >= 4 && qJoined === cJoined));
 
     let hits = 0;
     for (const qt of qTokens) {
@@ -262,18 +342,29 @@ export function scoreInstitutionCandidate(params: {
 
     let score = hits * 25;
     if (isExact) score += 90;
-    else if (qTokens.length > 0 && hits === qTokens.length && extraDist === 0) {
+    else if (
+      qTokens.length > 0 &&
+      hits === qTokens.length &&
+      extraDist === 0 &&
+      unrequestedSubunits === 0
+    ) {
       score += 55;
     }
     if (extraDist > 0) {
       score -= extraDist * 22;
+    }
+    if (unrequestedSubunits > 0) {
+      score -= unrequestedSubunits * 35;
+    }
+    if (missingSubunits > 0) {
+      score -= missingSubunits * 18;
     }
 
     if (score > bestNameScore) {
       bestNameScore = score;
       bestTokenHits = hits;
       bestExact = isExact;
-      bestExtraDist = extraDist;
+      bestExtraDist = extraDist + unrequestedSubunits;
     }
   }
 
@@ -494,20 +585,44 @@ export function shouldExcludeNonPaperRecord(params: {
   return false;
 }
 
-function tokenizeTitleWords(title: string): string[] {
-  return String(title || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 2);
+const CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu;
+
+export function tokenizeTitleWords(title: string): string[] {
+  const folded = foldLatinExtendedAccents(title).toLowerCase();
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  const addTok = (tok: string) => {
+    if (tok && !seen.has(tok)) {
+      seen.add(tok);
+      tokens.push(tok);
+    }
+  };
+
+  for (const rawTok of folded.match(/[\p{L}\p{N}]+/gu) || []) {
+    const isAsciiOnly = /^[a-z0-9]+$/.test(rawTok);
+    if (isAsciiOnly) {
+      if (rawTok.length > 2) addTok(rawTok);
+    } else if (rawTok.length >= 2) {
+      addTok(rawTok);
+    }
+  }
+
+  // Emit overlapping 2-character shingles for unspaced CJK phrases so fuzzy Crossref/OpenAlex matching works
+  for (const cjkRun of folded.match(CJK_RUN_RE) || []) {
+    if (cjkRun.length >= 4) {
+      for (let i = 0; i < cjkRun.length - 1; i++) {
+        addTok(cjkRun.slice(i, i + 2));
+      }
+    }
+  }
+
+  return tokens;
 }
 
 /**
  * Matches a Google Scholar publication title to its corresponding OpenAlex work record
  * without falsely colliding distinct papers that share a common opening prefix
- * (e.g. "A comprehensive review of ...").
+ * (e.g. "A comprehensive review of ...") while supporting all Unicode scripts.
  */
 export function matchGsTitleToOpenAlexWork(
   gsTitle: string,
@@ -515,12 +630,11 @@ export function matchGsTitleToOpenAlexWork(
   gsYear?: number,
   excludeOaIds?: Set<string>
 ): any | null {
-  const gsNorm = String(gsTitle || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-  if (gsNorm.length < 4) return null;
+  const gsNorm = normalizeUnicodeTitleKey(gsTitle);
+  const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
+    gsTitle || ''
+  );
+  if (gsNorm.length < (hasCjk ? 3 : 4)) return null;
 
   const hasValidGsYear = typeof gsYear === 'number' && gsYear >= 1950;
   const availableWorks = excludeOaIds
@@ -535,8 +649,8 @@ export function matchGsTitleToOpenAlexWork(
     const oaYear = Number(w?.publication_year || 0);
     if (oaYear < 1950) return true;
     const diff = Math.abs(oaYear - gsYear!);
-    // Short ambiguous titles (e.g. "Deep learning") require exact year match when another edition exists
-    if (gsNorm.length <= 20) return diff === 0;
+    // Short ambiguous ASCII titles (e.g. "Deep learning") require exact year match when another edition exists
+    if (!hasCjk && gsNorm.length <= 20) return diff === 0;
     return isExactTitle ? diff <= 2 : diff <= 2;
   };
 
@@ -554,11 +668,7 @@ export function matchGsTitleToOpenAlexWork(
   const exactMatches: any[] = [];
   for (const w of availableWorks) {
     const oaTitle = String(w?.title || w?.display_name || '');
-    const oaNorm = oaTitle
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
+    const oaNorm = normalizeUnicodeTitleKey(oaTitle);
     if (!oaNorm) continue;
     if (oaNorm === gsNorm && isYearCompatible(w, true)) {
       exactMatches.push(w);
@@ -568,18 +678,15 @@ export function matchGsTitleToOpenAlexWork(
 
   // 2. High-coverage containment match (handles truncated titles or subtitle variants safely)
   const containmentMatches: any[] = [];
+  const minContainLen = hasCjk ? 10 : 28;
   for (const w of availableWorks) {
     const oaTitle = String(w?.title || w?.display_name || '');
-    const oaNorm = oaTitle
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
+    const oaNorm = normalizeUnicodeTitleKey(oaTitle);
     if (!oaNorm) continue;
     const minLen = Math.min(gsNorm.length, oaNorm.length);
     const maxLen = Math.max(gsNorm.length, oaNorm.length);
     if (
-      minLen >= 28 &&
+      minLen >= minContainLen &&
       minLen / maxLen >= 0.7 &&
       (oaNorm.includes(gsNorm) || gsNorm.includes(oaNorm)) &&
       isYearCompatible(w, false)

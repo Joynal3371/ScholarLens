@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseScholarCitationCount,
+  foldLatinExtendedAccents,
+  normalizeUnicodeTitleKey,
   inferCountryCodeFromEmailDomain,
   areInstitutionNamesEquivalent,
   scoreInstitutionCandidate,
@@ -368,4 +370,59 @@ test('shouldExcludeNonPaperRecord does not falsely match thesis/poster/patent in
     true
   );
 });
+
+test('parseScholarCitationCount, foldLatinExtendedAccents, and normalizeUnicodeTitleKey support global formats and scripts', () => {
+  assert.equal(parseScholarCitationCount('1.234'), 1234);
+  assert.equal(parseScholarCitationCount('12.345.678'), 12345678);
+
+  assert.equal(foldLatinExtendedAccents('Søren Østergaard'), 'Soren Ostergaard');
+  assert.equal(foldLatinExtendedAccents('Łukasz Weiß Đinh Yılmaz'), 'Lukasz Weiss Dinh Yilmaz');
+
+  // Distinct Chinese/Arabic/Cyrillic titles must keep unique Unicode keys rather than collapsing to empty strings
+  assert.notEqual(normalizeUnicodeTitleKey('基于深度学习的医学图像分割'), '');
+  assert.notEqual(
+    normalizeUnicodeTitleKey('基于深度学习的医学图像分割'),
+    normalizeUnicodeTitleKey('基于图神经网络的电力系统故障诊断')
+  );
+  assert.notEqual(
+    normalizeUnicodeTitleKey('تحليل الشبكات الكهربائية'),
+    normalizeUnicodeTitleKey('تعلم الآلة في الطب')
+  );
+  assert.notEqual(
+    normalizeUnicodeTitleKey('Глубокое обучение в медицине'),
+    normalizeUnicodeTitleKey('Квантовые вычисления и алгоритмы')
+  );
+
+  const cjkWorks = [
+    { id: 'W-zh-1', title: '基于深度学习的医学图像分割综述', publication_year: 2023 },
+    { id: 'W-zh-2', title: '基于图神经网络的电力系统故障诊断方法', publication_year: 2023 },
+  ];
+  assert.equal(
+    matchGsTitleToOpenAlexWork('基于图神经网络的电力系统故障诊断方法', cjkWorks, 2023)?.id,
+    'W-zh-2'
+  );
+});
+
+test('scoreInstitutionCandidate prevents Medical Centre or Hospital sub-units from tying with parent university', () => {
+  const parentUkm = scoreInstitutionCandidate({
+    queryName: 'Universiti Kebangsaan Malaysia',
+    candidateName: 'National University of Malaysia',
+    candidateAliases: ['UKM', 'Universiti Kebangsaan Malaysia'],
+    candidateCountryCode: 'MY',
+    countryHint: 'MY',
+  });
+  const subMedicalCentre = scoreInstitutionCandidate({
+    queryName: 'Universiti Kebangsaan Malaysia',
+    candidateName: 'University Kebangsaan Malaysia Medical Centre',
+    candidateCountryCode: 'MY',
+    countryHint: 'MY',
+  });
+
+  assert.equal(parentUkm.exactMatch, true);
+  assert.equal(subMedicalCentre.exactMatch, false);
+  assert.ok(subMedicalCentre.extraDistTokens >= 2);
+  assert.ok(parentUkm.score > subMedicalCentre.score + 80);
+});
+
+
 

@@ -1,5 +1,6 @@
 import { inferCountryCodeFromAffiliationString } from './affiliationParser';
 import { isSameResearcherNameMatch } from './openAlexDisambiguation';
+import { foldLatinExtendedAccents, parseScholarCitationCount } from './scholarAccuracyHelpers';
 
 function decodeHtmlEntitiesBasic(raw: string): string {
   return String(raw || '')
@@ -604,6 +605,113 @@ export function extractScholarIdentityFromDdgHtml(
   return null;
 }
 
+export interface GsAuthorSearchCandidate {
+  userId: string;
+  name: string;
+  affiliation: string;
+  verifiedDomain?: string;
+  citedBy: number;
+  score: number;
+}
+
+/**
+ * Parses Google Scholar `view_op=search_authors` HTML cards (`<div class="gsc_1usr">` or `.gs_ai.gs_scl`),
+ * stripping inner `<b>` query highlight tags and ranking verified matches by name + affiliation + citations.
+ */
+export function extractCandidateScholarIdsFromGsAuthorSearchHtml(
+  html: string,
+  researcherName: string,
+  affiliationHint?: string,
+  nameMatcher?: (candidateName: string, targetName: string) => boolean
+): GsAuthorSearchCandidate[] {
+  if (!html || !researcherName) return [];
+  const cleanTarget = researcherName.trim();
+  const affTokens = foldLatinExtendedAccents(affiliationHint || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(
+      (t) =>
+        t.length >= 4 &&
+        !new Set([
+          'university',
+          'institute',
+          'college',
+          'department',
+          'research',
+          'school',
+          'center',
+          'centre',
+          'national',
+          'international',
+        ]).has(t)
+    );
+
+  const cards = html.split(/<div[^>]*class="[^"]*(?:gsc_1usr|gs_ai\s+gs_scl)[^"]*"/i).slice(1);
+  const candidates: GsAuthorSearchCandidate[] = [];
+  const seenIds = new Set<string>();
+  const foldedTarget = foldLatinExtendedAccents(cleanTarget).toLowerCase().replace(/\s+/g, ' ').trim();
+
+  for (const rawCard of cards) {
+    const seg = rawCard.slice(0, 4000);
+    const nameBlockMatch =
+      seg.match(/class="[^"]*gs_ai_name[^"]*"[^>]*>[\s\S]{0,600}?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i) ||
+      seg.match(/<a[^>]*href="([^"]*citations[^"]*user=[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!nameBlockMatch) continue;
+
+    const href = decodeHtmlEntitiesBasic(nameBlockMatch[1] || '');
+    const userMatch = href.match(/[?&]user=([a-zA-Z0-9_-]{8,16})/i);
+    const userId = userMatch?.[1]?.trim();
+    if (!userId || seenIds.has(userId)) continue;
+
+    const candName = cleanTextFragment(nameBlockMatch[2] || '')
+      .replace(/,\s*(?:Ph\.?D\.?|SMIEEE|MIEEE|FIEEE|Dr\.?|Prof\.?)\b.*/gi, '')
+      .trim();
+    if (!candName) continue;
+
+    const matchesName = nameMatcher
+      ? nameMatcher(candName, cleanTarget)
+      : isSameResearcherNameMatch(candName, cleanTarget);
+    if (!matchesName) continue;
+
+    const affMatch = seg.match(/class="[^"]*gs_ai_aff[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const affiliation = affMatch?.[1] ? cleanTextFragment(affMatch[1]) : '';
+
+    const emlMatch = seg.match(/class="[^"]*gs_ai_eml[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const emlText = emlMatch?.[1] ? cleanTextFragment(emlMatch[1]) : '';
+    const domainMatch = emlText.match(/Verified email at\s+([a-zA-Z0-9.-]+)/i);
+    const verifiedDomain = domainMatch?.[1]?.replace(/\.$/, '') || undefined;
+
+    const cbyMatch = seg.match(/class="[^"]*gs_ai_cby[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const cbyDigits = cbyMatch?.[1]
+      ? cleanTextFragment(cbyMatch[1]).replace(/[^\d,\s.\u00A0\u202F]/g, '').trim()
+      : '';
+    const citedBy = parseScholarCitationCount(cbyDigits);
+
+    const foldedCand = foldLatinExtendedAccents(candName).toLowerCase().replace(/\s+/g, ' ').trim();
+    const foldedAff = foldLatinExtendedAccents(`${affiliation} ${emlText}`).toLowerCase();
+    const affHits = affTokens.filter((tok) => foldedAff.includes(tok)).length;
+
+    let score = 40;
+    if (foldedCand === foldedTarget) score += 60;
+    score += affHits * 45;
+    if (verifiedDomain) score += 10;
+    score += Math.min(25, Math.log10(citedBy + 1) * 5);
+
+    seenIds.add(userId);
+    candidates.push({
+      userId,
+      name: candName,
+      affiliation,
+      ...(verifiedDomain ? { verifiedDomain } : {}),
+      citedBy,
+      score,
+    });
+  }
+
+  return candidates.sort((a, b) => b.score - a.score || b.citedBy - a.citedBy);
+}
+
 /**
  * Extracts ranked 12-character Google Scholar user IDs from DuckDuckGo or Yahoo SERP HTML,
  * verifying researcher name match and scoring affiliation hits first.
@@ -616,9 +724,9 @@ export function extractCandidateScholarIdsFromSearchHtml(
 ): string[] {
   if (!html || !researcherName) return [];
   const cleanTarget = researcherName.trim();
-  const affTokens = String(affiliationHint || '')
+  const affTokens = foldLatinExtendedAccents(affiliationHint || '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
     .filter(
       (t) =>
@@ -666,10 +774,10 @@ export function extractCandidateScholarIdsFromSearchHtml(
 
     const matchesName = nameMatcher
       ? nameMatcher(titleName, cleanTarget)
-      : titleName.toLowerCase() === cleanTarget.toLowerCase();
+      : isSameResearcherNameMatch(titleName, cleanTarget);
     if (!matchesName) continue;
 
-    const fullText = cleanTextFragment(seg).toLowerCase();
+    const fullText = foldLatinExtendedAccents(cleanTextFragment(seg)).toLowerCase();
     const affHits = affTokens.filter((tok) => fullText.includes(tok)).length;
     seen.add(candId);
     scored.push({

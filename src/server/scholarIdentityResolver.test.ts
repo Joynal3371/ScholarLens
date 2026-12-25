@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  extractCandidateScholarIdsFromGsAuthorSearchHtml,
   extractCandidateScholarIdsFromSearchHtml,
   extractEmbeddedOrcid,
   extractGeneralUrlsFromDdgHtml,
@@ -262,3 +263,38 @@ test('lookupScholarIdentityInStores and lookupScholarWorkEvidenceInStores resolv
   assert.ok(evidence.knownWorkTitles.some((t) => t.includes('gum arabic')));
   assert.ok(evidence.knownWorkTitles.some((t) => t.includes('ultrasonic welding')));
 });
+
+test('extractCandidateScholarIdsFromGsAuthorSearchHtml parses gsc_1usr cards with <b> highlights and ranks by affiliation and citations', () => {
+  const html = `
+    <div id="gsc_sa_ccl">
+      <div class="gsc_1usr">
+        <div class="gs_ai_t">
+          <h3 class="gs_ai_name"><a href="/citations?hl=en&amp;user=WRONG1234567"><b>Magdalena</b> <b>Cerda</b></a></h3>
+          <div class="gs_ai_aff">Unrelated Institute</div>
+          <div class="gs_ai_eml">Verified email at unrelated.org</div>
+          <div class="gs_ai_cby">Cited by 420</div>
+        </div>
+      </div>
+      <div class="gsc_1usr">
+        <div class="gs_ai_t">
+          <h3 class="gs_ai_name"><a href="/citations?hl=en&amp;user=xhR9KN8AAAAJ"><b>Magdalena</b> <b>Cerdá</b></a></h3>
+          <div class="gs_ai_aff">Professor, NYU Grossman School of Medicine</div>
+          <div class="gs_ai_eml">Verified email at nyulangone.org</div>
+          <div class="gs_ai_cby">Cited by 18,450</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const ranked = extractCandidateScholarIdsFromGsAuthorSearchHtml(
+    html,
+    'Magdalena Cerdá',
+    'NYU Langone'
+  );
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].userId, 'xhR9KN8AAAAJ');
+  assert.equal(ranked[0].name, 'Magdalena Cerdá');
+  assert.equal(ranked[0].verifiedDomain, 'nyulangone.org');
+  assert.equal(ranked[0].citedBy, 18450);
+});
+

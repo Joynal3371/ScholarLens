@@ -21,11 +21,18 @@ const SCHOLAR_VALID_MARKERS = [
   'gsc_a_tr',
   'gs_ai_chpr',
   'gsc_uco_b',
+  'gsc_1usr',
+  'gsc_sa_ccl',
+  'gs_ai_name',
 ];
 
 export function isScholarChallengeDocument(html: string): boolean {
   if (!html) return false;
   const lower = html.toLowerCase();
+  const hasValidShell =
+    lower.includes('gsc_prf_in') ||
+    lower.includes('gsc_1usr') ||
+    lower.includes('gsc_sa_ccl');
   return (
     lower.includes('unusual traffic from your computer') ||
     lower.includes('/sorry/index') ||
@@ -33,9 +40,8 @@ export function isScholarChallengeDocument(html: string): boolean {
     lower.includes("please show you're not a robot") ||
     lower.includes('gs_captcha_c') ||
     lower.includes('g-recaptcha') ||
-    (lower.includes('captcha') && !lower.includes('gsc_prf_in')) ||
-    (lower.includes('our systems have detected unusual traffic') &&
-      !lower.includes('gsc_prf_in'))
+    (lower.includes('captcha') && !hasValidShell) ||
+    (lower.includes('our systems have detected unusual traffic') && !hasValidShell)
   );
 }
 

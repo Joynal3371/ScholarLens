@@ -43,6 +43,7 @@ import {
   fetchScholarHtmlViaProviders,
   hasAnyHtmlProxyProvider,
   hasAnyScholarApiProvider,
+  isValidScholarHtmlDocument,
 } from './src/server/scholarFetchProviders';
 import {
   DepartmentConflictError,
@@ -91,6 +92,7 @@ import {
   shouldKeepCrossrefFallbackWork,
 } from './src/server/openAlexDisambiguation';
 import {
+  extractCandidateScholarIdsFromGsAuthorSearchHtml,
   extractCandidateScholarIdsFromSearchHtml,
   extractEmbeddedOrcid,
   extractGeneralUrlsFromDdgHtml,
@@ -116,6 +118,9 @@ import {
   shouldExcludeNonPaperRecord,
   matchGsTitleToOpenAlexWork,
   detectFirstAuthorFromGsText,
+  foldLatinExtendedAccents,
+  normalizeUnicodeTitleKey,
+  tokenizeTitleWords,
 } from './src/server/scholarAccuracyHelpers';
 import {
   scimagoSjrIndex,
@@ -560,6 +565,7 @@ async function fetchOpenAlexJson(
         return data;
       }
       if (res.status === 429) {
+        const retryAfterSec = Number(res.headers.get('retry-after') || '');
         let isDailyBudget = false;
         try {
           const errText = await res.text();
@@ -574,12 +580,25 @@ async function fetchOpenAlexJson(
           // Ignore body read errors
         }
         if (isDailyBudget && !apiKey) {
-          openAlexBudgetExhaustedUntil = Date.now() + 10 * 60 * 1000;
+          const cooldownSec = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(Math.max(retryAfterSec, 120), 600)
+            : 600;
+          openAlexBudgetExhaustedUntil = Date.now() + cooldownSec * 1000;
           break;
         }
         if (attempt + 1 < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+          const backoffMs =
+            Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 4
+              ? retryAfterSec * 1000
+              : 350 * (attempt + 1);
+          await new Promise((r) => setTimeout(r, backoffMs));
           continue;
+        }
+        if (!apiKey) {
+          openAlexBudgetExhaustedUntil = Math.max(
+            openAlexBudgetExhaustedUntil,
+            Date.now() + 20 * 1000
+          );
         }
         break;
       } else if (res.status < 500) {
@@ -752,7 +771,7 @@ async function resolveInstitutionFromOfficialSources(
       rec.geo?.country_code ||
       rec.country_code ||
       effectiveCountryHint ||
-      'US'
+      'UN'
     ).toUpperCase();
     const countryInfo = getCountryGeoInfo(cc, rec.geo?.country);
 
@@ -847,7 +866,7 @@ async function resolveInstitutionFromOfficialSources(
           effectiveCountryHint
             ? `&filter=country_code:${encodeURIComponent(effectiveCountryHint)}`
             : ''
-        }&per-page=10&select=id,display_name,ror,country_code,geo`,
+        }&per-page=10&select=id,display_name,ror,country_code,geo,works_count`,
         3200
       ),
     ]);
@@ -874,7 +893,7 @@ async function resolveInstitutionFromOfficialSources(
         fetchOpenAlexJson(
           `https://api.openalex.org/institutions?search=${encodeURIComponent(
             cleanName
-          )}&per-page=10&select=id,display_name,ror,country_code,geo`,
+          )}&per-page=10&select=id,display_name,ror,country_code,geo,works_count`,
           3000
         ),
       ]);
@@ -885,8 +904,67 @@ async function resolveInstitutionFromOfficialSources(
       }
     }
 
+    // If corporate/research sub-unit name (e.g. "Google Cloud", "Microsoft Research") yielded no ROR or OpenAlex hit, query parent org in both ROR and OpenAlex
+    const parentOrgQuery = cleanName
+      .replace(
+        /\s+(?:cloud|ai|research|labs?|research\s+cent(?:er|re)|brain|health|deepmind)$/i,
+        ''
+      )
+      .trim();
+    if (
+      (rorItems.length === 0 || oaResults.length === 0) &&
+      parentOrgQuery.length >= 3 &&
+      parentOrgQuery.toLowerCase() !== cleanName.toLowerCase()
+    ) {
+      const [parentRorRes, parentOaData] = await Promise.all([
+        rorItems.length === 0
+          ? fetch(
+              `https://api.ror.org/v2/organizations?query=${encodeURIComponent(
+                parentOrgQuery
+              )}${
+                effectiveCountryHint
+                  ? `&filter=locations.geonames_details.country_code:${encodeURIComponent(
+                      effectiveCountryHint
+                    )}`
+                  : ''
+              }`,
+              {
+                headers: rorHeaders,
+                signal: AbortSignal.timeout(2600),
+              }
+            ).catch(() => null)
+          : Promise.resolve(null),
+        oaResults.length === 0
+          ? fetchOpenAlexJson(
+              `https://api.openalex.org/institutions?search=${encodeURIComponent(
+                parentOrgQuery
+              )}${
+                effectiveCountryHint
+                  ? `&filter=country_code:${encodeURIComponent(
+                      effectiveCountryHint
+                    )}`
+                  : ''
+              }&per-page=10&select=id,display_name,ror,country_code,geo,works_count`,
+              2600
+            )
+          : Promise.resolve(null),
+      ]);
+      if (parentRorRes?.ok) {
+        const pRor = (await parentRorRes.json()) as any;
+        const pItems = Array.isArray(pRor?.items) ? pRor.items : [];
+        if (pItems.length > 0) {
+          rorItems = pItems;
+        }
+      }
+      if (Array.isArray(parentOaData?.results) && parentOaData.results.length > 0) {
+        oaResults = parentOaData.results;
+      }
+    }
+
+    const cleanNameLower = cleanName.toLowerCase();
     const scoredOa = oaResults
       .map((cand: any) => {
+        const candName = String(cand?.display_name || '');
         const candCc = String(
           cand?.geo?.country_code || cand?.country_code || ''
         )
@@ -894,11 +972,21 @@ async function resolveInstitutionFromOfficialSources(
           .toUpperCase();
         const scored = scoreInstitutionCandidate({
           queryName: cleanName,
-          candidateName: String(cand?.display_name || ''),
+          candidateName: candName,
           candidateCountryCode: candCc,
           countryHint: effectiveCountryHint,
         });
-        return { cand, candCc, ...scored };
+        // Avoid accidentally picking a minor regional branch office like "Org (Country)" when no country hint was requested
+        const branchParenMatch = !effectiveCountryHint && /\(([^)]+)\)\s*$/.exec(candName);
+        const branchPenalty =
+          branchParenMatch && !cleanNameLower.includes(branchParenMatch[1].toLowerCase())
+            ? 12
+            : 0;
+        const worksTieBreak = Math.min(
+          18,
+          Math.log10(Math.max(0, Number(cand?.works_count || 0)) + 1) * 3.5
+        );
+        return { cand, candCc, ...scored, score: scored.score - branchPenalty + worksTieBreak };
       })
       .filter((x) => x.tokenHits > 0 || x.exactMatch)
       .sort((a, b) => b.score - a.score);
@@ -927,7 +1015,12 @@ async function resolveInstitutionFromOfficialSources(
           candidateCountryCode: cc,
           countryHint: effectiveCountryHint,
         });
-        return { cand, rorDisplay, cc, ...scored };
+        const branchParenMatch = !effectiveCountryHint && /\(([^)]+)\)\s*$/.exec(rorDisplay);
+        const branchPenalty =
+          branchParenMatch && !cleanNameLower.includes(branchParenMatch[1].toLowerCase())
+            ? 12
+            : 0;
+        return { cand, rorDisplay, cc, ...scored, score: scored.score - branchPenalty };
       })
       .filter((x) => x.tokenHits > 0 || x.exactMatch)
       .sort((a, b) => b.score - a.score);
@@ -935,11 +1028,11 @@ async function resolveInstitutionFromOfficialSources(
     const bestOa = scoredOa[0];
     const bestRor = scoredRor[0];
 
-    // Pick whichever official registry (ROR vs OpenAlex) scored highest; never accept a wrong-country candidate with extra distinguishing words when a country-hinted query fails
+    // Pick whichever official registry (ROR vs OpenAlex) scored highest; prefer ROR on ties when ROR matches country or exact alias
     const preferRor =
       bestRor &&
       (!bestOa ||
-        bestRor.score > bestOa.score ||
+        bestRor.score >= bestOa.score ||
         (bestRor.countryMatches && !bestOa.countryMatches));
 
     if (preferRor && bestRor) {
@@ -952,7 +1045,7 @@ async function resolveInstitutionFromOfficialSources(
           bestRor.extraDistTokens === 0)
       ) {
         const cc = String(
-          loc.country_code || effectiveCountryHint || 'US'
+          loc.country_code || effectiveCountryHint || 'UN'
         ).toUpperCase();
         const countryInfo = getCountryGeoInfo(cc, loc.country_name);
         const rorDisplay = bestRor.rorDisplay || cleanName;
@@ -999,7 +1092,7 @@ async function resolveInstitutionFromOfficialSources(
         topInst.geo?.country_code ||
           topInst.country_code ||
           effectiveCountryHint ||
-          'US'
+          'UN'
       ).toUpperCase();
       const countryInfo = getCountryGeoInfo(cc, topInst.geo?.country);
       let lat =
@@ -1049,17 +1142,26 @@ async function resolveInstitutionFromOfficialSources(
   }
 
   const wdFallback = await queryWikidataInstitutionCoords(cleanName);
-  let resolvedCC = (rawCountryCode || '').toUpperCase();
+  let resolvedCC = (effectiveCountryHint || '').toUpperCase();
+  if (!resolvedCC) {
+    resolvedCC = inferCountryCodeFromAffiliationString(cleanName) || '';
+  }
   if (!resolvedCC) {
     const cLower = cleanName.toLowerCase();
-    if (cLower.includes('spain') || cLower.includes('girona') || cLower.includes('catalonia') || cLower.includes('barcelona') || cLower.includes('madrid')) resolvedCC = 'ES';
-    else if (cLower.includes('norway') || cLower.includes('bergen') || cLower.includes('oslo')) resolvedCC = 'NO';
-    else if (cLower.includes('france') || cLower.includes('paris') || cLower.includes('cnrs')) resolvedCC = 'FR';
-    else if (cLower.includes('germany') || cLower.includes('berlin') || cLower.includes('munich') || cLower.includes('kiel')) resolvedCC = 'DE';
-    else if (cLower.includes('canada') || cLower.includes('toronto')) resolvedCC = 'CA';
-    else if (cLower.includes('bangladesh') || cLower.includes('dhaka')) resolvedCC = 'BD';
-    else if (cLower.includes('uk') || cLower.includes('united kingdom') || cLower.includes('london') || cLower.includes('oxford') || cLower.includes('cambridge')) resolvedCC = 'GB';
-    else resolvedCC = 'US';
+    if (cLower.includes('girona') || cLower.includes('catalonia') || cLower.includes('barcelona') || cLower.includes('madrid')) resolvedCC = 'ES';
+    else if (cLower.includes('bergen') || cLower.includes('oslo') || cLower.includes('trondheim')) resolvedCC = 'NO';
+    else if (cLower.includes('paris') || cLower.includes('cnrs') || cLower.includes('inria') || cLower.includes('grenoble') || cLower.includes('sorbonne')) resolvedCC = 'FR';
+    else if (cLower.includes('berlin') || cLower.includes('munich') || cLower.includes('münchen') || cLower.includes('kiel') || cLower.includes('max planck') || cLower.includes('fraunhofer')) resolvedCC = 'DE';
+    else if (cLower.includes('toronto') || cLower.includes('mcgill') || cLower.includes('montreal') || cLower.includes('waterloo') || cLower.includes('ubc') || cLower.includes('calgary')) resolvedCC = 'CA';
+    else if (cLower.includes('dhaka') || cLower.includes('chittagong') || cLower.includes('rajshahi')) resolvedCC = 'BD';
+    else if (cLower.includes('london') || cLower.includes('oxford') || cLower.includes('cambridge') || cLower.includes('edinburgh') || cLower.includes('manchester')) resolvedCC = 'GB';
+    else if (cLower.includes('tokyo') || cLower.includes('kyoto') || cLower.includes('osaka') || cLower.includes('tohoku') || cLower.includes('riken')) resolvedCC = 'JP';
+    else if (cLower.includes('beijing') || cLower.includes('shanghai') || cLower.includes('tsinghua') || cLower.includes('peking') || cLower.includes('zhejiang') || cLower.includes('fudan')) resolvedCC = 'CN';
+    else if (cLower.includes('seoul') || cLower.includes('kaist') || cLower.includes('yonsei') || cLower.includes('postech')) resolvedCC = 'KR';
+    else if (cLower.includes('zurich') || cLower.includes('zürich') || cLower.includes('lausanne') || cLower.includes('eth ') || cLower.includes('epfl')) resolvedCC = 'CH';
+    else if (cLower.includes('melbourne') || cLower.includes('sydney') || cLower.includes('queensland') || cLower.includes('csiro') || cLower.includes('monash')) resolvedCC = 'AU';
+    else if (cLower.includes('delhi') || cLower.includes('bombay') || cLower.includes('madras') || cLower.includes('bangalore') || cLower.includes('bengaluru') || cLower.includes('kharagpur') || cLower.includes('kanpur')) resolvedCC = 'IN';
+    else resolvedCC = 'UN';
   }
   const base = getCountryGeoInfo(resolvedCC);
   const fallbackResolved: Omit<
@@ -1197,7 +1299,36 @@ async function resolveInstitutionByVerifiedDomain(
       });
 
       if (matched) {
-        const names: any[] = Array.isArray(matched.names) ? matched.names : [];
+        let targetRor = matched;
+        const rawMatchedName = String(
+          matched?.names?.find((n: any) => n.types?.includes('ror_display'))?.value ||
+            matched?.names?.[0]?.value ||
+            ''
+        ).trim();
+        // If a generic TLD (.com/.org/.net) matched a regional subsidiary like "Google (Singapore)", follow its ROR parent HQ if available
+        if (!domainCountryHint && /\([^)]+\)\s*$/.test(rawMatchedName)) {
+          const parentRel = (matched.relationships || []).find(
+            (rel: any) => String(rel?.type || '').toLowerCase() === 'parent' && rel?.id
+          );
+          if (parentRel?.id) {
+            try {
+              const parentResp = await fetch(String(parentRel.id).replace('https://ror.org/', 'https://api.ror.org/v2/organizations/'), {
+                headers: {
+                  Accept: 'application/json',
+                  'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
+                },
+                signal: AbortSignal.timeout(2500),
+              });
+              if (parentResp.ok) {
+                const parentJson = (await parentResp.json()) as any;
+                if (parentJson?.id) targetRor = parentJson;
+              }
+            } catch {
+              // Keep matched branch if parent fetch fails
+            }
+          }
+        }
+        const names: any[] = Array.isArray(targetRor.names) ? targetRor.names : [];
         const dispObj =
           names.find(
             (n) => (n.types || []).includes('ror_display') && n.lang === 'en'
@@ -1206,9 +1337,9 @@ async function resolveInstitutionByVerifiedDomain(
           names.find((n) => (n.types || []).includes('label') && n.lang === 'en') ||
           names[0];
         const rorName = String(dispObj?.value || '').trim();
-        const loc = matched.locations?.[0]?.geonames_details;
+        const loc = targetRor.locations?.[0]?.geonames_details;
         const rorCC = String(
-          loc?.country_code || loc?.country_subdivision_code || 'US'
+          loc?.country_code || loc?.country_subdivision_code || domainCountryHint || 'UN'
         ).toUpperCase();
         const base = getCountryGeoInfo(rorCC, loc?.country_name);
         const rorLat = Number(loc?.lat);
@@ -1403,12 +1534,7 @@ async function fetchScholarPageResult(
           settled = true;
           sawRateLimit = true;
           recordScholarRateLimit();
-        } else if (
-          html.includes('gsc_prf_in') ||
-          html.includes('gsc_a_tr') ||
-          html.includes('gs_ai_chpr') ||
-          html.includes('gsc_uco_b')
-        ) {
+        } else if (isValidScholarHtmlDocument(html)) {
           settled = true;
           scholarDirectController.recordSuccess(Date.now() - reqStart);
           return { html, status: 'ok' };
@@ -1482,15 +1608,7 @@ async function fetchScholarPageResult(
     },
   ];
 
-  const isScholarHtmlValid = (pHtml: string) =>
-    Boolean(
-      pHtml &&
-        !isScholarChallengeHtml(pHtml) &&
-        (pHtml.includes('gsc_prf_in') ||
-          pHtml.includes('gsc_a_tr') ||
-          pHtml.includes('gs_ai_chpr') ||
-          pHtml.includes('gsc_uco_b'))
-    );
+  const isScholarHtmlValid = (pHtml: string) => isValidScholarHtmlDocument(pHtml);
 
   const relayHeadersFull = scholarRelayController.getBrowserHeaders();
   const relayHeaders: Record<string, string> = {
@@ -1885,7 +2003,7 @@ async function scrapeGoogleScholarViaSerpApi(
         ) {
           continue;
         }
-        const normKey = `${rawTitle.toLowerCase().replace(/[^a-z0-9]/g, '')}::${year}`;
+        const normKey = `${normalizeUnicodeTitleKey(rawTitle)}::${year}`;
         if (seenNormTitles.has(normKey)) continue;
         seenNormTitles.add(normKey);
         publications.push({
@@ -2020,8 +2138,8 @@ async function scrapeGoogleScholarFullProfile(
       .filter(Boolean);
 
     const stdCells = [
-      ...firstPage.matchAll(/class="gsc_rsb_std"[^>]*>([\d,]+)<\/td>/gi),
-    ].map((m) => Number(String(m[1]).replace(/,/g, '')));
+      ...firstPage.matchAll(/class="gsc_rsb_std"[^>]*>([\d,.\s\u00A0\u202F]+)<\/td>/gi),
+    ].map((m) => parseScholarCitationCount(m[1]));
 
     // Extract Google Scholar's official "Citations per year" bar chart histogram (.gsc_md_hist_b)
     const citationsByYear: Record<number, number> = {};
@@ -2038,13 +2156,13 @@ async function scrapeGoogleScholarFullProfile(
       }
       const barAnchors = [
         ...histHtml.matchAll(
-          /<a[^>]*class="gsc_g_a"[^>]*style="[^"]*z-index:\s*(\d+)[^"]*"[^>]*>\s*<span[^>]*class="gsc_g_al"[^>]*>([\d,]+)<\/span>\s*<\/a>/gi
+          /<a[^>]*class="gsc_g_a"[^>]*style="[^"]*z-index:\s*(\d+)[^"]*"[^>]*>\s*<span[^>]*class="gsc_g_al"[^>]*>([\d,.\s\u00A0\u202F]+)<\/span>\s*<\/a>/gi
         ),
       ];
       if (barAnchors.length > 0 && histYears.length > 0) {
         for (const aMatch of barAnchors) {
           const zIdx = Number(aMatch[1]);
-          const citVal = Number(String(aMatch[2]).replace(/,/g, ''));
+          const citVal = parseScholarCitationCount(aMatch[2]);
           const yrIdx = histYears.length - zIdx;
           if (yrIdx >= 0 && yrIdx < histYears.length) {
             citationsByYear[histYears[yrIdx]] = citVal;
@@ -2052,8 +2170,8 @@ async function scrapeGoogleScholarFullProfile(
         }
       } else {
         const rawCits = [
-          ...histHtml.matchAll(/class="gsc_g_al"[^>]*>([\d,]+)<\/span>/gi),
-        ].map((m) => Number(String(m[1]).replace(/,/g, '')));
+          ...histHtml.matchAll(/class="gsc_g_al"[^>]*>([\d,.\s\u00A0\u202F]+)<\/span>/gi),
+        ].map((m) => parseScholarCitationCount(m[1]));
         if (rawCits.length === histYears.length) {
           for (let i = 0; i < histYears.length; i++) {
             citationsByYear[histYears[i]] = rawCits[i];
@@ -2174,10 +2292,10 @@ async function scrapeGoogleScholarFullProfile(
             continue;
           }
 
-          // Deduplicate by full normalized title + year so distinct editions/works sharing a title
-          // (e.g. a journal article and a book in a different year, or Part I vs Part II) are never dropped.
-          const fullNormTitle = rawTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-          const normTitleKey = `${fullNormTitle}::${year || 0}`;
+          // Deduplicate by full Unicode normalized title + year so distinct works in any script
+          // (CJK, Arabic, Cyrillic, Latin with accents, etc.) never collide.
+          const fullNormTitle = normalizeUnicodeTitleKey(rawTitle);
+          const normTitleKey = `${fullNormTitle || rawTitle.trim().toLowerCase()}::${year || 0}`;
           if (seenNormTitles.has(normTitleKey)) {
             continue;
           }
@@ -2218,12 +2336,17 @@ async function scrapeGoogleScholarFullProfile(
 
     const extraPagesTask = (async () => {
       if (firstRows.length < 100) return;
-      // Dynamically paginate Google Scholar publication pages in gentler batches of 2
-      // stopping immediately on < 100 rows, empty marker, 404, or rate limit so we never trigger IP bans.
-      const MAX_PAGES = 15;
+      // Paginate Google Scholar publication pages in batches of 2 with single-page retry
+      // on transient failures so a temporary hiccup does not truncate remaining pages.
+      const MAX_PAGES = 25;
       const BATCH_SIZE = 2;
+      const paginationDeadline = Date.now() + 24_000;
+      let consecutiveFailures = 0;
       for (let startPage = 1; startPage < MAX_PAGES; startPage += BATCH_SIZE) {
-        if (scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
+        if (
+          Date.now() > paginationDeadline ||
+          (scholarDirectController.isBlocked() && scholarRelayController.isBlocked())
+        ) {
           break;
         }
         const batchIndices: number[] = [];
@@ -2233,7 +2356,11 @@ async function scrapeGoogleScholarFullProfile(
         const batchResults = await Promise.all(
           batchIndices.map(async (pageIdx) => {
             const url = makePageUrl(pageIdx * 100);
-            const res = await fetchScholarPageResult(url, false);
+            let res = await fetchScholarPageResult(url, false);
+            if (!res.html && res.status !== 'rate_limited' && res.status !== 'not_found') {
+              await new Promise((r) => setTimeout(r, 250));
+              res = await fetchScholarPageResult(url, true);
+            }
             return { pageIdx, html: res.html, status: res.status };
           })
         );
@@ -2245,9 +2372,14 @@ async function scrapeGoogleScholarFullProfile(
             break;
           }
           if (!item.html) {
-            reachedEnd = true;
+            consecutiveFailures++;
+            if (consecutiveFailures >= 2) {
+              reachedEnd = true;
+              break;
+            }
             continue;
           }
+          consecutiveFailures = 0;
           const rowsInPage = [...item.html.matchAll(/<tr class="gsc_a_tr">/g)];
           const hasEmptyMarker = item.html.includes('class="gsc_a_e"');
           if (rowsInPage.length > 0 && !hasEmptyMarker) {
@@ -2459,11 +2591,7 @@ async function fetchScholarCitationDetail(scholarUrl: string): Promise<{
 }
 
 function tokenizeTitle(title: string): string[] {
-  return title
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length > 2);
+  return tokenizeTitleWords(title);
 }
 
 interface OfficialJournalMetrics {
@@ -2739,14 +2867,14 @@ async function queryCrossrefWorkByTitle(
     const data = (await res.json()) as any;
     const items: any[] = data?.message?.items || [];
     const gsTokens = new Set(tokenizeTitle(title));
-    const gsNorm = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const gsNorm = normalizeUnicodeTitleKey(title);
 
     for (const item of items) {
       const crTitle = String(item.title?.[0] || '');
-      const crNorm = crTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const crNorm = normalizeUnicodeTitleKey(crTitle);
       const crTokens = tokenizeTitle(crTitle);
 
-      let titleMatched = gsNorm.length >= 6 && crNorm === gsNorm;
+      let titleMatched = gsNorm.length >= 4 && crNorm === gsNorm;
       if (!titleMatched && crTokens.length >= 3 && gsTokens.size >= 3) {
         let overlap = 0;
         for (const t of crTokens) {
@@ -3343,20 +3471,35 @@ async function findCandidateScholarIdsViaDdg(
   return found;
 }
 
-async function resolveGoogleScholarIdByName(
+async function resolveGoogleScholarCandidatesByName(
   researcherName: string,
   affiliationHint?: string
-): Promise<string | null> {
+): Promise<string[]> {
   const clean = stripAcademicHonorifics(researcherName).trim();
-  if (!clean || clean.length < 3) return null;
+  if (!clean || clean.length < 3) return [];
 
-  // 1. Check runtime-discovered Google Scholar colleagues first
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const pushCandidate = (id: string | undefined | null) => {
+    const trimmed = String(id || '').trim();
+    if (trimmed && isValidScholarId(trimmed) && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      candidates.push(trimmed);
+    }
+  };
+
+  // 1. Check runtime-discovered colleagues & cached profiles/digests/stores (affiliation-aware)
   const knownColleague = lookupColleagueAvatarMeta(clean, affiliationHint);
-  if (knownColleague?.userId && isValidScholarId(knownColleague.userId)) {
-    return knownColleague.userId;
+  if (knownColleague?.userId) {
+    pushCandidate(knownColleague.userId);
   }
 
-  // 1b. Check live in-memory profileCache & Firestore digests / registered researchers / departments
+  const affLower = foldLatinExtendedAccents(affiliationHint || '').toLowerCase();
+  const matchesAffilOpt = (affText?: string) =>
+    !affLower ||
+    (affText ? foldLatinExtendedAccents(affText).toLowerCase().includes(affLower) : false);
+
+  const storeMatches: Array<{ id: string; score: number }> = [];
   for (const entry of profileCache.values()) {
     const prof = entry?.data?.profile;
     if (
@@ -3364,7 +3507,10 @@ async function resolveGoogleScholarIdByName(
       isValidScholarId(prof.scholarUserId) &&
       isSameResearcherName(prof.name, clean)
     ) {
-      return prof.scholarUserId;
+      storeMatches.push({
+        id: prof.scholarUserId,
+        score: matchesAffilOpt(prof.affiliation || prof.homeUniversity) ? 20 : 10,
+      });
     }
   }
   try {
@@ -3380,7 +3526,10 @@ async function resolveGoogleScholarIdByName(
         isValidScholarId(d.scholarUserId) &&
         isSameResearcherName(String(d.name || ''), clean)
       ) {
-        return String(d.scholarUserId).trim();
+        storeMatches.push({
+          id: String(d.scholarUserId).trim(),
+          score: matchesAffilOpt(String(d.affiliation || '')) ? 19 : 9,
+        });
       }
     }
     for (const u of registered || []) {
@@ -3389,7 +3538,10 @@ async function resolveGoogleScholarIdByName(
         isValidScholarId(u.scholarUserId) &&
         isSameResearcherName(String(u.name || ''), clean)
       ) {
-        return String(u.scholarUserId).trim();
+        storeMatches.push({
+          id: String(u.scholarUserId).trim(),
+          score: matchesAffilOpt(String(u.affiliation || '')) ? 18 : 8,
+        });
       }
     }
     for (const dept of departments || []) {
@@ -3399,66 +3551,182 @@ async function resolveGoogleScholarIdByName(
           isValidScholarId(fac.scholarUserId) &&
           isSameResearcherName(String(fac.name || ''), clean)
         ) {
-          return String(fac.scholarUserId).trim();
+          storeMatches.push({
+            id: String(fac.scholarUserId).trim(),
+            score: matchesAffilOpt(String(fac.affiliation || dept.universityName || '')) ? 17 : 7,
+          });
         }
       }
     }
   } catch {
     // Ignore store lookup failures
   }
+  for (const m of storeMatches.sort((a, b) => b.score - a.score)) {
+    pushCandidate(m.id);
+  }
+  if (candidates.length > 0 && !affiliationHint) {
+    return candidates;
+  }
 
+  // 2. Direct Google Scholar Author Search (`view_op=search_authors`), plus SerpAPI profile search when configured
+  const authorQueryVariants: string[] = [clean];
+  const foldedClean = foldLatinExtendedAccents(clean);
+  if (foldedClean.toLowerCase() !== clean.toLowerCase()) {
+    authorQueryVariants.push(foldedClean);
+  }
+  const noMidInitial = foldedClean.replace(/\s+[A-Za-z]\.?\s+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (noMidInitial !== foldedClean && noMidInitial.split(/\s+/).length >= 2) {
+    authorQueryVariants.push(noMidInitial);
+  }
+
+  if (process.env.SERPAPI_API_KEY) {
+    try {
+      const serpProfUrl = `https://serpapi.com/search.json?engine=google_scholar_profiles&mauthors=${encodeURIComponent(
+        clean
+      )}&hl=en&api_key=${encodeURIComponent(process.env.SERPAPI_API_KEY.trim())}`;
+      const sResp = await fetch(serpProfUrl, { signal: AbortSignal.timeout(4500) });
+      if (sResp.ok) {
+        const sJson = (await sResp.json()) as any;
+        const profiles: any[] = Array.isArray(sJson?.profiles) ? sJson.profiles : [];
+        for (const p of profiles) {
+          if (p?.author_id && p?.name && isSameResearcherName(String(p.name), clean)) {
+            pushCandidate(String(p.author_id));
+          }
+        }
+        if (candidates.length > 0) return candidates;
+      }
+    } catch {
+      // Fall through to HTML author search
+    }
+  }
+
+  if (!scholarDirectController.isBlocked() || hasAnyHtmlProxyProvider()) {
+    for (const qVariant of authorQueryVariants.slice(0, 2)) {
+      const searchUrl = `https://scholar.google.com/citations?view_op=search_authors&hl=en&mauthors=${encodeURIComponent(
+        qVariant
+      )}`;
+      const gsRes = await fetchScholarPageResult(searchUrl, true);
+      if (gsRes.html) {
+        const gsMatches = extractCandidateScholarIdsFromGsAuthorSearchHtml(
+          gsRes.html,
+          clean,
+          affiliationHint,
+          isSameResearcherName
+        );
+        for (const m of gsMatches) {
+          pushCandidate(m.userId);
+        }
+        if (gsMatches.length > 0) break;
+      }
+      if (gsRes.status === 'rate_limited' && !hasAnyHtmlProxyProvider()) {
+        break;
+      }
+    }
+  }
+  if (candidates.length > 0) return candidates;
+
+  // 3. Wikidata P1960 lookup (search both exact and accent-folded variants, verify entity label)
+  for (const wdQuery of authorQueryVariants.slice(0, 2)) {
+    try {
+      const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
+        wdQuery
+      )}&language=en&format=json&limit=6`;
+      const searchRes = await fetch(searchUrl, {
+        headers: {
+          'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
+        },
+        signal: AbortSignal.timeout(2400),
+      });
+      if (searchRes.ok) {
+        const searchData = (await searchRes.json()) as any;
+        const entities: any[] = searchData?.search || [];
+        for (const ent of entities) {
+          const qid = ent?.id;
+          const label = String(ent?.label || '').trim();
+          if (!qid || (label && !isSameResearcherName(label, clean))) continue;
+          const claimsUrl = `https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${encodeURIComponent(
+            qid
+          )}&property=P1960&format=json`;
+          const claimsRes = await fetch(claimsUrl, {
+            headers: {
+              'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
+            },
+            signal: AbortSignal.timeout(2000),
+          }).catch(() => null);
+          if (!claimsRes?.ok) continue;
+          const claimsData = (await claimsRes.json()) as any;
+          const scholarId =
+            claimsData?.claims?.P1960?.[0]?.mainsnak?.datavalue?.value;
+          if (typeof scholarId === 'string' && scholarId.trim().length >= 8) {
+            pushCandidate(scholarId);
+          }
+        }
+        if (candidates.length > 0) return candidates;
+      }
+    } catch {
+      // Ignore Wikidata lookup timeout
+    }
+  }
+
+  // 4. Wikipedia author page extlinks -> Google Scholar profile link
   try {
-    const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
-      clean
-    )}&language=en&format=json&limit=3`;
-    const searchRes = await fetch(searchUrl, {
-      headers: {
-        'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
-      },
-      signal: AbortSignal.timeout(2200),
-    });
-    if (searchRes.ok) {
-      const searchData = (await searchRes.json()) as any;
-      const entities: any[] = searchData?.search || [];
-      for (const ent of entities) {
-        const qid = ent?.id;
-        if (!qid) continue;
-        const claimsUrl = `https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${encodeURIComponent(
-          qid
-        )}&property=P1960&format=json`;
-        const claimsRes = await fetch(claimsUrl, {
-          headers: {
-            'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)',
-          },
-          signal: AbortSignal.timeout(2000),
-        });
-        if (!claimsRes.ok) continue;
-        const claimsData = (await claimsRes.json()) as any;
-        const scholarId =
-          claimsData?.claims?.P1960?.[0]?.mainsnak?.datavalue?.value;
-        if (
-          scholarId &&
-          typeof scholarId === 'string' &&
-          scholarId.length >= 8
-        ) {
-          return scholarId.trim();
+    const wpSearchRes = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+        clean
+      )}&srlimit=3&format=json`,
+      {
+        headers: { 'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)' },
+        signal: AbortSignal.timeout(2200),
+      }
+    ).catch(() => null);
+    if (wpSearchRes?.ok) {
+      const wpJson = (await wpSearchRes.json()) as any;
+      const hits: any[] = wpJson?.query?.search || [];
+      const matchingPage = hits.find((h) => {
+        const titleClean = String(h?.title || '').replace(/\s*\([^)]+\)\s*$/, '').trim();
+        return Boolean(titleClean && isSameResearcherName(titleClean, clean));
+      });
+      if (matchingPage?.title) {
+        const extRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&prop=extlinks&ellimit=50&titles=${encodeURIComponent(
+            matchingPage.title
+          )}&format=json`,
+          {
+            headers: { 'User-Agent': 'ScholarLens/2.0 (mailto:research@scholarlens.org)' },
+            signal: AbortSignal.timeout(2200),
+          }
+        ).catch(() => null);
+        if (extRes?.ok) {
+          const extJson = (await extRes.json()) as any;
+          const pages = Object.values(extJson?.query?.pages || {}) as any[];
+          for (const pg of pages) {
+            for (const link of pg?.extlinks || []) {
+              const rawUrl = String(link?.url || link?.['*'] || '');
+              if (rawUrl.includes('scholar.google.')) {
+                const uMatch = rawUrl.match(/[?&]user=([a-zA-Z0-9_-]{8,16})/i);
+                if (uMatch?.[1]) pushCandidate(uMatch[1]);
+              }
+            }
+          }
+          if (candidates.length > 0) return candidates;
         }
       }
     }
   } catch {
-    // Ignore Wikidata lookup timeout
+    // Ignore Wikipedia extlinks lookup failure
   }
 
-  // 3. Discover verified Google Scholar user ID via serialized DuckDuckGo HTML search
+  // 5. Discover verified Google Scholar user ID via serialized DuckDuckGo HTML search
   const ddgCandidates = await findCandidateScholarIdsViaDdg(
     clean,
     affiliationHint
   );
-  if (ddgCandidates.length > 0) {
-    return ddgCandidates[0];
+  for (const id of ddgCandidates) {
+    pushCandidate(id);
   }
+  if (candidates.length > 0) return candidates;
 
-  // 4. Legacy Yahoo fallback
+  // 6. Legacy Yahoo fallback
   const yQueries = buildYahooScholarSearchQueries(clean, affiliationHint);
   for (const yQuery of yQueries) {
     try {
@@ -3474,20 +3742,34 @@ async function resolveGoogleScholarIdByName(
       });
       if (yRes.ok) {
         const html = await yRes.text();
-        const matches = [
-          ...html.matchAll(/user(?:=|%3D|%253D)([a-zA-Z0-9_-]{12})/gi),
-        ].map((m) => m[1]);
-        const uniqueIds = [...new Set(matches)];
-        if (uniqueIds.length > 0) {
-          return uniqueIds[0];
+        const extracted = extractCandidateScholarIdsFromSearchHtml(
+          html,
+          clean,
+          affiliationHint,
+          isSameResearcherName
+        );
+        for (const id of extracted) {
+          pushCandidate(id);
         }
+        if (candidates.length > 0) return candidates;
       }
     } catch {
       // Ignore web index lookup timeout
     }
   }
 
-  return null;
+  return candidates;
+}
+
+async function resolveGoogleScholarIdByName(
+  researcherName: string,
+  affiliationHint?: string
+): Promise<string | null> {
+  const candidates = await resolveGoogleScholarCandidatesByName(
+    researcherName,
+    affiliationHint
+  );
+  return candidates[0] || null;
 }
 
 async function resolveScholarIdentityViaDdg(
@@ -3802,13 +4084,14 @@ export async function buildLiveResearcherProfile(
     ? ''
     : String(userIdInput || '').trim();
 
-  // If the user searched by researcher name without a genuine Scholar ID, resolve official ID
+  let resolvedCandidates: string[] = [];
+  // If the user searched by researcher name without a genuine Scholar ID, resolve ranked candidate IDs
   if (effectiveQueryName && !isValidScholarId(effectiveUserId)) {
-    const resolvedScholarId = await resolveGoogleScholarIdByName(
+    resolvedCandidates = await resolveGoogleScholarCandidatesByName(
       effectiveQueryName
     );
-    if (resolvedScholarId) {
-      effectiveUserId = resolvedScholarId;
+    if (resolvedCandidates.length > 0) {
+      effectiveUserId = resolvedCandidates[0];
     }
   }
 
@@ -3874,6 +4157,35 @@ export async function buildLiveResearcherProfile(
 
   if (scraped && effectiveQueryName && !isSameResearcherName(scraped.name, effectiveQueryName)) {
     scraped = null;
+  }
+
+  // If primary name-resolved candidate failed or mismatched name, try secondary candidate IDs
+  if (!scraped && effectiveQueryName && resolvedCandidates.length > 1) {
+    for (const altId of resolvedCandidates.slice(1, 3)) {
+      if (directScholarState.status === 'rate_limited' && !hasAnyScholarApiProvider()) {
+        break;
+      }
+      let altPartial: ScrapedScholarProfile | null = null;
+      const altScraped = await Promise.race([
+        scrapeGoogleScholarFullProfile(
+          altId,
+          (status, retryAfter) => {
+            directScholarState.status = status;
+            options?.onScholarStatus?.(status, retryAfter);
+          },
+          (p) => {
+            altPartial = p;
+          }
+        ),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 20000)),
+      ]);
+      const chosenAlt = altScraped || altPartial;
+      if (chosenAlt && isSameResearcherName(chosenAlt.name, effectiveQueryName)) {
+        scraped = chosenAlt;
+        effectiveUserId = altId;
+        break;
+      }
+    }
   }
 
   // Only short-circuit immediately on a genuine HTTP 404 from Google Scholar.
@@ -5735,9 +6047,9 @@ export async function buildLiveResearcherProfile(
     mappedInst: Omit<CoAuthorAffiliation, 'name' | 'isHomeInstitution'>
   ) {
     const addKey = (k: string) => {
-      const clean = k
+      const clean = foldLatinExtendedAccents(k)
         .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim();
       if (clean && !sidebarAuthorInstitution.has(clean)) {
@@ -5752,12 +6064,12 @@ export async function buildLiveResearcherProfile(
     const stripped = rawSidebarName.replace(/\([^)]*\)/g, '').trim();
     addKey(stripped);
 
-    const ascii = stripped.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    addKey(ascii);
+    const folded = foldLatinExtendedAccents(stripped);
+    addKey(folded);
 
-    const parts = ascii
+    const parts = folded
       .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
       .split(/\s+/)
       .filter(Boolean);
     if (parts.length >= 2) {
@@ -5777,11 +6089,9 @@ export async function buildLiveResearcherProfile(
   function matchAuthorToSidebar(
     rawAuthorName: string
   ): Omit<CoAuthorAffiliation, 'name' | 'isHomeInstitution'> | null {
-    const clean = rawAuthorName
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
+    const clean = foldLatinExtendedAccents(rawAuthorName)
       .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     if (!clean) return null;
@@ -5912,7 +6222,10 @@ export async function buildLiveResearcherProfile(
     };
     knownCoAuthorByName.set(lower, entry);
 
-    const words = lower.replace(/[^a-z\s-]/g, ' ').split(/\s+/).filter(Boolean);
+    const words = foldLatinExtendedAccents(lower)
+      .replace(/[^\p{L}\s-]/gu, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
     if (words.length >= 2) {
       const firstInit = words[0][0];
       const last = words[words.length - 1];
@@ -6349,7 +6662,10 @@ export async function buildLiveResearcherProfile(
       if (seenCoAuthorNames.has(lower)) continue;
       seenCoAuthorNames.add(lower);
 
-      const words = lower.replace(/[^a-z\s-]/g, ' ').split(/\s+/).filter(Boolean);
+      const words = foldLatinExtendedAccents(lower)
+        .replace(/[^\p{L}\s-]/gu, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
       const abbrevLookup =
         words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : '';
       const knownEntry =
@@ -6396,7 +6712,7 @@ export async function buildLiveResearcherProfile(
   // 6. Build finalPublications strictly from verified peer-reviewed journal & conference papers!
   const finalPublications: Publication[] = [];
   const normalizeTitleDedup = (t: string): string =>
-    t.toLowerCase().replace(/[^a-z0-9]/g, '');
+    normalizeUnicodeTitleKey(t) || t.toLowerCase().trim();
   const publishedTitleKeys = new Set<string>();
   const consumedOaWorks = new Set<any>();
 
@@ -6966,7 +7282,10 @@ export async function buildLiveResearcherProfile(
             if (seenCrNames.has(lower)) continue;
             seenCrNames.add(lower);
 
-            const words = lower.replace(/[^a-z\s-]/g, ' ').split(/\s+/).filter(Boolean);
+            const words = foldLatinExtendedAccents(lower)
+              .replace(/[^\p{L}\s-]/gu, ' ')
+              .split(/\s+/)
+              .filter(Boolean);
             const abbrev =
               words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : '';
             const knownEntry =
@@ -8315,16 +8634,13 @@ async function fetchScholarAvatarWithQueue(
           cleanId
         )}`
       );
-      pushUrl(
-        `https://scholar.google.com/citations?view_op=view_photo&user=${encodeURIComponent(
-          cleanId
-        )}`
-      );
 
       let triedAnyCandidate = false;
       let sawNonDefaultFailure = false;
 
       for (const gsCdnUrl of candidateUrls) {
+        // Never consume scholar.google.com profile rate-limit quota for avatars; use googleusercontent CDN only
+        if (/^https?:\/\/scholar\.google\.com\//i.test(gsCdnUrl)) continue;
         triedAnyCandidate = true;
         let thisCandidateConfirmedDefault = false;
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -8359,35 +8675,7 @@ async function fetchScholarAvatarWithQueue(
         }
       }
 
-      // Always verify against the live Google Scholar profile HTML when CDN endpoints failed
-      // without an explicit default-avatar confirmation (handles citpid/lh*.googleusercontent URLs & burst 429s).
-      const profileHtml = await fetchScholarPageHtml(
-        `https://scholar.google.com/citations?user=${encodeURIComponent(
-          cleanId
-        )}&hl=en`,
-        true
-      );
-      if (profileHtml) {
-        const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
-        if (extracted.isExplicitDefault) {
-          negativeScholarPhotoCache.set(cleanId, Date.now());
-          return null;
-        }
-        for (const extraUrl of extracted.urls) {
-          if (seenUrls.has(extraUrl)) continue;
-          seenUrls.add(extraUrl);
-          const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
-          if (res && res.status === 200 && res.buffer.length > 250) {
-            avatarBufferCache.set(cleanId, {
-              contentType: res.contentType,
-              buffer: res.buffer,
-              timestamp: Date.now(),
-            });
-            negativeScholarPhotoCache.delete(cleanId);
-            return { contentType: res.contentType, buffer: res.buffer };
-          }
-        }
-      } else if (hasFreshHtmlExtraction && triedAnyCandidate && !sawNonDefaultFailure) {
+      if (hasFreshHtmlExtraction && triedAnyCandidate && !sawNonDefaultFailure) {
         negativeScholarPhotoCache.set(cleanId, Date.now());
       }
 
@@ -8963,11 +9251,12 @@ async function expandColleagueGraphFromSeedIds(
           const chunks = html.split(/<div class="gs_ai gs_scl[^"]*">/i).slice(1);
           for (const bHtml of chunks) {
             const uMatch = bHtml.match(/user=([a-zA-Z0-9_-]+)/i);
-            const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
+            const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([\s\S]*?)<\/a>/i);
             const imgMatch = bHtml.match(/<img[^>]*src="([^"]+)"/i);
             if (uMatch?.[1] && nMatch?.[1]) {
-              const cName = decodeHtmlEntities(nMatch[1])
+              const cName = decodeHtmlEntities(nMatch[1].replace(/<[^>]+>/g, ' '))
                 .replace(/,\s*(PhD|SMIEEE|MIEEE|FIEEE|Dr\.|Prof\.)/gi, '')
+                .replace(/\s+/g, ' ')
                 .trim();
               const imgSrc = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : '';
               const hasCustomPhoto =
@@ -9029,19 +9318,16 @@ function enrichAndPrewarmProfileCoAuthors(publications: Publication[]): Publicat
     }
   }
 
-  // Background pre-warm top co-author avatars + expand 2nd-hop colleague graph for unresolved co-authors
+  // Background pre-warm top co-author avatars via CDN only (never trigger scholar.google.com colleague crawls that waste rate-limit budget)
   const sortedIds = [...coAuthorCounts.entries()]
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 80)
+    .slice(0, 12)
     .map(([id]) => id);
   const topUnresolved = [...unresolvedCoAuthorStats.values()]
     .sort((a, b) => b.count - a.count)
-    .slice(0, 15);
+    .slice(0, 8);
 
   setTimeout(async () => {
-    if (topUnresolved.length > 0 && sortedIds.length > 0) {
-      await expandColleagueGraphFromSeedIds(sortedIds, 14).catch(() => 0);
-    }
     for (const id of sortedIds) {
       if (!avatarBufferCache.has(id) && !negativeScholarPhotoCache.has(id)) {
         await fetchScholarAvatarWithQueue(id);

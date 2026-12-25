@@ -3,22 +3,22 @@
     "state": "closed",
     "currentDelayMs": 1400,
     "consecutiveBlocks": 0,
-    "consecutiveSuccesses": 0,
+    "consecutiveSuccesses": 2,
     "consecutiveTransientErrors": 0,
     "blockedUntil": 0,
-    "latencyEmaMs": 477,
+    "latencyEmaMs": 636,
     "headerProfileIndex": 0,
-    "lastUpdatedAt": 1798181661723
+    "lastUpdatedAt": 1798188340361
   },
   "scholarRelay": {
     "state": "open",
-    "currentDelayMs": 12000,
-    "consecutiveBlocks": 5,
+    "currentDelayMs": 3600,
+    "consecutiveBlocks": 1,
     "consecutiveSuccesses": 0,
     "consecutiveTransientErrors": 0,
-    "blockedUntil": 1798182926721,
+    "blockedUntil": 1798188618498,
     "latencyEmaMs": 0,
-    "headerProfileIndex": 1,
-    "lastUpdatedAt": 1798181700128
+    "headerProfileIndex": 2,
+    "lastUpdatedAt": 1798188432705
   }
 }

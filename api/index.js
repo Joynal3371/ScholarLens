@@ -1723,12 +1723,16 @@ var SCHOLAR_VALID_MARKERS = [
   "gsc_prf_in",
   "gsc_a_tr",
   "gs_ai_chpr",
-  "gsc_uco_b"
+  "gsc_uco_b",
+  "gsc_1usr",
+  "gsc_sa_ccl",
+  "gs_ai_name"
 ];
 function isScholarChallengeDocument(html) {
   if (!html) return false;
   const lower = html.toLowerCase();
-  return lower.includes("unusual traffic from your computer") || lower.includes("/sorry/index") || lower.includes("please show you&#39;re not a robot") || lower.includes("please show you're not a robot") || lower.includes("gs_captcha_c") || lower.includes("g-recaptcha") || lower.includes("captcha") && !lower.includes("gsc_prf_in") || lower.includes("our systems have detected unusual traffic") && !lower.includes("gsc_prf_in");
+  const hasValidShell = lower.includes("gsc_prf_in") || lower.includes("gsc_1usr") || lower.includes("gsc_sa_ccl");
+  return lower.includes("unusual traffic from your computer") || lower.includes("/sorry/index") || lower.includes("please show you&#39;re not a robot") || lower.includes("please show you're not a robot") || lower.includes("gs_captcha_c") || lower.includes("g-recaptcha") || lower.includes("captcha") && !hasValidShell || lower.includes("our systems have detected unusual traffic") && !hasValidShell;
 }
 function isValidScholarHtmlDocument(html) {
   if (!html || isScholarChallengeDocument(html)) return false;
@@ -4387,6 +4391,847 @@ var AdaptiveRateStateStore = class {
   }
 };
 
+// src/server/affiliationParser.ts
+var ISO_COUNTRY_INFO = {
+  AF: { country: "Afghanistan", continent: "Asia", lat: 34.5553, lng: 69.2075 },
+  AL: { country: "Albania", continent: "Europe", lat: 41.3275, lng: 19.8187 },
+  DZ: { country: "Algeria", continent: "Africa", lat: 36.7538, lng: 3.0588 },
+  AR: { country: "Argentina", continent: "South America", lat: -34.6037, lng: -58.3816 },
+  AM: { country: "Armenia", continent: "Asia", lat: 40.1792, lng: 44.4991 },
+  AU: { country: "Australia", continent: "Oceania", lat: -33.8688, lng: 151.2093 },
+  AT: { country: "Austria", continent: "Europe", lat: 48.2082, lng: 16.3738 },
+  AZ: { country: "Azerbaijan", continent: "Asia", lat: 40.4093, lng: 49.8671 },
+  BH: { country: "Bahrain", continent: "Asia", lat: 26.2285, lng: 50.586 },
+  BD: { country: "Bangladesh", continent: "Asia", lat: 23.8103, lng: 90.4125 },
+  BY: { country: "Belarus", continent: "Europe", lat: 53.9006, lng: 27.559 },
+  BE: { country: "Belgium", continent: "Europe", lat: 50.8503, lng: 4.3517 },
+  BA: { country: "Bosnia and Herzegovina", continent: "Europe", lat: 43.8563, lng: 18.4131 },
+  BR: { country: "Brazil", continent: "South America", lat: -23.5505, lng: -46.6333 },
+  BN: { country: "Brunei", continent: "Asia", lat: 4.9031, lng: 114.9398 },
+  BG: { country: "Bulgaria", continent: "Europe", lat: 42.6977, lng: 23.3219 },
+  KH: { country: "Cambodia", continent: "Asia", lat: 11.5564, lng: 104.9282 },
+  CM: { country: "Cameroon", continent: "Africa", lat: 3.848, lng: 11.5021 },
+  CA: { country: "Canada", continent: "North America", lat: 45.4215, lng: -75.6972 },
+  CL: { country: "Chile", continent: "South America", lat: -33.4489, lng: -70.6693 },
+  CN: { country: "China", continent: "Asia", lat: 39.9042, lng: 116.4074 },
+  CO: { country: "Colombia", continent: "South America", lat: 4.711, lng: -74.0721 },
+  CR: { country: "Costa Rica", continent: "North America", lat: 9.9281, lng: -84.0907 },
+  HR: { country: "Croatia", continent: "Europe", lat: 45.815, lng: 15.9819 },
+  CU: { country: "Cuba", continent: "North America", lat: 23.1136, lng: -82.3666 },
+  CY: { country: "Cyprus", continent: "Europe", lat: 35.1856, lng: 33.3823 },
+  CZ: { country: "Czechia", continent: "Europe", lat: 50.0755, lng: 14.4378 },
+  DK: { country: "Denmark", continent: "Europe", lat: 55.6761, lng: 12.5683 },
+  EC: { country: "Ecuador", continent: "South America", lat: -0.1807, lng: -78.4678 },
+  EG: { country: "Egypt", continent: "Africa", lat: 30.0444, lng: 31.2357 },
+  EE: { country: "Estonia", continent: "Europe", lat: 59.437, lng: 24.7536 },
+  ET: { country: "Ethiopia", continent: "Africa", lat: 9.032, lng: 38.7469 },
+  FI: { country: "Finland", continent: "Europe", lat: 60.1699, lng: 24.9384 },
+  FR: { country: "France", continent: "Europe", lat: 48.8566, lng: 2.3522 },
+  GE: { country: "Georgia", continent: "Asia", lat: 41.7151, lng: 44.8271 },
+  DE: { country: "Germany", continent: "Europe", lat: 52.52, lng: 13.405 },
+  GH: { country: "Ghana", continent: "Africa", lat: 5.6037, lng: -0.187 },
+  GR: { country: "Greece", continent: "Europe", lat: 37.9838, lng: 23.7275 },
+  HK: { country: "China (Hong Kong)", continent: "Asia", lat: 22.3193, lng: 114.1694 },
+  HU: { country: "Hungary", continent: "Europe", lat: 47.4979, lng: 19.0402 },
+  IS: { country: "Iceland", continent: "Europe", lat: 64.1466, lng: -21.9426 },
+  IN: { country: "India", continent: "Asia", lat: 28.6139, lng: 77.209 },
+  ID: { country: "Indonesia", continent: "Asia", lat: -6.2088, lng: 106.8456 },
+  IR: { country: "Iran", continent: "Asia", lat: 35.6892, lng: 51.389 },
+  IQ: { country: "Iraq", continent: "Asia", lat: 33.3152, lng: 44.3661 },
+  IE: { country: "Ireland", continent: "Europe", lat: 53.3498, lng: -6.2603 },
+  IL: { country: "Israel", continent: "Asia", lat: 31.7683, lng: 35.2137 },
+  IT: { country: "Italy", continent: "Europe", lat: 41.9028, lng: 12.4964 },
+  JP: { country: "Japan", continent: "Asia", lat: 35.6762, lng: 139.6503 },
+  JO: { country: "Jordan", continent: "Asia", lat: 31.9454, lng: 35.9284 },
+  KZ: { country: "Kazakhstan", continent: "Asia", lat: 51.1694, lng: 71.4491 },
+  KE: { country: "Kenya", continent: "Africa", lat: -1.2921, lng: 36.8219 },
+  KW: { country: "Kuwait", continent: "Asia", lat: 29.3759, lng: 47.9774 },
+  LV: { country: "Latvia", continent: "Europe", lat: 56.9496, lng: 24.1052 },
+  LB: { country: "Lebanon", continent: "Asia", lat: 33.8938, lng: 35.5018 },
+  LY: { country: "Libya", continent: "Africa", lat: 32.8872, lng: 13.1913 },
+  LT: { country: "Lithuania", continent: "Europe", lat: 54.6872, lng: 25.2797 },
+  LU: { country: "Luxembourg", continent: "Europe", lat: 49.6116, lng: 6.1319 },
+  MO: { country: "Macau", continent: "Asia", lat: 22.1987, lng: 113.5439 },
+  MY: { country: "Malaysia", continent: "Asia", lat: 3.139, lng: 101.6869 },
+  MT: { country: "Malta", continent: "Europe", lat: 35.8989, lng: 14.5146 },
+  MX: { country: "Mexico", continent: "North America", lat: 19.4326, lng: -99.1332 },
+  MA: { country: "Morocco", continent: "Africa", lat: 34.0209, lng: -6.8416 },
+  MM: { country: "Myanmar", continent: "Asia", lat: 16.8661, lng: 96.1951 },
+  MK: { country: "North Macedonia", continent: "Europe", lat: 41.9981, lng: 21.4254 },
+  NP: { country: "Nepal", continent: "Asia", lat: 27.7172, lng: 85.324 },
+  NL: { country: "Netherlands", continent: "Europe", lat: 52.3676, lng: 4.9041 },
+  NZ: { country: "New Zealand", continent: "Oceania", lat: -36.8485, lng: 174.7633 },
+  NG: { country: "Nigeria", continent: "Africa", lat: 9.0765, lng: 7.3986 },
+  NO: { country: "Norway", continent: "Europe", lat: 59.9139, lng: 10.7522 },
+  OM: { country: "Oman", continent: "Asia", lat: 23.588, lng: 58.3829 },
+  PK: { country: "Pakistan", continent: "Asia", lat: 33.6844, lng: 73.0479 },
+  PS: { country: "Palestine", continent: "Asia", lat: 31.9038, lng: 35.2034 },
+  PE: { country: "Peru", continent: "South America", lat: -12.0464, lng: -77.0428 },
+  PH: { country: "Philippines", continent: "Asia", lat: 14.5995, lng: 120.9842 },
+  PL: { country: "Poland", continent: "Europe", lat: 52.2297, lng: 21.0122 },
+  PT: { country: "Portugal", continent: "Europe", lat: 38.7223, lng: -9.1393 },
+  QA: { country: "Qatar", continent: "Asia", lat: 25.2854, lng: 51.531 },
+  RO: { country: "Romania", continent: "Europe", lat: 44.4268, lng: 26.1025 },
+  RU: { country: "Russia", continent: "Europe", lat: 55.7558, lng: 37.6173 },
+  RW: { country: "Rwanda", continent: "Africa", lat: -1.9441, lng: 30.0619 },
+  SA: { country: "Saudi Arabia", continent: "Asia", lat: 24.7136, lng: 46.6753 },
+  SN: { country: "Senegal", continent: "Africa", lat: 14.7167, lng: -17.4677 },
+  RS: { country: "Serbia", continent: "Europe", lat: 44.7866, lng: 20.4489 },
+  SG: { country: "Singapore", continent: "Asia", lat: 1.3521, lng: 103.8198 },
+  SK: { country: "Slovakia", continent: "Europe", lat: 48.1486, lng: 17.1077 },
+  SI: { country: "Slovenia", continent: "Europe", lat: 46.0569, lng: 14.5058 },
+  ZA: { country: "South Africa", continent: "Africa", lat: -33.9249, lng: 18.4241 },
+  KR: { country: "South Korea", continent: "Asia", lat: 37.5665, lng: 126.978 },
+  ES: { country: "Spain", continent: "Europe", lat: 40.4168, lng: -3.7038 },
+  LK: { country: "Sri Lanka", continent: "Asia", lat: 6.9271, lng: 79.8612 },
+  SD: { country: "Sudan", continent: "Africa", lat: 15.5007, lng: 32.5599 },
+  SE: { country: "Sweden", continent: "Europe", lat: 59.3293, lng: 18.0686 },
+  CH: { country: "Switzerland", continent: "Europe", lat: 47.3769, lng: 8.5417 },
+  SY: { country: "Syria", continent: "Asia", lat: 33.5138, lng: 36.2765 },
+  TW: { country: "Taiwan", continent: "Asia", lat: 25.033, lng: 121.5654 },
+  TZ: { country: "Tanzania", continent: "Africa", lat: -6.163, lng: 35.7516 },
+  TH: { country: "Thailand", continent: "Asia", lat: 13.7563, lng: 100.5018 },
+  TN: { country: "Tunisia", continent: "Africa", lat: 36.8065, lng: 10.1815 },
+  TR: { country: "Turkey", continent: "Asia", lat: 39.9334, lng: 32.8597 },
+  UG: { country: "Uganda", continent: "Africa", lat: 0.3476, lng: 32.5825 },
+  UA: { country: "Ukraine", continent: "Europe", lat: 50.4501, lng: 30.5234 },
+  AE: { country: "United Arab Emirates", continent: "Asia", lat: 24.4539, lng: 54.3773 },
+  GB: { country: "United Kingdom", continent: "Europe", lat: 51.5074, lng: -0.1278 },
+  US: { country: "United States", continent: "North America", lat: 38.8951, lng: -77.0364 },
+  UY: { country: "Uruguay", continent: "South America", lat: -34.9011, lng: -56.1645 },
+  UZ: { country: "Uzbekistan", continent: "Asia", lat: 41.2995, lng: 69.2401 },
+  VE: { country: "Venezuela", continent: "South America", lat: 10.4806, lng: -66.9036 },
+  VN: { country: "Vietnam", continent: "Asia", lat: 21.0278, lng: 105.8342 },
+  YE: { country: "Yemen", continent: "Asia", lat: 15.3694, lng: 44.191 },
+  ZM: { country: "Zambia", continent: "Africa", lat: -15.3875, lng: 28.3228 },
+  ZW: { country: "Zimbabwe", continent: "Africa", lat: -17.8252, lng: 31.0335 }
+};
+var regionDisplayNames = typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
+function getCountryGeoInfo(countryCodeRaw, fallbackCountryName) {
+  const cc = String(countryCodeRaw || "").trim().toUpperCase();
+  if (cc && ISO_COUNTRY_INFO[cc]) {
+    return ISO_COUNTRY_INFO[cc];
+  }
+  if (/^[A-Z]{2}$/.test(cc) && cc !== "UN") {
+    let resolvedName = fallbackCountryName?.trim() || "";
+    if (!resolvedName && regionDisplayNames) {
+      try {
+        resolvedName = regionDisplayNames.of(cc) || "";
+      } catch {
+      }
+    }
+    return {
+      country: resolvedName || cc,
+      continent: "Asia",
+      lat: 20,
+      lng: 10
+    };
+  }
+  return {
+    country: fallbackCountryName?.trim() || "International",
+    continent: "Asia",
+    lat: 20,
+    lng: 10
+  };
+}
+var COUNTRY_NAME_ALIASES = [
+  [/\b(?:united states(?: of america)?|u\.s\.a\.|usa|u\.s\.)\b/i, "US"],
+  [/\b(?:united kingdom|u\.k\.|england|scotland|wales|northern ireland)\b/i, "GB"],
+  [/(?:\b(?:people'?s republic of china|p\.?r\.?\s*china|china)\b|中国|中國)/i, "CN"],
+  [/(?:\bhong kong\b|香港)/i, "HK"],
+  [/(?:\b(?:republic of korea|south korea)\b|한국|대한민국)/i, "KR"],
+  [/(?:\btaiwan\b|台灣|臺灣|台北)/i, "TW"],
+  [/\bbangladesh\b/i, "BD"],
+  [/\bmalaysia\b/i, "MY"],
+  [/\b(?:north macedonia|macedonia)\b/i, "MK"],
+  [/\blibya\b/i, "LY"],
+  [/\b(?:germany|deutschland)\b/i, "DE"],
+  [/\bfrance\b/i, "FR"],
+  [/\bcanada\b/i, "CA"],
+  [/\baustralia\b/i, "AU"],
+  [/(?:\bjapan\b|日本)/i, "JP"],
+  [/\bindia\b/i, "IN"],
+  [/\bpakistan\b/i, "PK"],
+  [/\bsingapore\b/i, "SG"],
+  [/\bindonesia\b/i, "ID"],
+  [/\bthailand\b/i, "TH"],
+  [/(?<![\p{L}\p{N}])(?:vietnam|việt nam)(?![\p{L}\p{N}])/iu, "VN"],
+  [/(?:\bsaudi arabia|ksa\b|السعودية)/i, "SA"],
+  [/(?:\b(?:united arab emirates|uae)\b|الإمارات)/i, "AE"],
+  [/\bqatar\b/i, "QA"],
+  [/\boman\b/i, "OM"],
+  [/\bkuwait\b/i, "KW"],
+  [/\bjordan\b/i, "JO"],
+  [/\biran\b/i, "IR"],
+  [/\biraq\b/i, "IQ"],
+  [/\bisrael\b/i, "IL"],
+  [/(?<![\p{L}\p{N}])(?:turkey|türkiye)(?![\p{L}\p{N}])/iu, "TR"],
+  [/(?:\begypt\b|مصر)/i, "EG"],
+  [/\bmorocco\b/i, "MA"],
+  [/\balgeria\b/i, "DZ"],
+  [/\btunisia\b/i, "TN"],
+  [/\bnigeria\b/i, "NG"],
+  [/\bsouth africa\b/i, "ZA"],
+  [/\bkenya\b/i, "KE"],
+  [/\bethiopia\b/i, "ET"],
+  [/\bghana\b/i, "GH"],
+  [/(?<![\p{L}\p{N}])(?:spain|españa)(?![\p{L}\p{N}])/iu, "ES"],
+  [/\b(?:italy|italia)\b/i, "IT"],
+  [/\b(?:(?:the )?netherlands|holland|nederland)\b/i, "NL"],
+  [/\b(?:switzerland|schweiz|suisse|svizzera)\b/i, "CH"],
+  [/\b(?:sweden|sverige)\b/i, "SE"],
+  [/\b(?:norway|norge)\b/i, "NO"],
+  [/\b(?:denmark|danmark)\b/i, "DK"],
+  [/\b(?:finland|suomi)\b/i, "FI"],
+  [/(?<![\p{L}\p{N}])(?:belgium|belgië|belgique)(?![\p{L}\p{N}])/iu, "BE"],
+  [/(?<![\p{L}\p{N}])(?:austria|österreich)(?![\p{L}\p{N}])/iu, "AT"],
+  [/(?<![\p{L}\p{N}])(?:ireland|éire)(?![\p{L}\p{N}])/iu, "IE"],
+  [/\bportugal\b/i, "PT"],
+  [/\b(?:poland|polska)\b/i, "PL"],
+  [/(?:\bgreece\b|ελλάδα)/i, "GR"],
+  [/(?<![\p{L}\p{N}])(?:romania|românia)(?![\p{L}\p{N}])/iu, "RO"],
+  [/(?<![\p{L}\p{N}])(?:hungary|magyarország)(?![\p{L}\p{N}])/iu, "HU"],
+  [/(?<![\p{L}\p{N}])(?:czech(?:ia| republic)|česká republika)(?![\p{L}\p{N}])/iu, "CZ"],
+  [/(?:\brussia(?:n federation)?\b|россия)/i, "RU"],
+  [/(?:\bukraine\b|україна)/i, "UA"],
+  [/\b(?:brazil|brasil)\b/i, "BR"],
+  [/(?<![\p{L}\p{N}])(?:mexico|méxico)(?![\p{L}\p{N}])/iu, "MX"],
+  [/\bargentina\b/i, "AR"],
+  [/\bchile\b/i, "CL"],
+  [/\bcolombia\b/i, "CO"],
+  [/\bnew zealand\b/i, "NZ"],
+  [/\bnepal\b/i, "NP"],
+  [/\bsri lanka\b/i, "LK"],
+  [/\bphilippines\b/i, "PH"]
+];
+var US_STATE_CODES = /* @__PURE__ */ new Set([
+  "AL",
+  "AK",
+  "AZ",
+  "AR",
+  "CA",
+  "CO",
+  "CT",
+  "DE",
+  "FL",
+  "GA",
+  "HI",
+  "ID",
+  "IL",
+  "IN",
+  "IA",
+  "KS",
+  "KY",
+  "LA",
+  "ME",
+  "MD",
+  "MA",
+  "MI",
+  "MN",
+  "MS",
+  "MO",
+  "MT",
+  "NE",
+  "NV",
+  "NH",
+  "NJ",
+  "NM",
+  "NY",
+  "NC",
+  "ND",
+  "OH",
+  "OK",
+  "OR",
+  "PA",
+  "RI",
+  "SC",
+  "SD",
+  "TN",
+  "TX",
+  "UT",
+  "VT",
+  "VA",
+  "WA",
+  "WV",
+  "WI",
+  "WY",
+  "DC"
+]);
+function inferCountryCodeFromAffiliationString(rawAffil, explicitCountries) {
+  for (const rawCode of explicitCountries || []) {
+    const upper = String(rawCode || "").trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(upper) && upper !== "UN") {
+      return upper;
+    }
+  }
+  const text = String(rawAffil || "").replace(/#TAB#/g, " ").trim();
+  if (!text) return "";
+  const parts = text.split(",").map((p) => p.trim()).filter(Boolean);
+  for (let i = parts.length - 1; i >= Math.max(0, parts.length - 3); i--) {
+    const seg = parts[i];
+    for (const [pattern, code] of COUNTRY_NAME_ALIASES) {
+      if (pattern.test(seg)) {
+        return code;
+      }
+    }
+    const trailingUsState = seg.match(/\b([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?$/);
+    if (trailingUsState && US_STATE_CODES.has(trailingUsState[1])) {
+      return "US";
+    }
+  }
+  for (const [pattern, code] of COUNTRY_NAME_ALIASES) {
+    if (pattern.test(text)) {
+      return code;
+    }
+  }
+  if (/(?:,|\s)UK\b/.test(text)) return "GB";
+  return "";
+}
+var PURE_SUBUNIT_PREFIX_RE = /^(?:department|dept\.?|school|faculty|division|chair|group|unit|branch|program|programme)\s+of\b/i;
+var STRONG_INSTITUTION_KEYWORD_RE = /\b(?:university|universiti|universit[eéaàä]|universitat|universidad|universidade|polytechnic|polytechnique|institute|institut|college|academy|hospital|medical\s+center|medical\s+centre|national\s+laboratory|laboratories|research\s+center|research\s+centre|meta\s+ai|google|deepmind|openai|microsoft|ibm|nvidia|fair|cnrs|inria|csiro|cern|max\s+planck)\b/i;
+var STREET_OR_BUILDING_RE = /(?:^\d+\s+[A-Za-z]|\b(?:prosp\.?|prospect|prospekt|ul\.?|ulitsa|street|st\.?|ave\.?|avenue|blvd\.?|boulevard|rd\.?|road|lane|ln\.?|drive|dr\.?|building|bldg\.?|apt\.?|suite|room|rm\.?)\s*#?\d+\b)/i;
+var PURE_GEO_OR_POSTAL_RE = /^(?:p\.?\s*o\.?\s*box\b.*|\d{4,6}(?:-\d{4})?|[a-z]{1,2}\d{1,2}\s*\d[a-z]{2}|[A-Z]{2}(?:\s+\d{5})?|usa|u\.s\.a\.|uk|u\.k\.|p\.?r\.?\s*china|china|germany|malaysia|libya|bangladesh|canada|australia|japan|india|france|italy|spain|singapore|south korea|brazil|netherlands|switzerland|sweden|norway|denmark|finland|belgium|austria|ireland|portugal|poland|greece|turkey|egypt|saudi arabia|pakistan|indonesia|thailand|vietnam|taiwan)$/i;
+function extractInstitutionFromRawAffiliations(rawStrings, rawCountries) {
+  const cleanedLines = (rawStrings || []).map(
+    (s) => String(s || "").replace(/#TAB#/g, " ").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim()
+  ).filter((s) => s.length >= 3);
+  const explicitCC = inferCountryCodeFromAffiliationString("", rawCountries);
+  let fallbackCountryCode = explicitCC;
+  for (const line of cleanedLines) {
+    const countryCode = inferCountryCodeFromAffiliationString(line, rawCountries);
+    if (countryCode && !fallbackCountryCode) {
+      fallbackCountryCode = countryCode;
+    }
+    const rawSegments = line.split(/\s*(?:,|;|\|)\s*/).map(
+      (seg) => seg.replace(/Universiti\s+Kebagsaan\s+Malaysia/gi, "Universiti Kebangsaan Malaysia").replace(/\b\d{4,6}\b$/g, "").trim()
+    ).filter(
+      (seg) => seg.length >= 3 && !PURE_GEO_OR_POSTAL_RE.test(seg) && !COUNTRY_NAME_ALIASES.some(
+        ([pattern]) => seg.replace(pattern, "").replace(/[\s.,-]+/g, "") === ""
+      ) && !/^\d+$/.test(seg)
+    );
+    const primarySeg = rawSegments.find(
+      (seg) => STRONG_INSTITUTION_KEYWORD_RE.test(seg) && !PURE_SUBUNIT_PREFIX_RE.test(seg) && !/^faculty\s+of\b/i.test(seg) && !/^school\s+of\b/i.test(seg)
+    ) || rawSegments.find(
+      (seg) => STRONG_INSTITUTION_KEYWORD_RE.test(seg) && !PURE_SUBUNIT_PREFIX_RE.test(seg)
+    ) || rawSegments.find((seg) => STRONG_INSTITUTION_KEYWORD_RE.test(seg));
+    if (primarySeg) {
+      return {
+        institutionName: primarySeg,
+        countryCode
+      };
+    }
+    const firstStreetIdx = rawSegments.findIndex((seg) => STREET_OR_BUILDING_RE.test(seg));
+    const preStreetSegments = firstStreetIdx >= 0 ? rawSegments.slice(0, firstStreetIdx) : rawSegments;
+    const orgSeg = preStreetSegments.find(
+      (seg) => !PURE_SUBUNIT_PREFIX_RE.test(seg) && !STREET_OR_BUILDING_RE.test(seg)
+    );
+    if (orgSeg && orgSeg.length >= 4) {
+      return {
+        institutionName: orgSeg,
+        countryCode
+      };
+    }
+  }
+  if (fallbackCountryCode) {
+    return {
+      institutionName: "",
+      countryCode: fallbackCountryCode
+    };
+  }
+  return null;
+}
+
+// src/server/scholarAccuracyHelpers.ts
+function parseScholarCitationCount(raw) {
+  if (!raw) return 0;
+  const trimmed = String(raw).trim();
+  const normalizedDots = /^\d{1,3}(?:\.\d{3})+$/.test(trimmed) ? trimmed.replace(/\./g, "") : trimmed;
+  const cleaned = normalizedDots.replace(/[,\s\u00A0\u202F]/g, "").trim();
+  if (!/^\d+$/.test(cleaned)) return 0;
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+var EXTENDED_LATIN_MAP = {
+  \u00F8: "o",
+  \u00D8: "O",
+  \u0142: "l",
+  \u0141: "L",
+  \u0111: "d",
+  \u0110: "D",
+  \u00F0: "d",
+  \u00D0: "D",
+  \u00FE: "th",
+  \u00DE: "Th",
+  \u00DF: "ss",
+  "\u1E9E": "Ss",
+  \u0131: "i",
+  \u0130: "I",
+  \u00E6: "ae",
+  \u00C6: "Ae",
+  \u0153: "oe",
+  \u0152: "Oe"
+};
+function foldLatinExtendedAccents(input) {
+  return String(input || "").normalize("NFKC").replace(/[øØłŁđĐðÐþÞßẞıİæÆœŒ]/g, (ch) => EXTENDED_LATIN_MAP[ch] || ch).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+function normalizeUnicodeTitleKey(title) {
+  return foldLatinExtendedAccents(title).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+var COMMERCIALIZED_CCTLDS = /* @__PURE__ */ new Set([
+  "IO",
+  "AI",
+  "CO",
+  "TV",
+  "ME",
+  "CC",
+  "GG",
+  "LY",
+  "TO",
+  "SH",
+  "SO",
+  "FM",
+  "AM",
+  "AC",
+  "NU",
+  "WS",
+  "BZ",
+  "MS",
+  "LA",
+  "ST",
+  "TK"
+]);
+function inferCountryCodeFromEmailDomain(rawDomain) {
+  if (!rawDomain) return void 0;
+  const clean = String(rawDomain).toLowerCase().trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
+  if (!clean || clean === "scholar.google.com") return void 0;
+  const parts = clean.split(".").filter(Boolean);
+  if (parts.length < 2) return void 0;
+  const tld = parts[parts.length - 1].toUpperCase();
+  if (tld === "UK") return "GB";
+  if (tld.length !== 2) return void 0;
+  if (COMMERCIALIZED_CCTLDS.has(tld)) {
+    const sld = parts.length >= 3 ? parts[parts.length - 2] : "";
+    if (!["edu", "ac", "gov", "res", "uni"].includes(sld)) {
+      return void 0;
+    }
+  }
+  return ISO_COUNTRY_INFO[tld] ? tld : void 0;
+}
+var INSTITUTION_GENERIC_WORDS = /* @__PURE__ */ new Set([
+  "university",
+  "universitat",
+  "universite",
+  "universidad",
+  "universidade",
+  "universiti",
+  "universita",
+  "universiteit",
+  "institute",
+  "institut",
+  "institution",
+  "college",
+  "polytechnic",
+  "polytechnique",
+  "technology",
+  "technological",
+  "science",
+  "sciences",
+  "research",
+  "national",
+  "international",
+  "center",
+  "centre",
+  "computing",
+  "engineering",
+  "department",
+  "school",
+  "academy",
+  "foundation",
+  "hospital",
+  "medical",
+  "faculty",
+  "laboratory",
+  "labs",
+  "lab",
+  "the",
+  "and",
+  "for",
+  "of",
+  "in",
+  "at",
+  "de",
+  "la",
+  "del",
+  "des",
+  "di",
+  "du",
+  "van",
+  "von"
+]);
+function normalizeInstitutionText(name) {
+  return foldLatinExtendedAccents(name).toLowerCase().replace(/[–—-]/g, " ").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+}
+function extractDistinctiveInstitutionTokens(name) {
+  return normalizeInstitutionText(name).split(/\s+/).filter((t) => t.length >= 2 && !INSTITUTION_GENERIC_WORDS.has(t));
+}
+function areInstitutionNamesEquivalent(nameA, nameB) {
+  const normA = normalizeInstitutionText(nameA);
+  const normB = normalizeInstitutionText(nameB);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  const compactA = normA.replace(/\s+/g, "");
+  const compactB = normB.replace(/\s+/g, "");
+  if (compactA === compactB) return true;
+  const distA = extractDistinctiveInstitutionTokens(normA);
+  const distB = extractDistinctiveInstitutionTokens(normB);
+  if (distA.length === 0 || distB.length === 0) return false;
+  const joinedA = distA.join("");
+  const joinedB = distB.join("");
+  if (joinedA === joinedB && joinedA.length >= 3) return true;
+  const setA = new Set(distA);
+  const setB = new Set(distB);
+  const aInB = distA.every((t) => setB.has(t) || joinedB.includes(t));
+  const bInA = distB.every((t) => setA.has(t) || joinedA.includes(t));
+  return aInB && bInA;
+}
+var INSTITUTION_SUBUNIT_QUALIFIERS = /* @__PURE__ */ new Set([
+  "medical",
+  "hospital",
+  "clinic",
+  "dental",
+  "pharmacy",
+  "nursing",
+  "veterinary",
+  "school",
+  "faculty",
+  "department",
+  "laboratory",
+  "labs",
+  "lab",
+  "center",
+  "centre",
+  "press",
+  "museum",
+  "library",
+  "observatory"
+]);
+function scoreInstitutionCandidate(params) {
+  const qNorm = normalizeInstitutionText(params.queryName);
+  const qCompact = qNorm.replace(/\s+/g, "");
+  const qAllWords = qNorm.split(/\s+/).filter(Boolean);
+  const qAllWordSet = new Set(qAllWords);
+  const qTokens = extractDistinctiveInstitutionTokens(qNorm);
+  const qJoined = qTokens.join("");
+  const allNames = [
+    params.candidateName,
+    ...params.candidateAliases || []
+  ].filter(Boolean);
+  const candCc = String(params.candidateCountryCode || "").trim().toUpperCase();
+  const hintCc = String(params.countryHint || "").trim().toUpperCase();
+  const countryMatches = Boolean(hintCc && candCc && candCc === hintCc);
+  let bestNameScore = -999;
+  let bestTokenHits = 0;
+  let bestExact = false;
+  let bestExtraDist = 0;
+  for (const rawCand of allNames) {
+    const cNorm = normalizeInstitutionText(rawCand);
+    if (!cNorm) continue;
+    const cCompact = cNorm.replace(/\s+/g, "");
+    const cAllWords = cNorm.split(/\s+/).filter(Boolean);
+    const cAllWordSet = new Set(cAllWords);
+    const cTokens = extractDistinctiveInstitutionTokens(cNorm);
+    const cJoined = cTokens.join("");
+    const unrequestedSubunits = cAllWords.filter(
+      (w) => INSTITUTION_SUBUNIT_QUALIFIERS.has(w) && !qAllWordSet.has(w)
+    ).length;
+    const missingSubunits = qAllWords.filter(
+      (w) => INSTITUTION_SUBUNIT_QUALIFIERS.has(w) && !cAllWordSet.has(w)
+    ).length;
+    const isExact = unrequestedSubunits === 0 && missingSubunits === 0 && (cNorm === qNorm || cCompact === qCompact || qJoined.length >= 4 && qJoined === cJoined);
+    let hits = 0;
+    for (const qt of qTokens) {
+      if (cTokens.includes(qt) || qt.length >= 3 && cCompact.includes(qt)) {
+        hits++;
+      }
+    }
+    if (hits < qTokens.length && qTokens.length >= 2) {
+      for (let i = 0; i < qTokens.length - 1; i++) {
+        const pair = qTokens[i] + qTokens[i + 1];
+        if (pair.length >= 5 && cTokens.some((ct) => ct === pair)) {
+          hits = Math.min(qTokens.length, hits + 2);
+        }
+      }
+    }
+    const extraDist = cTokens.filter(
+      (ct) => !qTokens.includes(ct) && !qJoined.includes(ct) && !(ct.length >= 4 && qCompact.includes(ct))
+    ).length;
+    let score = hits * 25;
+    if (isExact) score += 90;
+    else if (qTokens.length > 0 && hits === qTokens.length && extraDist === 0 && unrequestedSubunits === 0) {
+      score += 55;
+    }
+    if (extraDist > 0) {
+      score -= extraDist * 22;
+    }
+    if (unrequestedSubunits > 0) {
+      score -= unrequestedSubunits * 35;
+    }
+    if (missingSubunits > 0) {
+      score -= missingSubunits * 18;
+    }
+    if (score > bestNameScore) {
+      bestNameScore = score;
+      bestTokenHits = hits;
+      bestExact = isExact;
+      bestExtraDist = extraDist + unrequestedSubunits;
+    }
+  }
+  let totalScore = bestNameScore === -999 ? -100 : bestNameScore;
+  if (hintCc) {
+    if (candCc === hintCc) totalScore += 95;
+    else if (candCc) totalScore -= 95;
+  }
+  return {
+    score: totalScore,
+    tokenHits: bestTokenHits,
+    exactMatch: bestExact,
+    countryMatches,
+    extraDistTokens: bestExtraDist
+  };
+}
+function shouldExcludeNonPaperRecord(params) {
+  const title = (params.title || "").trim();
+  const rawVenue = (params.venue || "").trim();
+  const tLower = title.toLowerCase();
+  const vLower = rawVenue.toLowerCase();
+  const wType = (params.workType || "").toLowerCase();
+  const sType = (params.sourceType || "").toLowerCase();
+  const fromGs = Boolean(params.fromGoogleScholar);
+  if (!title || title.length < 4) return true;
+  if (/,\s*0(\s|$)/.test(title) || /,\s*0(\s|$)/.test(rawVenue)) return true;
+  if (tLower.includes("the author (s)") || tLower.includes("the author(s)") || /^[a-z]{1,3}\d{4,}$/i.test(title) || /^[a-z]{1,3}\d{4,}\b/i.test(tLower) || /^\[\d+\]\s*/.test(title) || /^\d+$/.test(title) || /\bpp\.\s*\d+/i.test(title) || /\bet\s+al\b/i.test(vLower) || // Venues that are actually author citation headers (e.g., "Surname, F., 2020" or "Surname, A. B.")
+  !/journal|conf|proc|trans|ieee|lett|rev|symp|ann|bull|arch|commun|adv|res|rep|chem|phys|eng|med|sci/i.test(
+    vLower
+  ) && /^[a-z]+,\s*[a-z]\.?(?:\s+[a-z]\.?)?(?:,\s*(?:19|20)\d{2})?$/i.test(
+    vLower
+  ) || /^seta-d-\d+/i.test(vLower) || !fromGs && (rawVenue.includes("\u2026") || rawVenue.includes("...")) && !/conference|symposium|workshop|proceedings|journal|ieee|international|lecture|transactions|nature|science|acm|springer|elsevier|wiley|mdpi/i.test(
+    vLower
+  ) && rawVenue.length < 20) {
+    return true;
+  }
+  const strictNonPaperTypes = [
+    "dataset",
+    "dissertation",
+    "thesis",
+    "peer-review",
+    "component",
+    "grant",
+    "standard",
+    "paratext",
+    "erratum",
+    "corrigendum",
+    "retraction",
+    "editorial"
+  ];
+  const oaOnlyExcludedTypes = [
+    "posted-content",
+    "preprint",
+    "report",
+    "letter"
+  ];
+  const excludedTypes = fromGs ? strictNonPaperTypes : [...strictNonPaperTypes, ...oaOnlyExcludedTypes];
+  if (excludedTypes.some((et) => wType === et || wType.includes(et))) {
+    return true;
+  }
+  if (!fromGs && sType === "repository") {
+    return true;
+  }
+  const alwaysExcludedVenuePatterns = [
+    "mendeley data",
+    "mendeley",
+    "dataverse",
+    "harvard dataverse",
+    "dans data station",
+    "data archiving and networked services",
+    "(dans)",
+    "[google scholar]",
+    "stays neutral with regard to jurisdictional claims",
+    "zenodo",
+    "figshare",
+    "dryad",
+    "kaggle",
+    "github",
+    "gitlab",
+    "bitbucket",
+    "sourceforge",
+    "code ocean",
+    "open science framework",
+    "osf.io",
+    "virological"
+  ];
+  const alwaysExcludedVenueRegexes = [
+    /\b(?:phd|master'?s?|bachelor'?s?|doctoral|honor'?s?)?\s*thesis\b/i,
+    /\bdissertation\b/i,
+    /\bposter(?:s|\s+session|\s+presentation)?\b/i,
+    /\b(?:us\s+)?patents?\b/i
+  ];
+  const oaOnlyPreprintVenuePatterns = [
+    "arxiv",
+    "biorxiv",
+    "medrxiv",
+    "techrxiv",
+    "chemrxiv",
+    "engrxiv",
+    "ssrn",
+    "research square",
+    "preprints",
+    "authorea",
+    "hal-",
+    "technical report",
+    "working paper",
+    "white paper"
+  ];
+  const nonPaperVenuePatterns = fromGs ? alwaysExcludedVenuePatterns : [...alwaysExcludedVenuePatterns, ...oaOnlyPreprintVenuePatterns];
+  if (nonPaperVenuePatterns.some((pat) => vLower.includes(pat)) || alwaysExcludedVenueRegexes.some((rx) => rx.test(vLower))) {
+    return true;
+  }
+  const repositoryPatterns = [
+    "zenodo",
+    "dataverse",
+    "figshare",
+    "dryad",
+    "mendeley data",
+    "kaggle",
+    "github.com",
+    "code ocean",
+    "[data set]",
+    "[dataset]",
+    "replication data",
+    "open data repository"
+  ];
+  if (repositoryPatterns.some(
+    (pat) => tLower.includes(pat) || vLower.includes(pat)
+  )) {
+    return true;
+  }
+  if (/\bversion\s+v?\d+/i.test(vLower) || /\bversion\s+v?\d+/i.test(tLower) || /\bv\d+\.\[google/i.test(vLower) || /^data\s+for:/i.test(tLower) || /^supplementary\s+(data|material|information)/i.test(tLower) || /\bcode\s+repository\b/i.test(tLower) || /\b(phd|master'?s|doctoral)\s+(thesis|dissertation)\b/i.test(tLower)) {
+    return true;
+  }
+  if ((!vLower || vLower === "academic venue") && (params.citations || 0) === 0 && (!params.year || params.year <= 0)) {
+    return true;
+  }
+  if (title.length < 40 && (/,\s*[A-Z]\.?(\s*,\s*|\s+and\s*$|$)/.test(title) || /^(?:[A-Z]\.?\s+){2,}[A-Z][a-z]+(?:\s*,\s*|\s+and\b|$)/.test(title))) {
+    return true;
+  }
+  return false;
+}
+var CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu;
+function tokenizeTitleWords(title) {
+  const folded = foldLatinExtendedAccents(title).toLowerCase();
+  const tokens = [];
+  const seen = /* @__PURE__ */ new Set();
+  const addTok = (tok) => {
+    if (tok && !seen.has(tok)) {
+      seen.add(tok);
+      tokens.push(tok);
+    }
+  };
+  for (const rawTok of folded.match(/[\p{L}\p{N}]+/gu) || []) {
+    const isAsciiOnly = /^[a-z0-9]+$/.test(rawTok);
+    if (isAsciiOnly) {
+      if (rawTok.length > 2) addTok(rawTok);
+    } else if (rawTok.length >= 2) {
+      addTok(rawTok);
+    }
+  }
+  for (const cjkRun of folded.match(CJK_RUN_RE) || []) {
+    if (cjkRun.length >= 4) {
+      for (let i = 0; i < cjkRun.length - 1; i++) {
+        addTok(cjkRun.slice(i, i + 2));
+      }
+    }
+  }
+  return tokens;
+}
+function matchGsTitleToOpenAlexWork(gsTitle, oaWorks, gsYear, excludeOaIds) {
+  const gsNorm = normalizeUnicodeTitleKey(gsTitle);
+  const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
+    gsTitle || ""
+  );
+  if (gsNorm.length < (hasCjk ? 3 : 4)) return null;
+  const hasValidGsYear = typeof gsYear === "number" && gsYear >= 1950;
+  const availableWorks = excludeOaIds ? oaWorks.filter((w) => {
+    const id = String(w?.id || "");
+    return !id || !excludeOaIds.has(id);
+  }) : oaWorks;
+  const isYearCompatible = (w, isExactTitle) => {
+    if (!hasValidGsYear) return true;
+    const oaYear = Number(w?.publication_year || 0);
+    if (oaYear < 1950) return true;
+    const diff = Math.abs(oaYear - gsYear);
+    if (!hasCjk && gsNorm.length <= 20) return diff === 0;
+    return isExactTitle ? diff <= 2 : diff <= 2;
+  };
+  const pickClosestYear = (matches) => {
+    if (matches.length === 0) return null;
+    if (!hasValidGsYear || matches.length === 1) return matches[0];
+    return [...matches].sort((a, b) => {
+      const da = Math.abs((Number(a?.publication_year) || gsYear) - gsYear);
+      const db = Math.abs((Number(b?.publication_year) || gsYear) - gsYear);
+      return da - db;
+    })[0];
+  };
+  const exactMatches = [];
+  for (const w of availableWorks) {
+    const oaTitle = String(w?.title || w?.display_name || "");
+    const oaNorm = normalizeUnicodeTitleKey(oaTitle);
+    if (!oaNorm) continue;
+    if (oaNorm === gsNorm && isYearCompatible(w, true)) {
+      exactMatches.push(w);
+    }
+  }
+  if (exactMatches.length > 0) return pickClosestYear(exactMatches);
+  const containmentMatches = [];
+  const minContainLen = hasCjk ? 10 : 28;
+  for (const w of availableWorks) {
+    const oaTitle = String(w?.title || w?.display_name || "");
+    const oaNorm = normalizeUnicodeTitleKey(oaTitle);
+    if (!oaNorm) continue;
+    const minLen = Math.min(gsNorm.length, oaNorm.length);
+    const maxLen = Math.max(gsNorm.length, oaNorm.length);
+    if (minLen >= minContainLen && minLen / maxLen >= 0.7 && (oaNorm.includes(gsNorm) || gsNorm.includes(oaNorm)) && isYearCompatible(w, false)) {
+      containmentMatches.push(w);
+    }
+  }
+  if (containmentMatches.length > 0) return pickClosestYear(containmentMatches);
+  const gsTokens = new Set(tokenizeTitleWords(gsTitle));
+  if (gsTokens.size < 3) return null;
+  let bestWork = null;
+  let bestScore = 0;
+  for (const w of availableWorks) {
+    if (!isYearCompatible(w, false)) continue;
+    const oaTitle = String(w?.title || w?.display_name || "");
+    const oaTokens = Array.from(new Set(tokenizeTitleWords(oaTitle)));
+    if (oaTokens.length < 3) continue;
+    let overlap = 0;
+    for (const t of oaTokens) {
+      if (gsTokens.has(t)) overlap++;
+    }
+    const maxSize = Math.max(gsTokens.size, oaTokens.length);
+    const score = overlap / maxSize;
+    if (score > bestScore && score >= 0.72) {
+      bestScore = score;
+      bestWork = w;
+    }
+  }
+  return bestWork;
+}
+function detectFirstAuthorFromGsText(authorsText, targetName, isSameNameFn) {
+  const firstAuthor = String(authorsText || "").split(",")[0]?.replace(/\.\.\./g, "").trim();
+  if (!firstAuthor || !targetName) return "Co-Author";
+  return isSameNameFn(firstAuthor, targetName) ? "First Author" : "Co-Author";
+}
+
 // src/server/openAlexDisambiguation.ts
 var AFFIL_STOPWORDS = /* @__PURE__ */ new Set([
   "dept",
@@ -4556,7 +5401,7 @@ var COUNTRY_AND_DEMONYM_WORDS = /* @__PURE__ */ new Set([
   "african"
 ]);
 function normalizeAsciiWords(input) {
-  return String(input || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  return foldLatinExtendedAccents(input).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
 function extractAffiliationKeywords(text) {
   const cleaned = normalizeAsciiWords(text).replace(
@@ -4669,13 +5514,17 @@ function isOrderedGivenSubsequence(shortTokens, longTokens) {
   return true;
 }
 function isSameResearcherNameMatch(candidateName, targetName) {
-  const c = String(candidateName || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
-  const t = String(targetName || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+  const normForName = (raw) => foldLatinExtendedAccents(raw).toLowerCase().replace(/[^\p{L}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  const c = normForName(candidateName);
+  const t = normForName(targetName);
   if (!c || !t) return false;
   if (c === t) return true;
-  const cNorm = c.replace(/v|w/g, "b");
-  const tNorm = t.replace(/v|w/g, "b");
-  if (cNorm === tNorm) return true;
+  const isAsciiName = /^[a-z\s]+$/.test(c) && /^[a-z\s]+$/.test(t);
+  if (isAsciiName) {
+    const cNorm = c.replace(/v|w/g, "b");
+    const tNorm = t.replace(/v|w/g, "b");
+    if (cNorm === tNorm) return true;
+  }
   const cTokens = c.split(/\s+/).filter(Boolean);
   const tTokens = t.split(/\s+/).filter(Boolean);
   if (cTokens.length < 2 || tTokens.length < 2) {
@@ -4686,12 +5535,13 @@ function isSameResearcherNameMatch(candidateName, targetName) {
   }
   const cLast = cTokens[cTokens.length - 1];
   const tLast = tTokens[tTokens.length - 1];
-  if (cLast !== tLast && cLast.replace(/v|w/g, "b") !== tLast.replace(/v|w/g, "b")) {
+  const lastTokensEquivalent = cLast === tLast || /^[a-z]+$/.test(cLast) && /^[a-z]+$/.test(tLast) && cLast.replace(/v|w/g, "b") === tLast.replace(/v|w/g, "b");
+  if (!lastTokensEquivalent) {
     const getHyphenSurnameParts = (raw) => {
       const lastRaw = String(raw || "").trim().split(/\s+/).pop() || "";
       if (!/[-‐‑‒–—]/.test(lastRaw)) return null;
       const parts = lastRaw.split(/[-‐‑‒–—]+/).map(
-        (p) => p.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "")
+        (p) => foldLatinExtendedAccents(p).toLowerCase().replace(/[^\p{L}]/gu, "")
       ).filter((p) => p.length >= 2);
       return parts.length >= 2 ? parts : null;
     };
@@ -5137,351 +5987,6 @@ function mapOrcidWorksSummaryToOpenAlexFormat(worksData, authorName, orcidId, ex
   return mapped;
 }
 
-// src/server/affiliationParser.ts
-var ISO_COUNTRY_INFO = {
-  AF: { country: "Afghanistan", continent: "Asia", lat: 34.5553, lng: 69.2075 },
-  AL: { country: "Albania", continent: "Europe", lat: 41.3275, lng: 19.8187 },
-  DZ: { country: "Algeria", continent: "Africa", lat: 36.7538, lng: 3.0588 },
-  AR: { country: "Argentina", continent: "South America", lat: -34.6037, lng: -58.3816 },
-  AM: { country: "Armenia", continent: "Asia", lat: 40.1792, lng: 44.4991 },
-  AU: { country: "Australia", continent: "Oceania", lat: -33.8688, lng: 151.2093 },
-  AT: { country: "Austria", continent: "Europe", lat: 48.2082, lng: 16.3738 },
-  AZ: { country: "Azerbaijan", continent: "Asia", lat: 40.4093, lng: 49.8671 },
-  BH: { country: "Bahrain", continent: "Asia", lat: 26.2285, lng: 50.586 },
-  BD: { country: "Bangladesh", continent: "Asia", lat: 23.8103, lng: 90.4125 },
-  BY: { country: "Belarus", continent: "Europe", lat: 53.9006, lng: 27.559 },
-  BE: { country: "Belgium", continent: "Europe", lat: 50.8503, lng: 4.3517 },
-  BA: { country: "Bosnia and Herzegovina", continent: "Europe", lat: 43.8563, lng: 18.4131 },
-  BR: { country: "Brazil", continent: "South America", lat: -23.5505, lng: -46.6333 },
-  BN: { country: "Brunei", continent: "Asia", lat: 4.9031, lng: 114.9398 },
-  BG: { country: "Bulgaria", continent: "Europe", lat: 42.6977, lng: 23.3219 },
-  KH: { country: "Cambodia", continent: "Asia", lat: 11.5564, lng: 104.9282 },
-  CM: { country: "Cameroon", continent: "Africa", lat: 3.848, lng: 11.5021 },
-  CA: { country: "Canada", continent: "North America", lat: 45.4215, lng: -75.6972 },
-  CL: { country: "Chile", continent: "South America", lat: -33.4489, lng: -70.6693 },
-  CN: { country: "China", continent: "Asia", lat: 39.9042, lng: 116.4074 },
-  CO: { country: "Colombia", continent: "South America", lat: 4.711, lng: -74.0721 },
-  CR: { country: "Costa Rica", continent: "North America", lat: 9.9281, lng: -84.0907 },
-  HR: { country: "Croatia", continent: "Europe", lat: 45.815, lng: 15.9819 },
-  CU: { country: "Cuba", continent: "North America", lat: 23.1136, lng: -82.3666 },
-  CY: { country: "Cyprus", continent: "Europe", lat: 35.1856, lng: 33.3823 },
-  CZ: { country: "Czechia", continent: "Europe", lat: 50.0755, lng: 14.4378 },
-  DK: { country: "Denmark", continent: "Europe", lat: 55.6761, lng: 12.5683 },
-  EC: { country: "Ecuador", continent: "South America", lat: -0.1807, lng: -78.4678 },
-  EG: { country: "Egypt", continent: "Africa", lat: 30.0444, lng: 31.2357 },
-  EE: { country: "Estonia", continent: "Europe", lat: 59.437, lng: 24.7536 },
-  ET: { country: "Ethiopia", continent: "Africa", lat: 9.032, lng: 38.7469 },
-  FI: { country: "Finland", continent: "Europe", lat: 60.1699, lng: 24.9384 },
-  FR: { country: "France", continent: "Europe", lat: 48.8566, lng: 2.3522 },
-  GE: { country: "Georgia", continent: "Asia", lat: 41.7151, lng: 44.8271 },
-  DE: { country: "Germany", continent: "Europe", lat: 52.52, lng: 13.405 },
-  GH: { country: "Ghana", continent: "Africa", lat: 5.6037, lng: -0.187 },
-  GR: { country: "Greece", continent: "Europe", lat: 37.9838, lng: 23.7275 },
-  HK: { country: "China (Hong Kong)", continent: "Asia", lat: 22.3193, lng: 114.1694 },
-  HU: { country: "Hungary", continent: "Europe", lat: 47.4979, lng: 19.0402 },
-  IS: { country: "Iceland", continent: "Europe", lat: 64.1466, lng: -21.9426 },
-  IN: { country: "India", continent: "Asia", lat: 28.6139, lng: 77.209 },
-  ID: { country: "Indonesia", continent: "Asia", lat: -6.2088, lng: 106.8456 },
-  IR: { country: "Iran", continent: "Asia", lat: 35.6892, lng: 51.389 },
-  IQ: { country: "Iraq", continent: "Asia", lat: 33.3152, lng: 44.3661 },
-  IE: { country: "Ireland", continent: "Europe", lat: 53.3498, lng: -6.2603 },
-  IL: { country: "Israel", continent: "Asia", lat: 31.7683, lng: 35.2137 },
-  IT: { country: "Italy", continent: "Europe", lat: 41.9028, lng: 12.4964 },
-  JP: { country: "Japan", continent: "Asia", lat: 35.6762, lng: 139.6503 },
-  JO: { country: "Jordan", continent: "Asia", lat: 31.9454, lng: 35.9284 },
-  KZ: { country: "Kazakhstan", continent: "Asia", lat: 51.1694, lng: 71.4491 },
-  KE: { country: "Kenya", continent: "Africa", lat: -1.2921, lng: 36.8219 },
-  KW: { country: "Kuwait", continent: "Asia", lat: 29.3759, lng: 47.9774 },
-  LV: { country: "Latvia", continent: "Europe", lat: 56.9496, lng: 24.1052 },
-  LB: { country: "Lebanon", continent: "Asia", lat: 33.8938, lng: 35.5018 },
-  LY: { country: "Libya", continent: "Africa", lat: 32.8872, lng: 13.1913 },
-  LT: { country: "Lithuania", continent: "Europe", lat: 54.6872, lng: 25.2797 },
-  LU: { country: "Luxembourg", continent: "Europe", lat: 49.6116, lng: 6.1319 },
-  MO: { country: "Macau", continent: "Asia", lat: 22.1987, lng: 113.5439 },
-  MY: { country: "Malaysia", continent: "Asia", lat: 3.139, lng: 101.6869 },
-  MT: { country: "Malta", continent: "Europe", lat: 35.8989, lng: 14.5146 },
-  MX: { country: "Mexico", continent: "North America", lat: 19.4326, lng: -99.1332 },
-  MA: { country: "Morocco", continent: "Africa", lat: 34.0209, lng: -6.8416 },
-  MM: { country: "Myanmar", continent: "Asia", lat: 16.8661, lng: 96.1951 },
-  MK: { country: "North Macedonia", continent: "Europe", lat: 41.9981, lng: 21.4254 },
-  NP: { country: "Nepal", continent: "Asia", lat: 27.7172, lng: 85.324 },
-  NL: { country: "Netherlands", continent: "Europe", lat: 52.3676, lng: 4.9041 },
-  NZ: { country: "New Zealand", continent: "Oceania", lat: -36.8485, lng: 174.7633 },
-  NG: { country: "Nigeria", continent: "Africa", lat: 9.0765, lng: 7.3986 },
-  NO: { country: "Norway", continent: "Europe", lat: 59.9139, lng: 10.7522 },
-  OM: { country: "Oman", continent: "Asia", lat: 23.588, lng: 58.3829 },
-  PK: { country: "Pakistan", continent: "Asia", lat: 33.6844, lng: 73.0479 },
-  PS: { country: "Palestine", continent: "Asia", lat: 31.9038, lng: 35.2034 },
-  PE: { country: "Peru", continent: "South America", lat: -12.0464, lng: -77.0428 },
-  PH: { country: "Philippines", continent: "Asia", lat: 14.5995, lng: 120.9842 },
-  PL: { country: "Poland", continent: "Europe", lat: 52.2297, lng: 21.0122 },
-  PT: { country: "Portugal", continent: "Europe", lat: 38.7223, lng: -9.1393 },
-  QA: { country: "Qatar", continent: "Asia", lat: 25.2854, lng: 51.531 },
-  RO: { country: "Romania", continent: "Europe", lat: 44.4268, lng: 26.1025 },
-  RU: { country: "Russia", continent: "Europe", lat: 55.7558, lng: 37.6173 },
-  RW: { country: "Rwanda", continent: "Africa", lat: -1.9441, lng: 30.0619 },
-  SA: { country: "Saudi Arabia", continent: "Asia", lat: 24.7136, lng: 46.6753 },
-  SN: { country: "Senegal", continent: "Africa", lat: 14.7167, lng: -17.4677 },
-  RS: { country: "Serbia", continent: "Europe", lat: 44.7866, lng: 20.4489 },
-  SG: { country: "Singapore", continent: "Asia", lat: 1.3521, lng: 103.8198 },
-  SK: { country: "Slovakia", continent: "Europe", lat: 48.1486, lng: 17.1077 },
-  SI: { country: "Slovenia", continent: "Europe", lat: 46.0569, lng: 14.5058 },
-  ZA: { country: "South Africa", continent: "Africa", lat: -33.9249, lng: 18.4241 },
-  KR: { country: "South Korea", continent: "Asia", lat: 37.5665, lng: 126.978 },
-  ES: { country: "Spain", continent: "Europe", lat: 40.4168, lng: -3.7038 },
-  LK: { country: "Sri Lanka", continent: "Asia", lat: 6.9271, lng: 79.8612 },
-  SD: { country: "Sudan", continent: "Africa", lat: 15.5007, lng: 32.5599 },
-  SE: { country: "Sweden", continent: "Europe", lat: 59.3293, lng: 18.0686 },
-  CH: { country: "Switzerland", continent: "Europe", lat: 47.3769, lng: 8.5417 },
-  SY: { country: "Syria", continent: "Asia", lat: 33.5138, lng: 36.2765 },
-  TW: { country: "Taiwan", continent: "Asia", lat: 25.033, lng: 121.5654 },
-  TZ: { country: "Tanzania", continent: "Africa", lat: -6.163, lng: 35.7516 },
-  TH: { country: "Thailand", continent: "Asia", lat: 13.7563, lng: 100.5018 },
-  TN: { country: "Tunisia", continent: "Africa", lat: 36.8065, lng: 10.1815 },
-  TR: { country: "Turkey", continent: "Asia", lat: 39.9334, lng: 32.8597 },
-  UG: { country: "Uganda", continent: "Africa", lat: 0.3476, lng: 32.5825 },
-  UA: { country: "Ukraine", continent: "Europe", lat: 50.4501, lng: 30.5234 },
-  AE: { country: "United Arab Emirates", continent: "Asia", lat: 24.4539, lng: 54.3773 },
-  GB: { country: "United Kingdom", continent: "Europe", lat: 51.5074, lng: -0.1278 },
-  US: { country: "United States", continent: "North America", lat: 38.8951, lng: -77.0364 },
-  UY: { country: "Uruguay", continent: "South America", lat: -34.9011, lng: -56.1645 },
-  UZ: { country: "Uzbekistan", continent: "Asia", lat: 41.2995, lng: 69.2401 },
-  VE: { country: "Venezuela", continent: "South America", lat: 10.4806, lng: -66.9036 },
-  VN: { country: "Vietnam", continent: "Asia", lat: 21.0278, lng: 105.8342 },
-  YE: { country: "Yemen", continent: "Asia", lat: 15.3694, lng: 44.191 },
-  ZM: { country: "Zambia", continent: "Africa", lat: -15.3875, lng: 28.3228 },
-  ZW: { country: "Zimbabwe", continent: "Africa", lat: -17.8252, lng: 31.0335 }
-};
-var regionDisplayNames = typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
-function getCountryGeoInfo(countryCodeRaw, fallbackCountryName) {
-  const cc = String(countryCodeRaw || "").trim().toUpperCase();
-  if (cc && ISO_COUNTRY_INFO[cc]) {
-    return ISO_COUNTRY_INFO[cc];
-  }
-  if (/^[A-Z]{2}$/.test(cc) && cc !== "UN") {
-    let resolvedName = fallbackCountryName?.trim() || "";
-    if (!resolvedName && regionDisplayNames) {
-      try {
-        resolvedName = regionDisplayNames.of(cc) || "";
-      } catch {
-      }
-    }
-    return {
-      country: resolvedName || cc,
-      continent: "Asia",
-      lat: 20,
-      lng: 10
-    };
-  }
-  return ISO_COUNTRY_INFO.US;
-}
-var COUNTRY_NAME_ALIASES = [
-  [/\b(?:united states(?: of america)?|u\.s\.a\.|usa|u\.s\.)\b/i, "US"],
-  [/\b(?:united kingdom|u\.k\.|england|scotland|wales|northern ireland)\b/i, "GB"],
-  [/\b(?:people'?s republic of china|p\.?r\.?\s*china|china)\b/i, "CN"],
-  [/\bhong kong\b/i, "HK"],
-  [/\b(?:republic of korea|south korea)\b/i, "KR"],
-  [/\btaiwan\b/i, "TW"],
-  [/\bbangladesh\b/i, "BD"],
-  [/\bmalaysia\b/i, "MY"],
-  [/\b(?:north macedonia|macedonia)\b/i, "MK"],
-  [/\blibya\b/i, "LY"],
-  [/\bgermany|deutschland\b/i, "DE"],
-  [/\bfrance\b/i, "FR"],
-  [/\bcanada\b/i, "CA"],
-  [/\baustralia\b/i, "AU"],
-  [/\bjapan\b/i, "JP"],
-  [/\bindia\b/i, "IN"],
-  [/\bpakistan\b/i, "PK"],
-  [/\bsingapore\b/i, "SG"],
-  [/\bindonesia\b/i, "ID"],
-  [/\bthailand\b/i, "TH"],
-  [/\bvietnam\b/i, "VN"],
-  [/\bsaudi arabia|ksa\b/i, "SA"],
-  [/\b(?:united arab emirates|uae)\b/i, "AE"],
-  [/\bqatar\b/i, "QA"],
-  [/\boman\b/i, "OM"],
-  [/\bkuwait\b/i, "KW"],
-  [/\bjordan\b/i, "JO"],
-  [/\biran\b/i, "IR"],
-  [/\biraq\b/i, "IQ"],
-  [/\bisrael\b/i, "IL"],
-  [/\bturkey|türkiye\b/i, "TR"],
-  [/\begypt\b/i, "EG"],
-  [/\bmorocco\b/i, "MA"],
-  [/\balgeria\b/i, "DZ"],
-  [/\btunisia\b/i, "TN"],
-  [/\bnigeria\b/i, "NG"],
-  [/\bsouth africa\b/i, "ZA"],
-  [/\bkenya\b/i, "KE"],
-  [/\bethiopia\b/i, "ET"],
-  [/\bghana\b/i, "GH"],
-  [/\bspain|españa\b/i, "ES"],
-  [/\bitaly|italia\b/i, "IT"],
-  [/\b(?:the )?netherlands|holland\b/i, "NL"],
-  [/\bswitzerland|schweiz|suisse\b/i, "CH"],
-  [/\bsweden\b/i, "SE"],
-  [/\bnorway\b/i, "NO"],
-  [/\bdenmark\b/i, "DK"],
-  [/\bfinland\b/i, "FI"],
-  [/\bbelgium\b/i, "BE"],
-  [/\baustria\b/i, "AT"],
-  [/\bireland\b/i, "IE"],
-  [/\bportugal\b/i, "PT"],
-  [/\bpoland\b/i, "PL"],
-  [/\bgreece\b/i, "GR"],
-  [/\bromania\b/i, "RO"],
-  [/\bhungary\b/i, "HU"],
-  [/\bczech(?:ia| republic)\b/i, "CZ"],
-  [/\brussia(?:n federation)?\b/i, "RU"],
-  [/\bukraine\b/i, "UA"],
-  [/\bbrazil|brasil\b/i, "BR"],
-  [/\bmexico|méxico\b/i, "MX"],
-  [/\bargentina\b/i, "AR"],
-  [/\bchile\b/i, "CL"],
-  [/\bcolombia\b/i, "CO"],
-  [/\bnew zealand\b/i, "NZ"],
-  [/\bnepal\b/i, "NP"],
-  [/\bsri lanka\b/i, "LK"],
-  [/\bphilippines\b/i, "PH"]
-];
-var US_STATE_CODES = /* @__PURE__ */ new Set([
-  "AL",
-  "AK",
-  "AZ",
-  "AR",
-  "CA",
-  "CO",
-  "CT",
-  "DE",
-  "FL",
-  "GA",
-  "HI",
-  "ID",
-  "IL",
-  "IN",
-  "IA",
-  "KS",
-  "KY",
-  "LA",
-  "ME",
-  "MD",
-  "MA",
-  "MI",
-  "MN",
-  "MS",
-  "MO",
-  "MT",
-  "NE",
-  "NV",
-  "NH",
-  "NJ",
-  "NM",
-  "NY",
-  "NC",
-  "ND",
-  "OH",
-  "OK",
-  "OR",
-  "PA",
-  "RI",
-  "SC",
-  "SD",
-  "TN",
-  "TX",
-  "UT",
-  "VT",
-  "VA",
-  "WA",
-  "WV",
-  "WI",
-  "WY",
-  "DC"
-]);
-function inferCountryCodeFromAffiliationString(rawAffil, explicitCountries) {
-  for (const rawCode of explicitCountries || []) {
-    const upper = String(rawCode || "").trim().toUpperCase();
-    if (/^[A-Z]{2}$/.test(upper) && upper !== "UN") {
-      return upper;
-    }
-  }
-  const text = String(rawAffil || "").replace(/#TAB#/g, " ").trim();
-  if (!text) return "";
-  const parts = text.split(",").map((p) => p.trim()).filter(Boolean);
-  for (let i = parts.length - 1; i >= Math.max(0, parts.length - 3); i--) {
-    const seg = parts[i];
-    for (const [pattern, code] of COUNTRY_NAME_ALIASES) {
-      if (pattern.test(seg)) {
-        return code;
-      }
-    }
-    const trailingUsState = seg.match(/\b([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?$/);
-    if (trailingUsState && US_STATE_CODES.has(trailingUsState[1])) {
-      return "US";
-    }
-  }
-  for (const [pattern, code] of COUNTRY_NAME_ALIASES) {
-    if (pattern.test(text)) {
-      return code;
-    }
-  }
-  if (/(?:,|\s)UK\b/.test(text)) return "GB";
-  return "";
-}
-var PURE_SUBUNIT_PREFIX_RE = /^(?:department|dept\.?|school|faculty|division|chair|group|unit|branch|program|programme)\s+of\b/i;
-var STRONG_INSTITUTION_KEYWORD_RE = /\b(?:university|universiti|universit[eéaàä]|universitat|universidad|universidade|polytechnic|polytechnique|institute|institut|college|academy|hospital|medical\s+center|medical\s+centre|national\s+laboratory|laboratories|research\s+center|research\s+centre|meta\s+ai|google|deepmind|openai|microsoft|ibm|nvidia|fair|cnrs|inria|csiro|cern|max\s+planck)\b/i;
-var STREET_OR_BUILDING_RE = /(?:^\d+\s+[A-Za-z]|\b(?:prosp\.?|prospect|prospekt|ul\.?|ulitsa|street|st\.?|ave\.?|avenue|blvd\.?|boulevard|rd\.?|road|lane|ln\.?|drive|dr\.?|building|bldg\.?|apt\.?|suite|room|rm\.?)\s*#?\d+\b)/i;
-var PURE_GEO_OR_POSTAL_RE = /^(?:p\.?\s*o\.?\s*box\b.*|\d{4,6}(?:-\d{4})?|[a-z]{1,2}\d{1,2}\s*\d[a-z]{2}|[A-Z]{2}(?:\s+\d{5})?|usa|u\.s\.a\.|uk|u\.k\.|p\.?r\.?\s*china|china|germany|malaysia|libya|bangladesh|canada|australia|japan|india|france|italy|spain|singapore|south korea|brazil|netherlands|switzerland|sweden|norway|denmark|finland|belgium|austria|ireland|portugal|poland|greece|turkey|egypt|saudi arabia|pakistan|indonesia|thailand|vietnam|taiwan)$/i;
-function extractInstitutionFromRawAffiliations(rawStrings, rawCountries) {
-  const cleanedLines = (rawStrings || []).map(
-    (s) => String(s || "").replace(/#TAB#/g, " ").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim()
-  ).filter((s) => s.length >= 3);
-  const explicitCC = inferCountryCodeFromAffiliationString("", rawCountries);
-  let fallbackCountryCode = explicitCC;
-  for (const line of cleanedLines) {
-    const countryCode = inferCountryCodeFromAffiliationString(line, rawCountries);
-    if (countryCode && !fallbackCountryCode) {
-      fallbackCountryCode = countryCode;
-    }
-    const rawSegments = line.split(/\s*(?:,|;|\|)\s*/).map(
-      (seg) => seg.replace(/Universiti\s+Kebagsaan\s+Malaysia/gi, "Universiti Kebangsaan Malaysia").replace(/\b\d{4,6}\b$/g, "").trim()
-    ).filter(
-      (seg) => seg.length >= 3 && !PURE_GEO_OR_POSTAL_RE.test(seg) && !COUNTRY_NAME_ALIASES.some(
-        ([pattern]) => seg.replace(pattern, "").replace(/[\s.,-]+/g, "") === ""
-      ) && !/^\d+$/.test(seg)
-    );
-    const primarySeg = rawSegments.find(
-      (seg) => STRONG_INSTITUTION_KEYWORD_RE.test(seg) && !PURE_SUBUNIT_PREFIX_RE.test(seg) && !/^faculty\s+of\b/i.test(seg) && !/^school\s+of\b/i.test(seg)
-    ) || rawSegments.find(
-      (seg) => STRONG_INSTITUTION_KEYWORD_RE.test(seg) && !PURE_SUBUNIT_PREFIX_RE.test(seg)
-    ) || rawSegments.find((seg) => STRONG_INSTITUTION_KEYWORD_RE.test(seg));
-    if (primarySeg) {
-      return {
-        institutionName: primarySeg,
-        countryCode
-      };
-    }
-    const firstStreetIdx = rawSegments.findIndex((seg) => STREET_OR_BUILDING_RE.test(seg));
-    const preStreetSegments = firstStreetIdx >= 0 ? rawSegments.slice(0, firstStreetIdx) : rawSegments;
-    const orgSeg = preStreetSegments.find(
-      (seg) => !PURE_SUBUNIT_PREFIX_RE.test(seg) && !STREET_OR_BUILDING_RE.test(seg)
-    );
-    if (orgSeg && orgSeg.length >= 4) {
-      return {
-        institutionName: orgSeg,
-        countryCode
-      };
-    }
-  }
-  if (fallbackCountryCode) {
-    return {
-      institutionName: "",
-      countryCode: fallbackCountryCode
-    };
-  }
-  return null;
-}
-
 // src/server/scholarIdentityResolver.ts
 function decodeHtmlEntitiesBasic(raw) {
   return String(raw || "").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&nbsp;/gi, " ").replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n))).replace(
@@ -5896,10 +6401,72 @@ function extractScholarIdentityFromDdgHtml(html, scholarId) {
   }
   return null;
 }
+function extractCandidateScholarIdsFromGsAuthorSearchHtml(html, researcherName, affiliationHint, nameMatcher) {
+  if (!html || !researcherName) return [];
+  const cleanTarget = researcherName.trim();
+  const affTokens = foldLatinExtendedAccents(affiliationHint || "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(
+    (t) => t.length >= 4 && !(/* @__PURE__ */ new Set([
+      "university",
+      "institute",
+      "college",
+      "department",
+      "research",
+      "school",
+      "center",
+      "centre",
+      "national",
+      "international"
+    ])).has(t)
+  );
+  const cards = html.split(/<div[^>]*class="[^"]*(?:gsc_1usr|gs_ai\s+gs_scl)[^"]*"/i).slice(1);
+  const candidates = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  const foldedTarget = foldLatinExtendedAccents(cleanTarget).toLowerCase().replace(/\s+/g, " ").trim();
+  for (const rawCard of cards) {
+    const seg = rawCard.slice(0, 4e3);
+    const nameBlockMatch = seg.match(/class="[^"]*gs_ai_name[^"]*"[^>]*>[\s\S]{0,600}?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i) || seg.match(/<a[^>]*href="([^"]*citations[^"]*user=[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!nameBlockMatch) continue;
+    const href = decodeHtmlEntitiesBasic(nameBlockMatch[1] || "");
+    const userMatch = href.match(/[?&]user=([a-zA-Z0-9_-]{8,16})/i);
+    const userId = userMatch?.[1]?.trim();
+    if (!userId || seenIds.has(userId)) continue;
+    const candName = cleanTextFragment(nameBlockMatch[2] || "").replace(/,\s*(?:Ph\.?D\.?|SMIEEE|MIEEE|FIEEE|Dr\.?|Prof\.?)\b.*/gi, "").trim();
+    if (!candName) continue;
+    const matchesName = nameMatcher ? nameMatcher(candName, cleanTarget) : isSameResearcherNameMatch(candName, cleanTarget);
+    if (!matchesName) continue;
+    const affMatch = seg.match(/class="[^"]*gs_ai_aff[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const affiliation = affMatch?.[1] ? cleanTextFragment(affMatch[1]) : "";
+    const emlMatch = seg.match(/class="[^"]*gs_ai_eml[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const emlText = emlMatch?.[1] ? cleanTextFragment(emlMatch[1]) : "";
+    const domainMatch = emlText.match(/Verified email at\s+([a-zA-Z0-9.-]+)/i);
+    const verifiedDomain = domainMatch?.[1]?.replace(/\.$/, "") || void 0;
+    const cbyMatch = seg.match(/class="[^"]*gs_ai_cby[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const cbyDigits = cbyMatch?.[1] ? cleanTextFragment(cbyMatch[1]).replace(/[^\d,\s.\u00A0\u202F]/g, "").trim() : "";
+    const citedBy = parseScholarCitationCount(cbyDigits);
+    const foldedCand = foldLatinExtendedAccents(candName).toLowerCase().replace(/\s+/g, " ").trim();
+    const foldedAff = foldLatinExtendedAccents(`${affiliation} ${emlText}`).toLowerCase();
+    const affHits = affTokens.filter((tok) => foldedAff.includes(tok)).length;
+    let score = 40;
+    if (foldedCand === foldedTarget) score += 60;
+    score += affHits * 45;
+    if (verifiedDomain) score += 10;
+    score += Math.min(25, Math.log10(citedBy + 1) * 5);
+    seenIds.add(userId);
+    candidates.push({
+      userId,
+      name: candName,
+      affiliation,
+      ...verifiedDomain ? { verifiedDomain } : {},
+      citedBy,
+      score
+    });
+  }
+  return candidates.sort((a, b) => b.score - a.score || b.citedBy - a.citedBy);
+}
 function extractCandidateScholarIdsFromSearchHtml(html, researcherName, affiliationHint, nameMatcher) {
   if (!html || !researcherName) return [];
   const cleanTarget = researcherName.trim();
-  const affTokens = String(affiliationHint || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(
+  const affTokens = foldLatinExtendedAccents(affiliationHint || "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(
     (t) => t.length >= 4 && !(/* @__PURE__ */ new Set([
       "university",
       "institute",
@@ -5933,9 +6500,9 @@ function extractCandidateScholarIdsFromSearchHtml(html, researcherName, affiliat
     const titleHtml = seg.match(/<a[^>]*class="[^"]*result__a[^"]*"[^>]*>([\s\S]*?)<\/a>/i)?.[1] || seg.match(/<h3[^>]*class="[^"]*title[^"]*"[^>]*>([\s\S]*?)<\/h3>/i)?.[1] || "";
     const titleName = extractNameFromScholarTitle(titleHtml);
     if (!titleName) continue;
-    const matchesName = nameMatcher ? nameMatcher(titleName, cleanTarget) : titleName.toLowerCase() === cleanTarget.toLowerCase();
+    const matchesName = nameMatcher ? nameMatcher(titleName, cleanTarget) : isSameResearcherNameMatch(titleName, cleanTarget);
     if (!matchesName) continue;
-    const fullText = cleanTextFragment(seg).toLowerCase();
+    const fullText = foldLatinExtendedAccents(cleanTextFragment(seg)).toLowerCase();
     const affHits = affTokens.filter((tok) => fullText.includes(tok)).length;
     seen.add(candId);
     scored.push({
@@ -5966,403 +6533,6 @@ function extractGeneralUrlsFromDdgHtml(html) {
     }
   }
   return urls;
-}
-
-// src/server/scholarAccuracyHelpers.ts
-function parseScholarCitationCount(raw) {
-  if (!raw) return 0;
-  const cleaned = String(raw).replace(/[,\s\u00A0\u202F]/g, "").trim();
-  if (!/^\d+$/.test(cleaned)) return 0;
-  const n = Number(cleaned);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-}
-var COMMERCIALIZED_CCTLDS = /* @__PURE__ */ new Set([
-  "IO",
-  "AI",
-  "CO",
-  "TV",
-  "ME",
-  "CC",
-  "GG",
-  "LY",
-  "TO",
-  "SH",
-  "SO",
-  "FM",
-  "AM",
-  "AC",
-  "NU",
-  "WS",
-  "BZ",
-  "MS",
-  "LA",
-  "ST",
-  "TK"
-]);
-function inferCountryCodeFromEmailDomain(rawDomain) {
-  if (!rawDomain) return void 0;
-  const clean = String(rawDomain).toLowerCase().trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
-  if (!clean || clean === "scholar.google.com") return void 0;
-  const parts = clean.split(".").filter(Boolean);
-  if (parts.length < 2) return void 0;
-  const tld = parts[parts.length - 1].toUpperCase();
-  if (tld === "UK") return "GB";
-  if (tld.length !== 2) return void 0;
-  if (COMMERCIALIZED_CCTLDS.has(tld)) {
-    const sld = parts.length >= 3 ? parts[parts.length - 2] : "";
-    if (!["edu", "ac", "gov", "res", "uni"].includes(sld)) {
-      return void 0;
-    }
-  }
-  return ISO_COUNTRY_INFO[tld] ? tld : void 0;
-}
-var INSTITUTION_GENERIC_WORDS = /* @__PURE__ */ new Set([
-  "university",
-  "universitat",
-  "universite",
-  "universidad",
-  "universidade",
-  "universiti",
-  "universita",
-  "universiteit",
-  "institute",
-  "institut",
-  "institution",
-  "college",
-  "polytechnic",
-  "polytechnique",
-  "technology",
-  "technological",
-  "science",
-  "sciences",
-  "research",
-  "national",
-  "international",
-  "center",
-  "centre",
-  "computing",
-  "engineering",
-  "department",
-  "school",
-  "academy",
-  "foundation",
-  "hospital",
-  "medical",
-  "faculty",
-  "laboratory",
-  "labs",
-  "lab",
-  "the",
-  "and",
-  "for",
-  "of",
-  "in",
-  "at",
-  "de",
-  "la",
-  "del",
-  "des",
-  "di",
-  "du",
-  "van",
-  "von"
-]);
-function normalizeInstitutionText(name) {
-  return String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[–—-]/g, " ").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
-}
-function extractDistinctiveInstitutionTokens(name) {
-  return normalizeInstitutionText(name).split(/\s+/).filter((t) => t.length >= 2 && !INSTITUTION_GENERIC_WORDS.has(t));
-}
-function areInstitutionNamesEquivalent(nameA, nameB) {
-  const normA = normalizeInstitutionText(nameA);
-  const normB = normalizeInstitutionText(nameB);
-  if (!normA || !normB) return false;
-  if (normA === normB) return true;
-  const compactA = normA.replace(/\s+/g, "");
-  const compactB = normB.replace(/\s+/g, "");
-  if (compactA === compactB) return true;
-  const distA = extractDistinctiveInstitutionTokens(normA);
-  const distB = extractDistinctiveInstitutionTokens(normB);
-  if (distA.length === 0 || distB.length === 0) return false;
-  const joinedA = distA.join("");
-  const joinedB = distB.join("");
-  if (joinedA === joinedB && joinedA.length >= 3) return true;
-  const setA = new Set(distA);
-  const setB = new Set(distB);
-  const aInB = distA.every((t) => setB.has(t) || joinedB.includes(t));
-  const bInA = distB.every((t) => setA.has(t) || joinedA.includes(t));
-  return aInB && bInA;
-}
-function scoreInstitutionCandidate(params) {
-  const qNorm = normalizeInstitutionText(params.queryName);
-  const qCompact = qNorm.replace(/\s+/g, "");
-  const qTokens = extractDistinctiveInstitutionTokens(qNorm);
-  const qJoined = qTokens.join("");
-  const allNames = [
-    params.candidateName,
-    ...params.candidateAliases || []
-  ].filter(Boolean);
-  const candCc = String(params.candidateCountryCode || "").trim().toUpperCase();
-  const hintCc = String(params.countryHint || "").trim().toUpperCase();
-  const countryMatches = Boolean(hintCc && candCc && candCc === hintCc);
-  let bestNameScore = -999;
-  let bestTokenHits = 0;
-  let bestExact = false;
-  let bestExtraDist = 0;
-  for (const rawCand of allNames) {
-    const cNorm = normalizeInstitutionText(rawCand);
-    if (!cNorm) continue;
-    const cCompact = cNorm.replace(/\s+/g, "");
-    const cTokens = extractDistinctiveInstitutionTokens(cNorm);
-    const cJoined = cTokens.join("");
-    const isExact = cNorm === qNorm || cCompact === qCompact || qJoined.length >= 4 && qJoined === cJoined;
-    let hits = 0;
-    for (const qt of qTokens) {
-      if (cTokens.includes(qt) || qt.length >= 3 && cCompact.includes(qt)) {
-        hits++;
-      }
-    }
-    if (hits < qTokens.length && qTokens.length >= 2) {
-      for (let i = 0; i < qTokens.length - 1; i++) {
-        const pair = qTokens[i] + qTokens[i + 1];
-        if (pair.length >= 5 && cTokens.some((ct) => ct === pair)) {
-          hits = Math.min(qTokens.length, hits + 2);
-        }
-      }
-    }
-    const extraDist = cTokens.filter(
-      (ct) => !qTokens.includes(ct) && !qJoined.includes(ct) && !(ct.length >= 4 && qCompact.includes(ct))
-    ).length;
-    let score = hits * 25;
-    if (isExact) score += 90;
-    else if (qTokens.length > 0 && hits === qTokens.length && extraDist === 0) {
-      score += 55;
-    }
-    if (extraDist > 0) {
-      score -= extraDist * 22;
-    }
-    if (score > bestNameScore) {
-      bestNameScore = score;
-      bestTokenHits = hits;
-      bestExact = isExact;
-      bestExtraDist = extraDist;
-    }
-  }
-  let totalScore = bestNameScore === -999 ? -100 : bestNameScore;
-  if (hintCc) {
-    if (candCc === hintCc) totalScore += 95;
-    else if (candCc) totalScore -= 95;
-  }
-  return {
-    score: totalScore,
-    tokenHits: bestTokenHits,
-    exactMatch: bestExact,
-    countryMatches,
-    extraDistTokens: bestExtraDist
-  };
-}
-function shouldExcludeNonPaperRecord(params) {
-  const title = (params.title || "").trim();
-  const rawVenue = (params.venue || "").trim();
-  const tLower = title.toLowerCase();
-  const vLower = rawVenue.toLowerCase();
-  const wType = (params.workType || "").toLowerCase();
-  const sType = (params.sourceType || "").toLowerCase();
-  const fromGs = Boolean(params.fromGoogleScholar);
-  if (!title || title.length < 4) return true;
-  if (/,\s*0(\s|$)/.test(title) || /,\s*0(\s|$)/.test(rawVenue)) return true;
-  if (tLower.includes("the author (s)") || tLower.includes("the author(s)") || /^[a-z]{1,3}\d{4,}$/i.test(title) || /^[a-z]{1,3}\d{4,}\b/i.test(tLower) || /^\[\d+\]\s*/.test(title) || /^\d+$/.test(title) || /\bpp\.\s*\d+/i.test(title) || /\bet\s+al\b/i.test(vLower) || // Venues that are actually author citation headers (e.g., "Surname, F., 2020" or "Surname, A. B.")
-  !/journal|conf|proc|trans|ieee|lett|rev|symp|ann|bull|arch|commun|adv|res|rep|chem|phys|eng|med|sci/i.test(
-    vLower
-  ) && /^[a-z]+,\s*[a-z]\.?(?:\s+[a-z]\.?)?(?:,\s*(?:19|20)\d{2})?$/i.test(
-    vLower
-  ) || /^seta-d-\d+/i.test(vLower) || !fromGs && (rawVenue.includes("\u2026") || rawVenue.includes("...")) && !/conference|symposium|workshop|proceedings|journal|ieee|international|lecture|transactions|nature|science|acm|springer|elsevier|wiley|mdpi/i.test(
-    vLower
-  ) && rawVenue.length < 20) {
-    return true;
-  }
-  const strictNonPaperTypes = [
-    "dataset",
-    "dissertation",
-    "thesis",
-    "peer-review",
-    "component",
-    "grant",
-    "standard",
-    "paratext",
-    "erratum",
-    "corrigendum",
-    "retraction",
-    "editorial"
-  ];
-  const oaOnlyExcludedTypes = [
-    "posted-content",
-    "preprint",
-    "report",
-    "letter"
-  ];
-  const excludedTypes = fromGs ? strictNonPaperTypes : [...strictNonPaperTypes, ...oaOnlyExcludedTypes];
-  if (excludedTypes.some((et) => wType === et || wType.includes(et))) {
-    return true;
-  }
-  if (!fromGs && sType === "repository") {
-    return true;
-  }
-  const alwaysExcludedVenuePatterns = [
-    "mendeley data",
-    "mendeley",
-    "dataverse",
-    "harvard dataverse",
-    "dans data station",
-    "data archiving and networked services",
-    "(dans)",
-    "[google scholar]",
-    "stays neutral with regard to jurisdictional claims",
-    "zenodo",
-    "figshare",
-    "dryad",
-    "kaggle",
-    "github",
-    "gitlab",
-    "bitbucket",
-    "sourceforge",
-    "code ocean",
-    "open science framework",
-    "osf.io",
-    "virological"
-  ];
-  const alwaysExcludedVenueRegexes = [
-    /\b(?:phd|master'?s?|bachelor'?s?|doctoral|honor'?s?)?\s*thesis\b/i,
-    /\bdissertation\b/i,
-    /\bposter(?:s|\s+session|\s+presentation)?\b/i,
-    /\b(?:us\s+)?patents?\b/i
-  ];
-  const oaOnlyPreprintVenuePatterns = [
-    "arxiv",
-    "biorxiv",
-    "medrxiv",
-    "techrxiv",
-    "chemrxiv",
-    "engrxiv",
-    "ssrn",
-    "research square",
-    "preprints",
-    "authorea",
-    "hal-",
-    "technical report",
-    "working paper",
-    "white paper"
-  ];
-  const nonPaperVenuePatterns = fromGs ? alwaysExcludedVenuePatterns : [...alwaysExcludedVenuePatterns, ...oaOnlyPreprintVenuePatterns];
-  if (nonPaperVenuePatterns.some((pat) => vLower.includes(pat)) || alwaysExcludedVenueRegexes.some((rx) => rx.test(vLower))) {
-    return true;
-  }
-  const repositoryPatterns = [
-    "zenodo",
-    "dataverse",
-    "figshare",
-    "dryad",
-    "mendeley data",
-    "kaggle",
-    "github.com",
-    "code ocean",
-    "[data set]",
-    "[dataset]",
-    "replication data",
-    "open data repository"
-  ];
-  if (repositoryPatterns.some(
-    (pat) => tLower.includes(pat) || vLower.includes(pat)
-  )) {
-    return true;
-  }
-  if (/\bversion\s+v?\d+/i.test(vLower) || /\bversion\s+v?\d+/i.test(tLower) || /\bv\d+\.\[google/i.test(vLower) || /^data\s+for:/i.test(tLower) || /^supplementary\s+(data|material|information)/i.test(tLower) || /\bcode\s+repository\b/i.test(tLower) || /\b(phd|master'?s|doctoral)\s+(thesis|dissertation)\b/i.test(tLower)) {
-    return true;
-  }
-  if ((!vLower || vLower === "academic venue") && (params.citations || 0) === 0 && (!params.year || params.year <= 0)) {
-    return true;
-  }
-  if (title.length < 40 && (/,\s*[A-Z]\.?(\s*,\s*|\s+and\s*$|$)/.test(title) || /^(?:[A-Z]\.?\s+){2,}[A-Z][a-z]+(?:\s*,\s*|\s+and\b|$)/.test(title))) {
-    return true;
-  }
-  return false;
-}
-function tokenizeTitleWords(title) {
-  return String(title || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 2);
-}
-function matchGsTitleToOpenAlexWork(gsTitle, oaWorks, gsYear, excludeOaIds) {
-  const gsNorm = String(gsTitle || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (gsNorm.length < 4) return null;
-  const hasValidGsYear = typeof gsYear === "number" && gsYear >= 1950;
-  const availableWorks = excludeOaIds ? oaWorks.filter((w) => {
-    const id = String(w?.id || "");
-    return !id || !excludeOaIds.has(id);
-  }) : oaWorks;
-  const isYearCompatible = (w, isExactTitle) => {
-    if (!hasValidGsYear) return true;
-    const oaYear = Number(w?.publication_year || 0);
-    if (oaYear < 1950) return true;
-    const diff = Math.abs(oaYear - gsYear);
-    if (gsNorm.length <= 20) return diff === 0;
-    return isExactTitle ? diff <= 2 : diff <= 2;
-  };
-  const pickClosestYear = (matches) => {
-    if (matches.length === 0) return null;
-    if (!hasValidGsYear || matches.length === 1) return matches[0];
-    return [...matches].sort((a, b) => {
-      const da = Math.abs((Number(a?.publication_year) || gsYear) - gsYear);
-      const db = Math.abs((Number(b?.publication_year) || gsYear) - gsYear);
-      return da - db;
-    })[0];
-  };
-  const exactMatches = [];
-  for (const w of availableWorks) {
-    const oaTitle = String(w?.title || w?.display_name || "");
-    const oaNorm = oaTitle.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (!oaNorm) continue;
-    if (oaNorm === gsNorm && isYearCompatible(w, true)) {
-      exactMatches.push(w);
-    }
-  }
-  if (exactMatches.length > 0) return pickClosestYear(exactMatches);
-  const containmentMatches = [];
-  for (const w of availableWorks) {
-    const oaTitle = String(w?.title || w?.display_name || "");
-    const oaNorm = oaTitle.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (!oaNorm) continue;
-    const minLen = Math.min(gsNorm.length, oaNorm.length);
-    const maxLen = Math.max(gsNorm.length, oaNorm.length);
-    if (minLen >= 28 && minLen / maxLen >= 0.7 && (oaNorm.includes(gsNorm) || gsNorm.includes(oaNorm)) && isYearCompatible(w, false)) {
-      containmentMatches.push(w);
-    }
-  }
-  if (containmentMatches.length > 0) return pickClosestYear(containmentMatches);
-  const gsTokens = new Set(tokenizeTitleWords(gsTitle));
-  if (gsTokens.size < 3) return null;
-  let bestWork = null;
-  let bestScore = 0;
-  for (const w of availableWorks) {
-    if (!isYearCompatible(w, false)) continue;
-    const oaTitle = String(w?.title || w?.display_name || "");
-    const oaTokens = Array.from(new Set(tokenizeTitleWords(oaTitle)));
-    if (oaTokens.length < 3) continue;
-    let overlap = 0;
-    for (const t of oaTokens) {
-      if (gsTokens.has(t)) overlap++;
-    }
-    const maxSize = Math.max(gsTokens.size, oaTokens.length);
-    const score = overlap / maxSize;
-    if (score > bestScore && score >= 0.72) {
-      bestScore = score;
-      bestWork = w;
-    }
-  }
-  return bestWork;
-}
-function detectFirstAuthorFromGsText(authorsText, targetName, isSameNameFn) {
-  const firstAuthor = String(authorsText || "").split(",")[0]?.replace(/\.\.\./g, "").trim();
-  if (!firstAuthor || !targetName) return "Co-Author";
-  return isSameNameFn(firstAuthor, targetName) ? "First Author" : "Co-Author";
 }
 
 // src/server/scimagoIndex.ts
@@ -6871,6 +7041,7 @@ async function fetchOpenAlexJson(url, timeoutMs = 3800) {
         return data;
       }
       if (res.status === 429) {
+        const retryAfterSec = Number(res.headers.get("retry-after") || "");
         let isDailyBudget = false;
         try {
           const errText = await res.text();
@@ -6882,12 +7053,20 @@ async function fetchOpenAlexJson(url, timeoutMs = 3800) {
         } catch {
         }
         if (isDailyBudget && !apiKey) {
-          openAlexBudgetExhaustedUntil = Date.now() + 10 * 60 * 1e3;
+          const cooldownSec = Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? Math.min(Math.max(retryAfterSec, 120), 600) : 600;
+          openAlexBudgetExhaustedUntil = Date.now() + cooldownSec * 1e3;
           break;
         }
         if (attempt + 1 < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+          const backoffMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0 && retryAfterSec <= 4 ? retryAfterSec * 1e3 : 350 * (attempt + 1);
+          await new Promise((r) => setTimeout(r, backoffMs));
           continue;
+        }
+        if (!apiKey) {
+          openAlexBudgetExhaustedUntil = Math.max(
+            openAlexBudgetExhaustedUntil,
+            Date.now() + 20 * 1e3
+          );
         }
         break;
       } else if (res.status < 500) {
@@ -7019,7 +7198,7 @@ async function resolveInstitutionFromOfficialSources(rawInstName, rawCountryCode
     }
   }
   if (rec) {
-    const cc = (rec.geo?.country_code || rec.country_code || effectiveCountryHint || "US").toUpperCase();
+    const cc = (rec.geo?.country_code || rec.country_code || effectiveCountryHint || "UN").toUpperCase();
     const countryInfo = getCountryGeoInfo(cc, rec.geo?.country);
     let lat = typeof rec.geo?.latitude === "number" ? rec.geo.latitude : countryInfo.lat;
     let lng = typeof rec.geo?.longitude === "number" ? rec.geo.longitude : countryInfo.lng;
@@ -7087,7 +7266,7 @@ async function resolveInstitutionFromOfficialSources(rawInstName, rawCountryCode
       fetchOpenAlexJson(
         `https://api.openalex.org/institutions?search=${encodeURIComponent(
           cleanName
-        )}${effectiveCountryHint ? `&filter=country_code:${encodeURIComponent(effectiveCountryHint)}` : ""}&per-page=10&select=id,display_name,ror,country_code,geo`,
+        )}${effectiveCountryHint ? `&filter=country_code:${encodeURIComponent(effectiveCountryHint)}` : ""}&per-page=10&select=id,display_name,ror,country_code,geo,works_count`,
         3200
       )
     ]);
@@ -7111,7 +7290,7 @@ async function resolveInstitutionFromOfficialSources(rawInstName, rawCountryCode
         fetchOpenAlexJson(
           `https://api.openalex.org/institutions?search=${encodeURIComponent(
             cleanName
-          )}&per-page=10&select=id,display_name,ror,country_code,geo`,
+          )}&per-page=10&select=id,display_name,ror,country_code,geo,works_count`,
           3e3
         )
       ]);
@@ -7121,17 +7300,62 @@ async function resolveInstitutionFromOfficialSources(rawInstName, rawCountryCode
         rorItems = Array.isArray(gRor?.items) ? gRor.items : [];
       }
     }
+    const parentOrgQuery = cleanName.replace(
+      /\s+(?:cloud|ai|research|labs?|research\s+cent(?:er|re)|brain|health|deepmind)$/i,
+      ""
+    ).trim();
+    if ((rorItems.length === 0 || oaResults.length === 0) && parentOrgQuery.length >= 3 && parentOrgQuery.toLowerCase() !== cleanName.toLowerCase()) {
+      const [parentRorRes, parentOaData] = await Promise.all([
+        rorItems.length === 0 ? fetch(
+          `https://api.ror.org/v2/organizations?query=${encodeURIComponent(
+            parentOrgQuery
+          )}${effectiveCountryHint ? `&filter=locations.geonames_details.country_code:${encodeURIComponent(
+            effectiveCountryHint
+          )}` : ""}`,
+          {
+            headers: rorHeaders,
+            signal: AbortSignal.timeout(2600)
+          }
+        ).catch(() => null) : Promise.resolve(null),
+        oaResults.length === 0 ? fetchOpenAlexJson(
+          `https://api.openalex.org/institutions?search=${encodeURIComponent(
+            parentOrgQuery
+          )}${effectiveCountryHint ? `&filter=country_code:${encodeURIComponent(
+            effectiveCountryHint
+          )}` : ""}&per-page=10&select=id,display_name,ror,country_code,geo,works_count`,
+          2600
+        ) : Promise.resolve(null)
+      ]);
+      if (parentRorRes?.ok) {
+        const pRor = await parentRorRes.json();
+        const pItems = Array.isArray(pRor?.items) ? pRor.items : [];
+        if (pItems.length > 0) {
+          rorItems = pItems;
+        }
+      }
+      if (Array.isArray(parentOaData?.results) && parentOaData.results.length > 0) {
+        oaResults = parentOaData.results;
+      }
+    }
+    const cleanNameLower = cleanName.toLowerCase();
     const scoredOa = oaResults.map((cand) => {
+      const candName = String(cand?.display_name || "");
       const candCc = String(
         cand?.geo?.country_code || cand?.country_code || ""
       ).trim().toUpperCase();
       const scored = scoreInstitutionCandidate({
         queryName: cleanName,
-        candidateName: String(cand?.display_name || ""),
+        candidateName: candName,
         candidateCountryCode: candCc,
         countryHint: effectiveCountryHint
       });
-      return { cand, candCc, ...scored };
+      const branchParenMatch = !effectiveCountryHint && /\(([^)]+)\)\s*$/.exec(candName);
+      const branchPenalty = branchParenMatch && !cleanNameLower.includes(branchParenMatch[1].toLowerCase()) ? 12 : 0;
+      const worksTieBreak = Math.min(
+        18,
+        Math.log10(Math.max(0, Number(cand?.works_count || 0)) + 1) * 3.5
+      );
+      return { cand, candCc, ...scored, score: scored.score - branchPenalty + worksTieBreak };
     }).filter((x) => x.tokenHits > 0 || x.exactMatch).sort((a, b) => b.score - a.score);
     const scoredRor = rorItems.map((cand) => {
       const allNames = (cand?.names || []).map((n) => String(n?.value || "").trim()).filter(Boolean);
@@ -7148,17 +7372,19 @@ async function resolveInstitutionFromOfficialSources(rawInstName, rawCountryCode
         candidateCountryCode: cc,
         countryHint: effectiveCountryHint
       });
-      return { cand, rorDisplay, cc, ...scored };
+      const branchParenMatch = !effectiveCountryHint && /\(([^)]+)\)\s*$/.exec(rorDisplay);
+      const branchPenalty = branchParenMatch && !cleanNameLower.includes(branchParenMatch[1].toLowerCase()) ? 12 : 0;
+      return { cand, rorDisplay, cc, ...scored, score: scored.score - branchPenalty };
     }).filter((x) => x.tokenHits > 0 || x.exactMatch).sort((a, b) => b.score - a.score);
     const bestOa = scoredOa[0];
     const bestRor = scoredRor[0];
-    const preferRor = bestRor && (!bestOa || bestRor.score > bestOa.score || bestRor.countryMatches && !bestOa.countryMatches);
+    const preferRor = bestRor && (!bestOa || bestRor.score >= bestOa.score || bestRor.countryMatches && !bestOa.countryMatches);
     if (preferRor && bestRor) {
       const item = bestRor.cand;
       const loc = item?.locations?.[0]?.geonames_details;
       if (loc && (!effectiveCountryHint || bestRor.countryMatches || bestRor.extraDistTokens === 0)) {
         const cc = String(
-          loc.country_code || effectiveCountryHint || "US"
+          loc.country_code || effectiveCountryHint || "UN"
         ).toUpperCase();
         const countryInfo = getCountryGeoInfo(cc, loc.country_name);
         const rorDisplay = bestRor.rorDisplay || cleanName;
@@ -7191,7 +7417,7 @@ async function resolveInstitutionFromOfficialSources(rawInstName, rawCountryCode
     if (bestOa?.cand && (!effectiveCountryHint || bestOa.countryMatches || bestOa.extraDistTokens === 0)) {
       const topInst = bestOa.cand;
       const cc = String(
-        topInst.geo?.country_code || topInst.country_code || effectiveCountryHint || "US"
+        topInst.geo?.country_code || topInst.country_code || effectiveCountryHint || "UN"
       ).toUpperCase();
       const countryInfo = getCountryGeoInfo(cc, topInst.geo?.country);
       let lat = typeof topInst.geo?.latitude === "number" ? topInst.geo.latitude : countryInfo.lat;
@@ -7224,17 +7450,26 @@ async function resolveInstitutionFromOfficialSources(rawInstName, rawCountryCode
   } catch {
   }
   const wdFallback = await queryWikidataInstitutionCoords(cleanName);
-  let resolvedCC = (rawCountryCode || "").toUpperCase();
+  let resolvedCC = (effectiveCountryHint || "").toUpperCase();
+  if (!resolvedCC) {
+    resolvedCC = inferCountryCodeFromAffiliationString(cleanName) || "";
+  }
   if (!resolvedCC) {
     const cLower = cleanName.toLowerCase();
-    if (cLower.includes("spain") || cLower.includes("girona") || cLower.includes("catalonia") || cLower.includes("barcelona") || cLower.includes("madrid")) resolvedCC = "ES";
-    else if (cLower.includes("norway") || cLower.includes("bergen") || cLower.includes("oslo")) resolvedCC = "NO";
-    else if (cLower.includes("france") || cLower.includes("paris") || cLower.includes("cnrs")) resolvedCC = "FR";
-    else if (cLower.includes("germany") || cLower.includes("berlin") || cLower.includes("munich") || cLower.includes("kiel")) resolvedCC = "DE";
-    else if (cLower.includes("canada") || cLower.includes("toronto")) resolvedCC = "CA";
-    else if (cLower.includes("bangladesh") || cLower.includes("dhaka")) resolvedCC = "BD";
-    else if (cLower.includes("uk") || cLower.includes("united kingdom") || cLower.includes("london") || cLower.includes("oxford") || cLower.includes("cambridge")) resolvedCC = "GB";
-    else resolvedCC = "US";
+    if (cLower.includes("girona") || cLower.includes("catalonia") || cLower.includes("barcelona") || cLower.includes("madrid")) resolvedCC = "ES";
+    else if (cLower.includes("bergen") || cLower.includes("oslo") || cLower.includes("trondheim")) resolvedCC = "NO";
+    else if (cLower.includes("paris") || cLower.includes("cnrs") || cLower.includes("inria") || cLower.includes("grenoble") || cLower.includes("sorbonne")) resolvedCC = "FR";
+    else if (cLower.includes("berlin") || cLower.includes("munich") || cLower.includes("m\xFCnchen") || cLower.includes("kiel") || cLower.includes("max planck") || cLower.includes("fraunhofer")) resolvedCC = "DE";
+    else if (cLower.includes("toronto") || cLower.includes("mcgill") || cLower.includes("montreal") || cLower.includes("waterloo") || cLower.includes("ubc") || cLower.includes("calgary")) resolvedCC = "CA";
+    else if (cLower.includes("dhaka") || cLower.includes("chittagong") || cLower.includes("rajshahi")) resolvedCC = "BD";
+    else if (cLower.includes("london") || cLower.includes("oxford") || cLower.includes("cambridge") || cLower.includes("edinburgh") || cLower.includes("manchester")) resolvedCC = "GB";
+    else if (cLower.includes("tokyo") || cLower.includes("kyoto") || cLower.includes("osaka") || cLower.includes("tohoku") || cLower.includes("riken")) resolvedCC = "JP";
+    else if (cLower.includes("beijing") || cLower.includes("shanghai") || cLower.includes("tsinghua") || cLower.includes("peking") || cLower.includes("zhejiang") || cLower.includes("fudan")) resolvedCC = "CN";
+    else if (cLower.includes("seoul") || cLower.includes("kaist") || cLower.includes("yonsei") || cLower.includes("postech")) resolvedCC = "KR";
+    else if (cLower.includes("zurich") || cLower.includes("z\xFCrich") || cLower.includes("lausanne") || cLower.includes("eth ") || cLower.includes("epfl")) resolvedCC = "CH";
+    else if (cLower.includes("melbourne") || cLower.includes("sydney") || cLower.includes("queensland") || cLower.includes("csiro") || cLower.includes("monash")) resolvedCC = "AU";
+    else if (cLower.includes("delhi") || cLower.includes("bombay") || cLower.includes("madras") || cLower.includes("bangalore") || cLower.includes("bengaluru") || cLower.includes("kharagpur") || cLower.includes("kanpur")) resolvedCC = "IN";
+    else resolvedCC = "UN";
   }
   const base = getCountryGeoInfo(resolvedCC);
   const fallbackResolved = {
@@ -7323,14 +7558,39 @@ async function resolveInstitutionByVerifiedDomain(rawDomain) {
         });
       });
       if (matched) {
-        const names = Array.isArray(matched.names) ? matched.names : [];
+        let targetRor = matched;
+        const rawMatchedName = String(
+          matched?.names?.find((n) => n.types?.includes("ror_display"))?.value || matched?.names?.[0]?.value || ""
+        ).trim();
+        if (!domainCountryHint && /\([^)]+\)\s*$/.test(rawMatchedName)) {
+          const parentRel = (matched.relationships || []).find(
+            (rel) => String(rel?.type || "").toLowerCase() === "parent" && rel?.id
+          );
+          if (parentRel?.id) {
+            try {
+              const parentResp = await fetch(String(parentRel.id).replace("https://ror.org/", "https://api.ror.org/v2/organizations/"), {
+                headers: {
+                  Accept: "application/json",
+                  "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)"
+                },
+                signal: AbortSignal.timeout(2500)
+              });
+              if (parentResp.ok) {
+                const parentJson = await parentResp.json();
+                if (parentJson?.id) targetRor = parentJson;
+              }
+            } catch {
+            }
+          }
+        }
+        const names = Array.isArray(targetRor.names) ? targetRor.names : [];
         const dispObj = names.find(
           (n) => (n.types || []).includes("ror_display") && n.lang === "en"
         ) || names.find((n) => (n.types || []).includes("ror_display")) || names.find((n) => (n.types || []).includes("label") && n.lang === "en") || names[0];
         const rorName = String(dispObj?.value || "").trim();
-        const loc = matched.locations?.[0]?.geonames_details;
+        const loc = targetRor.locations?.[0]?.geonames_details;
         const rorCC = String(
-          loc?.country_code || loc?.country_subdivision_code || "US"
+          loc?.country_code || loc?.country_subdivision_code || domainCountryHint || "UN"
         ).toUpperCase();
         const base = getCountryGeoInfo(rorCC, loc?.country_name);
         const rorLat = Number(loc?.lat);
@@ -7446,7 +7706,7 @@ async function fetchScholarPageResult(url, allowRelayFallback = true) {
           settled = true;
           sawRateLimit = true;
           recordScholarRateLimit();
-        } else if (html.includes("gsc_prf_in") || html.includes("gsc_a_tr") || html.includes("gs_ai_chpr") || html.includes("gsc_uco_b")) {
+        } else if (isValidScholarHtmlDocument(html)) {
           settled = true;
           scholarDirectController.recordSuccess(Date.now() - reqStart);
           return { html, status: "ok" };
@@ -7510,9 +7770,7 @@ async function fetchScholarPageResult(url, allowRelayFallback = true) {
       )}`
     }
   ];
-  const isScholarHtmlValid = (pHtml) => Boolean(
-    pHtml && !isScholarChallengeHtml(pHtml) && (pHtml.includes("gsc_prf_in") || pHtml.includes("gsc_a_tr") || pHtml.includes("gs_ai_chpr") || pHtml.includes("gsc_uco_b"))
-  );
+  const isScholarHtmlValid = (pHtml) => isValidScholarHtmlDocument(pHtml);
   const relayHeadersFull = scholarRelayController.getBrowserHeaders();
   const relayHeaders = {
     "User-Agent": relayHeadersFull["User-Agent"],
@@ -7553,10 +7811,6 @@ async function fetchScholarPageResult(url, allowRelayFallback = true) {
     status: sawRateLimit ? "rate_limited" : "error",
     retryAfterSeconds
   };
-}
-async function fetchScholarPageHtml(url, allowRelayFallback = true) {
-  const result = await fetchScholarPageResult(url, allowRelayFallback);
-  return result.html;
 }
 var scholarExtractedPhotoUrlsCache = /* @__PURE__ */ new Map();
 function isDefaultScholarPlaceholderUrl(url) {
@@ -7808,7 +8062,7 @@ async function scrapeGoogleScholarViaSerpApi(userId, onPartialProfile) {
         })) {
           continue;
         }
-        const normKey = `${rawTitle.toLowerCase().replace(/[^a-z0-9]/g, "")}::${year}`;
+        const normKey = `${normalizeUnicodeTitleKey(rawTitle)}::${year}`;
         if (seenNormTitles.has(normKey)) continue;
         seenNormTitles.add(normKey);
         publications.push({
@@ -7922,8 +8176,8 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile
     ];
     const fields = fieldMatches.map((m) => decodeHtmlEntities(m[1].replace(/<[^>]+>/g, "")).trim()).filter(Boolean);
     const stdCells = [
-      ...firstPage.matchAll(/class="gsc_rsb_std"[^>]*>([\d,]+)<\/td>/gi)
-    ].map((m) => Number(String(m[1]).replace(/,/g, "")));
+      ...firstPage.matchAll(/class="gsc_rsb_std"[^>]*>([\d,.\s\u00A0\u202F]+)<\/td>/gi)
+    ].map((m) => parseScholarCitationCount(m[1]));
     const citationsByYear = {};
     const histBlockMatch = firstPage.match(
       /class="gsc_md_hist_b"[^>]*>([\s\S]*?)<\/div>/i
@@ -7938,13 +8192,13 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile
       }
       const barAnchors = [
         ...histHtml.matchAll(
-          /<a[^>]*class="gsc_g_a"[^>]*style="[^"]*z-index:\s*(\d+)[^"]*"[^>]*>\s*<span[^>]*class="gsc_g_al"[^>]*>([\d,]+)<\/span>\s*<\/a>/gi
+          /<a[^>]*class="gsc_g_a"[^>]*style="[^"]*z-index:\s*(\d+)[^"]*"[^>]*>\s*<span[^>]*class="gsc_g_al"[^>]*>([\d,.\s\u00A0\u202F]+)<\/span>\s*<\/a>/gi
         )
       ];
       if (barAnchors.length > 0 && histYears.length > 0) {
         for (const aMatch of barAnchors) {
           const zIdx = Number(aMatch[1]);
-          const citVal = Number(String(aMatch[2]).replace(/,/g, ""));
+          const citVal = parseScholarCitationCount(aMatch[2]);
           const yrIdx = histYears.length - zIdx;
           if (yrIdx >= 0 && yrIdx < histYears.length) {
             citationsByYear[histYears[yrIdx]] = citVal;
@@ -7952,8 +8206,8 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile
         }
       } else {
         const rawCits = [
-          ...histHtml.matchAll(/class="gsc_g_al"[^>]*>([\d,]+)<\/span>/gi)
-        ].map((m) => Number(String(m[1]).replace(/,/g, "")));
+          ...histHtml.matchAll(/class="gsc_g_al"[^>]*>([\d,.\s\u00A0\u202F]+)<\/span>/gi)
+        ].map((m) => parseScholarCitationCount(m[1]));
         if (rawCits.length === histYears.length) {
           for (let i = 0; i < histYears.length; i++) {
             citationsByYear[histYears[i]] = rawCits[i];
@@ -8051,8 +8305,8 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile
           })) {
             continue;
           }
-          const fullNormTitle = rawTitle.toLowerCase().replace(/[^a-z0-9]/g, "");
-          const normTitleKey = `${fullNormTitle}::${year || 0}`;
+          const fullNormTitle = normalizeUnicodeTitleKey(rawTitle);
+          const normTitleKey = `${fullNormTitle || rawTitle.trim().toLowerCase()}::${year || 0}`;
           if (seenNormTitles.has(normTitleKey)) {
             continue;
           }
@@ -8088,10 +8342,12 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile
     const extractedPhotoMeta = extractScholarPhotoUrlsFromHtml(firstPage, userId);
     const extraPagesTask = (async () => {
       if (firstRows.length < 100) return;
-      const MAX_PAGES = 15;
+      const MAX_PAGES = 25;
       const BATCH_SIZE = 2;
+      const paginationDeadline = Date.now() + 24e3;
+      let consecutiveFailures = 0;
       for (let startPage = 1; startPage < MAX_PAGES; startPage += BATCH_SIZE) {
-        if (scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
+        if (Date.now() > paginationDeadline || scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
           break;
         }
         const batchIndices = [];
@@ -8101,7 +8357,11 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile
         const batchResults = await Promise.all(
           batchIndices.map(async (pageIdx) => {
             const url = makePageUrl(pageIdx * 100);
-            const res = await fetchScholarPageResult(url, false);
+            let res = await fetchScholarPageResult(url, false);
+            if (!res.html && res.status !== "rate_limited" && res.status !== "not_found") {
+              await new Promise((r) => setTimeout(r, 250));
+              res = await fetchScholarPageResult(url, true);
+            }
             return { pageIdx, html: res.html, status: res.status };
           })
         );
@@ -8113,9 +8373,14 @@ async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile
             break;
           }
           if (!item.html) {
-            reachedEnd = true;
+            consecutiveFailures++;
+            if (consecutiveFailures >= 2) {
+              reachedEnd = true;
+              break;
+            }
             continue;
           }
+          consecutiveFailures = 0;
           const rowsInPage = [...item.html.matchAll(/<tr class="gsc_a_tr">/g)];
           const hasEmptyMarker = item.html.includes('class="gsc_a_e"');
           if (rowsInPage.length > 0 && !hasEmptyMarker) {
@@ -8293,7 +8558,7 @@ async function fetchScholarCitationDetail(scholarUrl) {
   }
 }
 function tokenizeTitle(title) {
-  return title.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 2);
+  return tokenizeTitleWords(title);
 }
 var officialSourceByNameCache = /* @__PURE__ */ new Map();
 var negativeSourceNameCache = /* @__PURE__ */ new Set();
@@ -8480,12 +8745,12 @@ async function queryCrossrefWorkByTitle(title, expectedAuthorName, expectedYear)
     const data = await res.json();
     const items = data?.message?.items || [];
     const gsTokens = new Set(tokenizeTitle(title));
-    const gsNorm = title.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const gsNorm = normalizeUnicodeTitleKey(title);
     for (const item of items) {
       const crTitle = String(item.title?.[0] || "");
-      const crNorm = crTitle.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const crNorm = normalizeUnicodeTitleKey(crTitle);
       const crTokens = tokenizeTitle(crTitle);
-      let titleMatched = gsNorm.length >= 6 && crNorm === gsNorm;
+      let titleMatched = gsNorm.length >= 4 && crNorm === gsNorm;
       if (!titleMatched && crTokens.length >= 3 && gsTokens.size >= 3) {
         let overlap = 0;
         for (const t of crTokens) {
@@ -8882,17 +9147,32 @@ async function findCandidateScholarIdsViaDdg(researcherName, affiliationHint) {
   }
   return found;
 }
-async function resolveGoogleScholarIdByName(researcherName, affiliationHint) {
+async function resolveGoogleScholarCandidatesByName(researcherName, affiliationHint) {
   const clean = stripAcademicHonorifics2(researcherName).trim();
-  if (!clean || clean.length < 3) return null;
+  if (!clean || clean.length < 3) return [];
+  const candidates = [];
+  const seen = /* @__PURE__ */ new Set();
+  const pushCandidate = (id) => {
+    const trimmed = String(id || "").trim();
+    if (trimmed && isValidScholarId(trimmed) && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      candidates.push(trimmed);
+    }
+  };
   const knownColleague = lookupColleagueAvatarMeta(clean, affiliationHint);
-  if (knownColleague?.userId && isValidScholarId(knownColleague.userId)) {
-    return knownColleague.userId;
+  if (knownColleague?.userId) {
+    pushCandidate(knownColleague.userId);
   }
+  const affLower = foldLatinExtendedAccents(affiliationHint || "").toLowerCase();
+  const matchesAffilOpt = (affText) => !affLower || (affText ? foldLatinExtendedAccents(affText).toLowerCase().includes(affLower) : false);
+  const storeMatches = [];
   for (const entry of profileCache.values()) {
     const prof = entry?.data?.profile;
     if (prof?.scholarUserId && isValidScholarId(prof.scholarUserId) && isSameResearcherName2(prof.name, clean)) {
-      return prof.scholarUserId;
+      storeMatches.push({
+        id: prof.scholarUserId,
+        score: matchesAffilOpt(prof.affiliation || prof.homeUniversity) ? 20 : 10
+      });
     }
   }
   try {
@@ -8904,53 +9184,169 @@ async function resolveGoogleScholarIdByName(researcherName, affiliationHint) {
     ]);
     for (const d of Object.values(digests || {})) {
       if (d?.scholarUserId && isValidScholarId(d.scholarUserId) && isSameResearcherName2(String(d.name || ""), clean)) {
-        return String(d.scholarUserId).trim();
+        storeMatches.push({
+          id: String(d.scholarUserId).trim(),
+          score: matchesAffilOpt(String(d.affiliation || "")) ? 19 : 9
+        });
       }
     }
     for (const u of registered || []) {
       if (u?.scholarUserId && isValidScholarId(u.scholarUserId) && isSameResearcherName2(String(u.name || ""), clean)) {
-        return String(u.scholarUserId).trim();
+        storeMatches.push({
+          id: String(u.scholarUserId).trim(),
+          score: matchesAffilOpt(String(u.affiliation || "")) ? 18 : 8
+        });
       }
     }
     for (const dept of departments || []) {
       for (const fac of dept?.faculty || []) {
         if (fac?.scholarUserId && isValidScholarId(fac.scholarUserId) && isSameResearcherName2(String(fac.name || ""), clean)) {
-          return String(fac.scholarUserId).trim();
+          storeMatches.push({
+            id: String(fac.scholarUserId).trim(),
+            score: matchesAffilOpt(String(fac.affiliation || dept.universityName || "")) ? 17 : 7
+          });
         }
       }
     }
   } catch {
   }
+  for (const m of storeMatches.sort((a, b) => b.score - a.score)) {
+    pushCandidate(m.id);
+  }
+  if (candidates.length > 0 && !affiliationHint) {
+    return candidates;
+  }
+  const authorQueryVariants = [clean];
+  const foldedClean = foldLatinExtendedAccents(clean);
+  if (foldedClean.toLowerCase() !== clean.toLowerCase()) {
+    authorQueryVariants.push(foldedClean);
+  }
+  const noMidInitial = foldedClean.replace(/\s+[A-Za-z]\.?\s+/g, " ").replace(/\s+/g, " ").trim();
+  if (noMidInitial !== foldedClean && noMidInitial.split(/\s+/).length >= 2) {
+    authorQueryVariants.push(noMidInitial);
+  }
+  if (process.env.SERPAPI_API_KEY) {
+    try {
+      const serpProfUrl = `https://serpapi.com/search.json?engine=google_scholar_profiles&mauthors=${encodeURIComponent(
+        clean
+      )}&hl=en&api_key=${encodeURIComponent(process.env.SERPAPI_API_KEY.trim())}`;
+      const sResp = await fetch(serpProfUrl, { signal: AbortSignal.timeout(4500) });
+      if (sResp.ok) {
+        const sJson = await sResp.json();
+        const profiles = Array.isArray(sJson?.profiles) ? sJson.profiles : [];
+        for (const p of profiles) {
+          if (p?.author_id && p?.name && isSameResearcherName2(String(p.name), clean)) {
+            pushCandidate(String(p.author_id));
+          }
+        }
+        if (candidates.length > 0) return candidates;
+      }
+    } catch {
+    }
+  }
+  if (!scholarDirectController.isBlocked() || hasAnyHtmlProxyProvider()) {
+    for (const qVariant of authorQueryVariants.slice(0, 2)) {
+      const searchUrl = `https://scholar.google.com/citations?view_op=search_authors&hl=en&mauthors=${encodeURIComponent(
+        qVariant
+      )}`;
+      const gsRes = await fetchScholarPageResult(searchUrl, true);
+      if (gsRes.html) {
+        const gsMatches = extractCandidateScholarIdsFromGsAuthorSearchHtml(
+          gsRes.html,
+          clean,
+          affiliationHint,
+          isSameResearcherName2
+        );
+        for (const m of gsMatches) {
+          pushCandidate(m.userId);
+        }
+        if (gsMatches.length > 0) break;
+      }
+      if (gsRes.status === "rate_limited" && !hasAnyHtmlProxyProvider()) {
+        break;
+      }
+    }
+  }
+  if (candidates.length > 0) return candidates;
+  for (const wdQuery of authorQueryVariants.slice(0, 2)) {
+    try {
+      const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
+        wdQuery
+      )}&language=en&format=json&limit=6`;
+      const searchRes = await fetch(searchUrl, {
+        headers: {
+          "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)"
+        },
+        signal: AbortSignal.timeout(2400)
+      });
+      if (searchRes.ok) {
+        const searchData = await searchRes.json();
+        const entities = searchData?.search || [];
+        for (const ent of entities) {
+          const qid = ent?.id;
+          const label = String(ent?.label || "").trim();
+          if (!qid || label && !isSameResearcherName2(label, clean)) continue;
+          const claimsUrl = `https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${encodeURIComponent(
+            qid
+          )}&property=P1960&format=json`;
+          const claimsRes = await fetch(claimsUrl, {
+            headers: {
+              "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)"
+            },
+            signal: AbortSignal.timeout(2e3)
+          }).catch(() => null);
+          if (!claimsRes?.ok) continue;
+          const claimsData = await claimsRes.json();
+          const scholarId = claimsData?.claims?.P1960?.[0]?.mainsnak?.datavalue?.value;
+          if (typeof scholarId === "string" && scholarId.trim().length >= 8) {
+            pushCandidate(scholarId);
+          }
+        }
+        if (candidates.length > 0) return candidates;
+      }
+    } catch {
+    }
+  }
   try {
-    const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
-      clean
-    )}&language=en&format=json&limit=3`;
-    const searchRes = await fetch(searchUrl, {
-      headers: {
-        "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)"
-      },
-      signal: AbortSignal.timeout(2200)
-    });
-    if (searchRes.ok) {
-      const searchData = await searchRes.json();
-      const entities = searchData?.search || [];
-      for (const ent of entities) {
-        const qid = ent?.id;
-        if (!qid) continue;
-        const claimsUrl = `https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${encodeURIComponent(
-          qid
-        )}&property=P1960&format=json`;
-        const claimsRes = await fetch(claimsUrl, {
-          headers: {
-            "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)"
-          },
-          signal: AbortSignal.timeout(2e3)
-        });
-        if (!claimsRes.ok) continue;
-        const claimsData = await claimsRes.json();
-        const scholarId = claimsData?.claims?.P1960?.[0]?.mainsnak?.datavalue?.value;
-        if (scholarId && typeof scholarId === "string" && scholarId.length >= 8) {
-          return scholarId.trim();
+    const wpSearchRes = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+        clean
+      )}&srlimit=3&format=json`,
+      {
+        headers: { "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)" },
+        signal: AbortSignal.timeout(2200)
+      }
+    ).catch(() => null);
+    if (wpSearchRes?.ok) {
+      const wpJson = await wpSearchRes.json();
+      const hits = wpJson?.query?.search || [];
+      const matchingPage = hits.find((h) => {
+        const titleClean = String(h?.title || "").replace(/\s*\([^)]+\)\s*$/, "").trim();
+        return Boolean(titleClean && isSameResearcherName2(titleClean, clean));
+      });
+      if (matchingPage?.title) {
+        const extRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&prop=extlinks&ellimit=50&titles=${encodeURIComponent(
+            matchingPage.title
+          )}&format=json`,
+          {
+            headers: { "User-Agent": "ScholarLens/2.0 (mailto:research@scholarlens.org)" },
+            signal: AbortSignal.timeout(2200)
+          }
+        ).catch(() => null);
+        if (extRes?.ok) {
+          const extJson = await extRes.json();
+          const pages = Object.values(extJson?.query?.pages || {});
+          for (const pg of pages) {
+            for (const link of pg?.extlinks || []) {
+              const rawUrl = String(link?.url || link?.["*"] || "");
+              if (rawUrl.includes("scholar.google.")) {
+                const uMatch = rawUrl.match(/[?&]user=([a-zA-Z0-9_-]{8,16})/i);
+                if (uMatch?.[1]) pushCandidate(uMatch[1]);
+              }
+            }
+          }
+          if (candidates.length > 0) return candidates;
         }
       }
     }
@@ -8960,9 +9356,10 @@ async function resolveGoogleScholarIdByName(researcherName, affiliationHint) {
     clean,
     affiliationHint
   );
-  if (ddgCandidates.length > 0) {
-    return ddgCandidates[0];
+  for (const id of ddgCandidates) {
+    pushCandidate(id);
   }
+  if (candidates.length > 0) return candidates;
   const yQueries = buildYahooScholarSearchQueries(clean, affiliationHint);
   for (const yQuery of yQueries) {
     try {
@@ -8977,18 +9374,28 @@ async function resolveGoogleScholarIdByName(researcherName, affiliationHint) {
       });
       if (yRes.ok) {
         const html = await yRes.text();
-        const matches = [
-          ...html.matchAll(/user(?:=|%3D|%253D)([a-zA-Z0-9_-]{12})/gi)
-        ].map((m) => m[1]);
-        const uniqueIds = [...new Set(matches)];
-        if (uniqueIds.length > 0) {
-          return uniqueIds[0];
+        const extracted = extractCandidateScholarIdsFromSearchHtml(
+          html,
+          clean,
+          affiliationHint,
+          isSameResearcherName2
+        );
+        for (const id of extracted) {
+          pushCandidate(id);
         }
+        if (candidates.length > 0) return candidates;
       }
     } catch {
     }
   }
-  return null;
+  return candidates;
+}
+async function resolveGoogleScholarIdByName(researcherName, affiliationHint) {
+  const candidates = await resolveGoogleScholarCandidatesByName(
+    researcherName,
+    affiliationHint
+  );
+  return candidates[0] || null;
 }
 async function resolveScholarIdentityViaDdg(scholarId) {
   const cleanId = String(scholarId || "").trim();
@@ -9211,12 +9618,13 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
   const cleanQueryNameInput = String(queryNameInput || "").trim();
   const effectiveQueryName = cleanQueryNameInput && cleanQueryNameInput !== String(userIdInput || "").trim() && !isValidScholarId(cleanQueryNameInput) ? cleanQueryNameInput : "";
   let effectiveUserId = isDerivedNameSlug(userIdInput, effectiveQueryName) ? "" : String(userIdInput || "").trim();
+  let resolvedCandidates = [];
   if (effectiveQueryName && !isValidScholarId(effectiveUserId)) {
-    const resolvedScholarId = await resolveGoogleScholarIdByName(
+    resolvedCandidates = await resolveGoogleScholarCandidatesByName(
       effectiveQueryName
     );
-    if (resolvedScholarId) {
-      effectiveUserId = resolvedScholarId;
+    if (resolvedCandidates.length > 0) {
+      effectiveUserId = resolvedCandidates[0];
     }
   }
   const bundledMirrorDigests = getSocialStore().getMirrorWorksDigests();
@@ -9258,6 +9666,33 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
   }
   if (scraped && effectiveQueryName && !isSameResearcherName2(scraped.name, effectiveQueryName)) {
     scraped = null;
+  }
+  if (!scraped && effectiveQueryName && resolvedCandidates.length > 1) {
+    for (const altId of resolvedCandidates.slice(1, 3)) {
+      if (directScholarState.status === "rate_limited" && !hasAnyScholarApiProvider()) {
+        break;
+      }
+      let altPartial = null;
+      const altScraped = await Promise.race([
+        scrapeGoogleScholarFullProfile(
+          altId,
+          (status, retryAfter) => {
+            directScholarState.status = status;
+            options?.onScholarStatus?.(status, retryAfter);
+          },
+          (p) => {
+            altPartial = p;
+          }
+        ),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2e4))
+      ]);
+      const chosenAlt = altScraped || altPartial;
+      if (chosenAlt && isSameResearcherName2(chosenAlt.name, effectiveQueryName)) {
+        scraped = chosenAlt;
+        effectiveUserId = altId;
+        break;
+      }
+    }
   }
   if (!scraped && options?.strictScholarForId && isValidScholarId(effectiveUserId) && directScholarState.status === "not_found") {
     return null;
@@ -10542,7 +10977,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
   const oaAuthorIdInstSet = /* @__PURE__ */ new Map();
   function indexSidebarAuthorKeys(rawSidebarName, mappedInst) {
     const addKey = (k) => {
-      const clean = k.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+      const clean = foldLatinExtendedAccents(k).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
       if (clean && !sidebarAuthorInstitution.has(clean)) {
         sidebarAuthorInstitution.set(clean, mappedInst);
       }
@@ -10553,9 +10988,9 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
     };
     const stripped = rawSidebarName.replace(/\([^)]*\)/g, "").trim();
     addKey(stripped);
-    const ascii = stripped.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    addKey(ascii);
-    const parts = ascii.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
+    const folded = foldLatinExtendedAccents(stripped);
+    addKey(folded);
+    const parts = folded.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {
       const firstInit = parts[0][0];
       const last = parts[parts.length - 1];
@@ -10570,7 +11005,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
     }
   }
   function matchAuthorToSidebar(rawAuthorName) {
-    const clean = rawAuthorName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    const clean = foldLatinExtendedAccents(rawAuthorName).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
     if (!clean) return null;
     if (sidebarAuthorInstitution.has(clean)) {
       return sidebarAuthorInstitution.get(clean);
@@ -10666,7 +11101,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
       ...mergedUserId ? { scholarUserId: mergedUserId } : {}
     };
     knownCoAuthorByName.set(lower, entry);
-    const words = lower.replace(/[^a-z\s-]/g, " ").split(/\s+/).filter(Boolean);
+    const words = foldLatinExtendedAccents(lower).replace(/[^\p{L}\s-]/gu, " ").split(/\s+/).filter(Boolean);
     if (words.length >= 2) {
       const firstInit = words[0][0];
       const last = words[words.length - 1];
@@ -10992,7 +11427,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
       const lower = rawAuth.toLowerCase().trim();
       if (seenCoAuthorNames.has(lower)) continue;
       seenCoAuthorNames.add(lower);
-      const words = lower.replace(/[^a-z\s-]/g, " ").split(/\s+/).filter(Boolean);
+      const words = foldLatinExtendedAccents(lower).replace(/[^\p{L}\s-]/gu, " ").split(/\s+/).filter(Boolean);
       const abbrevLookup = words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : "";
       const knownEntry = knownCoAuthorByName.get(lower) || (abbrevLookup ? knownCoAuthorByName.get(abbrevLookup) : void 0);
       const matchedInst = matchAuthorToSidebar(rawAuth) || knownEntry?.mapped;
@@ -11030,7 +11465,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
     return coAuthors;
   }
   const finalPublications = [];
-  const normalizeTitleDedup = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normalizeTitleDedup = (t) => normalizeUnicodeTitleKey(t) || t.toLowerCase().trim();
   const publishedTitleKeys = /* @__PURE__ */ new Set();
   const consumedOaWorks = /* @__PURE__ */ new Set();
   let rawAffilFallbackLookups = 0;
@@ -11439,7 +11874,7 @@ async function buildLiveResearcherProfile(userIdInput, queryNameInput, options) 
             const lower = crAuth.name.toLowerCase().trim();
             if (seenCrNames.has(lower)) continue;
             seenCrNames.add(lower);
-            const words = lower.replace(/[^a-z\s-]/g, " ").split(/\s+/).filter(Boolean);
+            const words = foldLatinExtendedAccents(lower).replace(/[^\p{L}\s-]/gu, " ").split(/\s+/).filter(Boolean);
             const abbrev = words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : "";
             const knownEntry = knownCoAuthorByName.get(lower) || (abbrev ? knownCoAuthorByName.get(abbrev) : void 0);
             let matchedInst = matchAuthorToSidebar(crAuth.name) || knownEntry?.mapped;
@@ -11993,8 +12428,6 @@ var avatarBufferCache = /* @__PURE__ */ new Map();
 var scholarColleagueList = [];
 var coAuthorPortraitDirectory = /* @__PURE__ */ new Map();
 var runtimeRegisteredColleagueKeys = /* @__PURE__ */ new Set();
-var crawledColleaguesAt = /* @__PURE__ */ new Map();
-var inflightColleagueCrawls = /* @__PURE__ */ new Set();
 var SCHOLAR_COLLEAGUES_CACHE_FILE = path6.resolve(
   process.cwd(),
   "src/data/scholarColleaguesCache.json"
@@ -12582,14 +13015,10 @@ async function fetchScholarAvatarWithQueue(scholarUserId) {
           cleanId
         )}`
       );
-      pushUrl(
-        `https://scholar.google.com/citations?view_op=view_photo&user=${encodeURIComponent(
-          cleanId
-        )}`
-      );
       let triedAnyCandidate = false;
       let sawNonDefaultFailure = false;
       for (const gsCdnUrl of candidateUrls) {
+        if (/^https?:\/\/scholar\.google\.com\//i.test(gsCdnUrl)) continue;
         triedAnyCandidate = true;
         let thisCandidateConfirmedDefault = false;
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -12622,33 +13051,7 @@ async function fetchScholarAvatarWithQueue(scholarUserId) {
           sawNonDefaultFailure = true;
         }
       }
-      const profileHtml = await fetchScholarPageHtml(
-        `https://scholar.google.com/citations?user=${encodeURIComponent(
-          cleanId
-        )}&hl=en`,
-        true
-      );
-      if (profileHtml) {
-        const extracted = extractScholarPhotoUrlsFromHtml(profileHtml, cleanId);
-        if (extracted.isExplicitDefault) {
-          negativeScholarPhotoCache.set(cleanId, Date.now());
-          return null;
-        }
-        for (const extraUrl of extracted.urls) {
-          if (seenUrls.has(extraUrl)) continue;
-          seenUrls.add(extraUrl);
-          const res = await fetchScholarPhotoBuffer(extraUrl, 3400, true);
-          if (res && res.status === 200 && res.buffer.length > 250) {
-            avatarBufferCache.set(cleanId, {
-              contentType: res.contentType,
-              buffer: res.buffer,
-              timestamp: Date.now()
-            });
-            negativeScholarPhotoCache.delete(cleanId);
-            return { contentType: res.contentType, buffer: res.buffer };
-          }
-        }
-      } else if (hasFreshHtmlExtraction && triedAnyCandidate && !sawNonDefaultFailure) {
+      if (hasFreshHtmlExtraction && triedAnyCandidate && !sawNonDefaultFailure) {
         negativeScholarPhotoCache.set(cleanId, Date.now());
       }
       return null;
@@ -13062,49 +13465,6 @@ async function resolveCoAuthorPhotoBuffer(params) {
   coAuthorResolvedPhotoInflight.set(inflightKey, job);
   return job;
 }
-async function expandColleagueGraphFromSeedIds(seedIds, maxSeeds = 14) {
-  const now = Date.now();
-  const candidates = [...new Set(seedIds.map((s) => s.trim()).filter(isValidScholarId))].filter((id) => {
-    if (inflightColleagueCrawls.has(id)) return false;
-    const last = crawledColleaguesAt.get(id);
-    return !last || now - last > 24 * 60 * 60 * 1e3;
-  }).slice(0, maxSeeds);
-  if (candidates.length === 0) return 0;
-  let added = 0;
-  for (let i = 0; i < candidates.length; i += 3) {
-    const chunk = candidates.slice(i, i + 3);
-    await Promise.all(
-      chunk.map(async (uid) => {
-        inflightColleagueCrawls.add(uid);
-        try {
-          const url = `https://scholar.google.com/citations?view_op=list_colleagues&hl=en&user=${encodeURIComponent(
-            uid
-          )}`;
-          const html = await fetchScholarPageHtml(url, true);
-          crawledColleaguesAt.set(uid, Date.now());
-          if (!html) return;
-          const chunks = html.split(/<div class="gs_ai gs_scl[^"]*">/i).slice(1);
-          for (const bHtml of chunks) {
-            const uMatch = bHtml.match(/user=([a-zA-Z0-9_-]+)/i);
-            const nMatch = bHtml.match(/class="gs_ai_name"[^>]*>\s*<a[^>]*>([^<]+)<\/a>/i);
-            const imgMatch = bHtml.match(/<img[^>]*src="([^"]+)"/i);
-            if (uMatch?.[1] && nMatch?.[1]) {
-              const cName = decodeHtmlEntities(nMatch[1]).replace(/,\s*(PhD|SMIEEE|MIEEE|FIEEE|Dr\.|Prof\.)/gi, "").trim();
-              const imgSrc = imgMatch?.[1] ? decodeHtmlEntities(imgMatch[1]) : "";
-              const hasCustomPhoto = Boolean(imgSrc) && !imgSrc.includes("avatar_scholar") && !imgSrc.includes("cleardot");
-              registerScholarColleague(cName, uMatch[1], hasCustomPhoto);
-              added++;
-            }
-          }
-        } catch {
-        } finally {
-          inflightColleagueCrawls.delete(uid);
-        }
-      })
-    );
-  }
-  return added;
-}
 function applyColleagueDirectoryToPublications(publications) {
   return publications.map((pub) => ({
     ...pub,
@@ -13140,12 +13500,9 @@ function enrichAndPrewarmProfileCoAuthors(publications) {
       }
     }
   }
-  const sortedIds = [...coAuthorCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([id]) => id);
-  const topUnresolved = [...unresolvedCoAuthorStats.values()].sort((a, b) => b.count - a.count).slice(0, 15);
+  const sortedIds = [...coAuthorCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id]) => id);
+  const topUnresolved = [...unresolvedCoAuthorStats.values()].sort((a, b) => b.count - a.count).slice(0, 8);
   setTimeout(async () => {
-    if (topUnresolved.length > 0 && sortedIds.length > 0) {
-      await expandColleagueGraphFromSeedIds(sortedIds, 14).catch(() => 0);
-    }
     for (const id of sortedIds) {
       if (!avatarBufferCache.has(id) && !negativeScholarPhotoCache.has(id)) {
         await fetchScholarAvatarWithQueue(id);
