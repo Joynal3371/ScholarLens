@@ -16,6 +16,7 @@ import {
   ExternalLink,
   User,
   Building2,
+  RefreshCw,
 } from 'lucide-react';
 import {
   parseGoogleScholarInput,
@@ -151,6 +152,8 @@ export default function App() {
   const [activeProfile, setActiveProfile] = useState<ResearcherProfile | null>(
     null
   );
+  const [activeProfileIsEstimate, setActiveProfileIsEstimate] =
+    useState<boolean>(false);
   const [activeDepartment, setActiveDepartment] =
     useState<DepartmentDashboardPayload | null>(null);
   const [isDeptModalOpen, setIsDeptModalOpen] = useState<boolean>(false);
@@ -500,6 +503,7 @@ export default function App() {
       if (cachedProfile) {
         setIsAnalyzing(false);
         setAnalyzingTarget(null);
+        setActiveProfileIsEstimate(false);
         applyResolvedProfile(cachedProfile, options);
         return;
       }
@@ -566,6 +570,7 @@ export default function App() {
             : undefined
         );
       }
+      setActiveProfileIsEstimate(!isFreshOfficialProfile);
       applyResolvedProfile(resolved, options);
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
@@ -1944,6 +1949,28 @@ export default function App() {
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     </div>
+                    {activeProfileIsEstimate && activeProfile.scholarUserId && (
+                      <div className="mt-3 inline-flex flex-wrap items-center justify-center sm:justify-start gap-2.5 px-3 py-2 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E]">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Google Scholar temporarily limited live syncing. Showing estimated data until the live profile responds.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            fetchProfileFromServer(
+                              activeProfile.scholarUserId,
+                              activeProfile.name,
+                              true
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#FCD34D] text-[#92400E] font-semibold hover:bg-[#FEF3C7] transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Retry live sync</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

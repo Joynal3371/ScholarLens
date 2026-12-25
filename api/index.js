@@ -1718,6 +1718,131 @@ function normalizeResearcherKey(name) {
   return String(name || "").toLowerCase().replace(/\./g, " ").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// src/server/scholarFetchProviders.ts
+var SCHOLAR_VALID_MARKERS = [
+  "gsc_prf_in",
+  "gsc_a_tr",
+  "gs_ai_chpr",
+  "gsc_uco_b"
+];
+function isScholarChallengeDocument(html) {
+  if (!html) return false;
+  const lower = html.toLowerCase();
+  return lower.includes("unusual traffic from your computer") || lower.includes("/sorry/index") || lower.includes("please show you&#39;re not a robot") || lower.includes("please show you're not a robot") || lower.includes("gs_captcha_c") || lower.includes("g-recaptcha") || lower.includes("captcha") && !lower.includes("gsc_prf_in") || lower.includes("our systems have detected unusual traffic") && !lower.includes("gsc_prf_in");
+}
+function isValidScholarHtmlDocument(html) {
+  if (!html || isScholarChallengeDocument(html)) return false;
+  return SCHOLAR_VALID_MARKERS.some((marker) => html.includes(marker));
+}
+function buildCustomProxyUrl(template, targetUrl) {
+  const clean = String(template || "").trim();
+  const encoded = encodeURIComponent(targetUrl);
+  if (clean.includes("{URL}")) {
+    return clean.replaceAll("{URL}", encoded);
+  }
+  if (clean.includes("{url}")) {
+    return clean.replaceAll("{url}", encoded);
+  }
+  if (clean.endsWith("=") || clean.endsWith("/")) {
+    return `${clean}${encoded}`;
+  }
+  const sep = clean.includes("?") ? "&" : "?";
+  return `${clean}${sep}url=${encoded}`;
+}
+function getConfiguredScholarHtmlProviders(env = process.env) {
+  const providers = [];
+  const customProxy = String(env.SCHOLAR_PROXY_URL || "").trim();
+  if (customProxy && /^https?:\/\//i.test(customProxy)) {
+    providers.push({
+      id: "custom-proxy",
+      buildUrl: (targetUrl) => buildCustomProxyUrl(customProxy, targetUrl)
+    });
+  }
+  const scraperApiKey = String(env.SCRAPERAPI_API_KEY || "").trim();
+  if (scraperApiKey) {
+    providers.push({
+      id: "scraperapi",
+      buildUrl: (targetUrl) => `https://api.scraperapi.com/?api_key=${encodeURIComponent(
+        scraperApiKey
+      )}&url=${encodeURIComponent(targetUrl)}`
+    });
+  }
+  const scrapingBeeKey = String(env.SCRAPINGBEE_API_KEY || "").trim();
+  if (scrapingBeeKey) {
+    providers.push({
+      id: "scrapingbee",
+      buildUrl: (targetUrl) => `https://app.scrapingbee.com/api/v1/?api_key=${encodeURIComponent(
+        scrapingBeeKey
+      )}&render_js=false&url=${encodeURIComponent(targetUrl)}`
+    });
+  }
+  const zenRowsKey = String(env.ZENROWS_API_KEY || "").trim();
+  if (zenRowsKey) {
+    providers.push({
+      id: "zenrows",
+      buildUrl: (targetUrl) => `https://api.zenrows.com/v1/?apikey=${encodeURIComponent(
+        zenRowsKey
+      )}&url=${encodeURIComponent(targetUrl)}`
+    });
+  }
+  return providers;
+}
+function hasAnyHtmlProxyProvider(env = process.env) {
+  return getConfiguredScholarHtmlProviders(env).length > 0;
+}
+function hasAnyScholarApiProvider(env = process.env) {
+  return Boolean(String(env.SERPAPI_API_KEY || "").trim()) || hasAnyHtmlProxyProvider(env);
+}
+async function fetchScholarHtmlViaProviders(targetUrl, options) {
+  const providers = getConfiguredScholarHtmlProviders(options?.env ?? process.env);
+  if (providers.length === 0) {
+    return { html: null, status: "error" };
+  }
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? 12e3;
+  let sawRateLimit = false;
+  let lastRetryAfter;
+  for (const provider of providers) {
+    try {
+      const resp = await fetchFn(provider.buildUrl(targetUrl), {
+        headers: {
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "en-US,en;q=0.9"
+        },
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      if (resp.status === 404) {
+        return { html: null, status: "not_found", provider: provider.id };
+      }
+      if (resp.status === 429 || resp.status === 503) {
+        sawRateLimit = true;
+        const retryHeader = Number(resp.headers.get("retry-after") || "");
+        if (Number.isFinite(retryHeader) && retryHeader > 0) {
+          lastRetryAfter = retryHeader;
+        }
+        continue;
+      }
+      if (!resp.ok) {
+        continue;
+      }
+      const html = await resp.text();
+      if (isScholarChallengeDocument(html)) {
+        sawRateLimit = true;
+        continue;
+      }
+      if (isValidScholarHtmlDocument(html)) {
+        return { html, status: "ok", provider: provider.id };
+      }
+    } catch {
+    }
+  }
+  return {
+    html: null,
+    status: sawRateLimit ? "rate_limited" : "error",
+    ...lastRetryAfter ? { retryAfterSeconds: lastRetryAfter } : {}
+  };
+}
+
 // src/server/departmentStore.ts
 import fs2 from "fs";
 import path2 from "path";
@@ -7278,6 +7403,19 @@ function updateScholarCookies(resp) {
 }
 async function fetchScholarPageResult(url, allowRelayFallback = true) {
   let sawRateLimit = false;
+  const htmlProxyConfigured = hasAnyHtmlProxyProvider();
+  if (process.env.VERCEL && htmlProxyConfigured) {
+    const proxyRes = await fetchScholarHtmlViaProviders(url, { timeoutMs: 12e3 });
+    if (proxyRes.status === "ok" && proxyRes.html) {
+      return { html: proxyRes.html, status: "ok" };
+    }
+    if (proxyRes.status === "not_found") {
+      return { html: null, status: "not_found" };
+    }
+    if (proxyRes.status === "rate_limited") {
+      sawRateLimit = true;
+    }
+  }
   const directSlot = await scholarDirectController.tryAcquireSlot();
   if (directSlot.allowed) {
     let settled = false;
@@ -7325,7 +7463,24 @@ async function fetchScholarPageResult(url, allowRelayFallback = true) {
   } else if (scholarDirectController.isBlocked()) {
     sawRateLimit = true;
   }
-  if (!allowRelayFallback) {
+  if (!process.env.VERCEL && htmlProxyConfigured) {
+    const proxyRes = await fetchScholarHtmlViaProviders(url, { timeoutMs: 12e3 });
+    if (proxyRes.status === "ok" && proxyRes.html) {
+      return { html: proxyRes.html, status: "ok" };
+    }
+    if (proxyRes.status === "not_found") {
+      return { html: null, status: "not_found" };
+    }
+    if (proxyRes.status === "rate_limited") {
+      sawRateLimit = true;
+    }
+    return {
+      html: null,
+      status: sawRateLimit ? "rate_limited" : "error",
+      retryAfterSeconds: proxyRes.retryAfterSeconds
+    };
+  }
+  if (!allowRelayFallback || htmlProxyConfigured) {
     return {
       html: null,
       status: sawRateLimit ? "rate_limited" : "error"
@@ -7559,7 +7714,7 @@ async function fetchScholarPhotoBuffer(initialUrl, timeoutMs = 4200, allowRelayF
   }
   return null;
 }
-async function scrapeGoogleScholarViaSerpApi(userId) {
+async function scrapeGoogleScholarViaSerpApi(userId, onPartialProfile) {
   const apiKey = String(process.env.SERPAPI_API_KEY || "").trim();
   if (!apiKey) return null;
   const stripBidi = (s) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
@@ -7668,6 +7823,23 @@ async function scrapeGoogleScholarViaSerpApi(userId) {
     };
     const firstArticles = Array.isArray(firstJson?.articles) ? firstJson.articles : [];
     appendArticles(firstArticles);
+    const buildSerpSnapshot = () => ({
+      userId,
+      name,
+      affiliation,
+      verifiedDomain,
+      fields,
+      avatarDataUrl,
+      officialMetrics: {
+        totalCitations,
+        hIndex,
+        i10Index,
+        ...Object.keys(citationsByYear).length > 0 ? { citationsByYear } : {}
+      },
+      sidebarCoAuthors,
+      publications: [...publications]
+    });
+    onPartialProfile?.(buildSerpSnapshot());
     let hasNext = Boolean(firstJson?.serpapi_pagination?.next) && firstArticles.length >= 100;
     for (let page = 1; page < 15 && hasNext; page++) {
       const pageUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${encodeURIComponent(
@@ -7681,6 +7853,7 @@ async function scrapeGoogleScholarViaSerpApi(userId) {
       const articles = Array.isArray(pageJson?.articles) ? pageJson.articles : [];
       if (articles.length === 0) break;
       appendArticles(articles);
+      onPartialProfile?.(buildSerpSnapshot());
       hasNext = Boolean(pageJson?.serpapi_pagination?.next) && articles.length >= 100;
     }
     return {
@@ -7705,7 +7878,7 @@ async function scrapeGoogleScholarViaSerpApi(userId) {
 }
 async function scrapeGoogleScholarFullProfile(userId, onStatus, onPartialProfile) {
   if (process.env.SERPAPI_API_KEY) {
-    const serpResult = await scrapeGoogleScholarViaSerpApi(userId);
+    const serpResult = await scrapeGoogleScholarViaSerpApi(userId, onPartialProfile);
     if (serpResult) {
       onStatus?.("ok");
       return serpResult;
@@ -15679,7 +15852,7 @@ app.get("/api/scholar/analyze", async (req, res) => {
     if (!analysisPromise) {
       analysisPromise = (async () => {
         try {
-          const isRateLimitedLookup = scholarDirectController.isBlocked() && !process.env.SERPAPI_API_KEY;
+          const isRateLimitedLookup = scholarDirectController.isBlocked() && !hasAnyScholarApiProvider();
           let built = null;
           let usedStaleFallback = false;
           const lookupId = resolvedId || userId;

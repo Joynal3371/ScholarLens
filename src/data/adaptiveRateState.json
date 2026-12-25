@@ -6,19 +6,19 @@
     "consecutiveSuccesses": 0,
     "consecutiveTransientErrors": 0,
     "blockedUntil": 0,
-    "latencyEmaMs": 299,
+    "latencyEmaMs": 477,
     "headerProfileIndex": 0,
-    "lastUpdatedAt": 1798180458120
+    "lastUpdatedAt": 1798181661723
   },
   "scholarRelay": {
     "state": "open",
     "currentDelayMs": 12000,
-    "consecutiveBlocks": 4,
+    "consecutiveBlocks": 5,
     "consecutiveSuccesses": 0,
     "consecutiveTransientErrors": 0,
-    "blockedUntil": 1798181682606,
+    "blockedUntil": 1798182926721,
     "latencyEmaMs": 0,
-    "headerProfileIndex": 0,
-    "lastUpdatedAt": 1798180458167
+    "headerProfileIndex": 1,
+    "lastUpdatedAt": 1798181700128
   }
 }

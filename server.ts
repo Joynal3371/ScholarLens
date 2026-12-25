@@ -40,6 +40,11 @@ import {
 } from './src/server/socialStore';
 import { normalizeResearcherKey } from './src/server/feedRanking';
 import {
+  fetchScholarHtmlViaProviders,
+  hasAnyHtmlProxyProvider,
+  hasAnyScholarApiProvider,
+} from './src/server/scholarFetchProviders';
+import {
   DepartmentConflictError,
   DepartmentForbiddenError,
   DepartmentNotFoundError,
@@ -1349,6 +1354,23 @@ async function fetchScholarPageResult(
   allowRelayFallback: boolean = true
 ): Promise<{ html: string | null; status: ScholarPageFetchStatus; retryAfterSeconds?: number }> {
   let sawRateLimit = false;
+  const htmlProxyConfigured = hasAnyHtmlProxyProvider();
+
+  // On serverless hosts (e.g. Vercel shared datacenter IPs), prefer configured managed HTML proxy
+  // providers immediately so requests succeed reliably without burning time on predictable 429s.
+  if (process.env.VERCEL && htmlProxyConfigured) {
+    const proxyRes = await fetchScholarHtmlViaProviders(url, { timeoutMs: 12000 });
+    if (proxyRes.status === 'ok' && proxyRes.html) {
+      return { html: proxyRes.html, status: 'ok' };
+    }
+    if (proxyRes.status === 'not_found') {
+      return { html: null, status: 'not_found' };
+    }
+    if (proxyRes.status === 'rate_limited') {
+      sawRateLimit = true;
+    }
+  }
+
   // 1. Direct fetch with AIMD pacing, jitter, rotating consistent headers, and half-open canary recovery
   const directSlot = await scholarDirectController.tryAcquireSlot();
   if (directSlot.allowed) {
@@ -1404,14 +1426,33 @@ async function fetchScholarPageResult(
     sawRateLimit = true;
   }
 
-  if (!allowRelayFallback) {
+  // 2. Managed HTML proxy provider failover (ScraperAPI / ScrapingBee / ZenRows / custom proxy)
+  if (!process.env.VERCEL && htmlProxyConfigured) {
+    const proxyRes = await fetchScholarHtmlViaProviders(url, { timeoutMs: 12000 });
+    if (proxyRes.status === 'ok' && proxyRes.html) {
+      return { html: proxyRes.html, status: 'ok' };
+    }
+    if (proxyRes.status === 'not_found') {
+      return { html: null, status: 'not_found' };
+    }
+    if (proxyRes.status === 'rate_limited') {
+      sawRateLimit = true;
+    }
+    return {
+      html: null,
+      status: sawRateLimit ? 'rate_limited' : 'error',
+      retryAfterSeconds: proxyRes.retryAfterSeconds,
+    };
+  }
+
+  if (!allowRelayFallback || htmlProxyConfigured) {
     return {
       html: null,
       status: sawRateLimit ? 'rate_limited' : 'error',
     };
   }
 
-  // 2. Fallback via Hexlet AllOrigins relays gated by its own adaptive circuit breaker
+  // 3. Last-resort public relay fallback when no managed API/proxy provider is configured
   const relaySlot = await scholarRelayController.tryAcquireSlot();
   if (!relaySlot.allowed) {
     const blockedUntil = scholarDirectController.getBlockedUntil();
@@ -1727,7 +1768,8 @@ async function fetchScholarPhotoBuffer(
 }
 
 async function scrapeGoogleScholarViaSerpApi(
-  userId: string
+  userId: string,
+  onPartialProfile?: (partial: ScrapedScholarProfile) => void
 ): Promise<ScrapedScholarProfile | null> {
   const apiKey = String(process.env.SERPAPI_API_KEY || '').trim();
   if (!apiKey) return null;
@@ -1860,6 +1902,24 @@ async function scrapeGoogleScholarViaSerpApi(
     const firstArticles: any[] = Array.isArray(firstJson?.articles) ? firstJson.articles : [];
     appendArticles(firstArticles);
 
+    const buildSerpSnapshot = (): ScrapedScholarProfile => ({
+      userId,
+      name,
+      affiliation,
+      verifiedDomain,
+      fields,
+      avatarDataUrl,
+      officialMetrics: {
+        totalCitations,
+        hIndex,
+        i10Index,
+        ...(Object.keys(citationsByYear).length > 0 ? { citationsByYear } : {}),
+      },
+      sidebarCoAuthors,
+      publications: [...publications],
+    });
+    onPartialProfile?.(buildSerpSnapshot());
+
     let hasNext = Boolean(firstJson?.serpapi_pagination?.next) && firstArticles.length >= 100;
     for (let page = 1; page < 15 && hasNext; page++) {
       const pageUrl = `https://serpapi.com/search.json?engine=google_scholar_author&author_id=${encodeURIComponent(
@@ -1873,6 +1933,7 @@ async function scrapeGoogleScholarViaSerpApi(
       const articles: any[] = Array.isArray(pageJson?.articles) ? pageJson.articles : [];
       if (articles.length === 0) break;
       appendArticles(articles);
+      onPartialProfile?.(buildSerpSnapshot());
       hasNext = Boolean(pageJson?.serpapi_pagination?.next) && articles.length >= 100;
     }
 
@@ -1903,7 +1964,7 @@ async function scrapeGoogleScholarFullProfile(
   onPartialProfile?: (partial: ScrapedScholarProfile) => void
 ): Promise<ScrapedScholarProfile | null> {
   if (process.env.SERPAPI_API_KEY) {
-    const serpResult = await scrapeGoogleScholarViaSerpApi(userId);
+    const serpResult = await scrapeGoogleScholarViaSerpApi(userId, onPartialProfile);
     if (serpResult) {
       onStatus?.('ok');
       return serpResult;
@@ -12830,7 +12891,7 @@ app.get('/api/scholar/analyze', async (req, res) => {
           // Only stop strictly on genuine 404s; during temporary Google Scholar 429s, prefer a verified
           // cached Google Scholar snapshot first, then allow official OpenAlex/ORCID fallback (never cached for 24h).
           const isRateLimitedLookup =
-            scholarDirectController.isBlocked() && !process.env.SERPAPI_API_KEY;
+            scholarDirectController.isBlocked() && !hasAnyScholarApiProvider();
           let built: { profile: ResearcherProfile; source: string } | null = null;
           let usedStaleFallback = false;
           const lookupId = resolvedId || userId;
