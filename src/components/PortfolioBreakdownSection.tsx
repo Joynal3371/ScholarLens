@@ -81,19 +81,13 @@ export const PortfolioBreakdownSection: React.FC<
 
   const topCoAuthors = useMemo(() => {
     if (isDepartment) {
-      const deptFacultyAuthors = (coAuthors || []).filter(
-        (ca) => ca.isDepartmentFaculty || Boolean(facultyByIdOrName.find(ca))
-      );
-      if (deptFacultyAuthors.length > 0) {
-        return deptFacultyAuthors.slice(0, 5);
-      }
-      // Fallback directly to departmentFaculty list if coAuthors hasn't tagged them yet
-      return [...(departmentFaculty || [])]
+      const directFaculty = [...(departmentFaculty || [])]
         .filter((f) => f.publicationCount > 0 || f.totalCitations > 0)
         .sort(
           (a, b) =>
             b.publicationCount - a.publicationCount ||
-            b.totalCitations - a.totalCitations
+            b.totalCitations - a.totalCitations ||
+            b.hIndex - a.hIndex
         )
         .slice(0, 5)
         .map<CoAuthorSummary>((f) => ({
@@ -113,6 +107,12 @@ export const PortfolioBreakdownSection: React.FC<
           avatarUrl: f.avatarUrl,
           isDepartmentFaculty: true,
         }));
+      if (directFaculty.length > 0) {
+        return directFaculty;
+      }
+      return (coAuthors || [])
+        .filter((ca) => ca.isDepartmentFaculty || Boolean(facultyByIdOrName.find(ca)))
+        .slice(0, 5);
     }
     if (!coAuthors) return [];
     return coAuthors.slice(0, 5);

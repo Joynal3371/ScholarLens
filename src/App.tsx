@@ -1169,6 +1169,7 @@ export default function App() {
         coAuthors,
         countries,
         journals,
+        departmentFaculty: activeDepartment?.facultyAnalytics,
       });
       const safeName =
         activeProfile.name

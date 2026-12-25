@@ -5,10 +5,10 @@
     "consecutiveBlocks": 3,
     "consecutiveSuccesses": 0,
     "consecutiveTransientErrors": 0,
-    "blockedUntil": 1798214488671,
+    "blockedUntil": 1798218772900,
     "latencyEmaMs": 0,
-    "headerProfileIndex": 3,
-    "lastUpdatedAt": 1798214093951
+    "headerProfileIndex": 2,
+    "lastUpdatedAt": 1798218356065
   },
   "scholarRelay": {
     "state": "open",
@@ -16,9 +16,9 @@
     "consecutiveBlocks": 1,
     "consecutiveSuccesses": 0,
     "consecutiveTransientErrors": 0,
-    "blockedUntil": 1798214642542,
-    "latencyEmaMs": 2752,
+    "blockedUntil": 1798218573679,
+    "latencyEmaMs": 2319,
     "headerProfileIndex": 1,
-    "lastUpdatedAt": 1798214441754
+    "lastUpdatedAt": 1798218383174
   }
 }

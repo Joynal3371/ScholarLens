@@ -386,15 +386,64 @@ export async function generateResearcherPdfReport(params: {
   coAuthors: CoAuthorSummary[];
   countries: CountryCollaboration[];
   journals: JournalSummary[];
+  departmentFaculty?: Array<{
+    name: string;
+    scholarUserId?: string;
+    publicationCount: number;
+    totalCitations: number;
+    q1Count?: number;
+    hIndex?: number;
+    homeCountry?: string;
+    avatarUrl?: string;
+  }>;
 }): Promise<void> {
-  const { profile, stats, universities, coAuthors, countries, journals } =
-    params;
+  const {
+    profile,
+    stats,
+    universities,
+    coAuthors,
+    countries,
+    journals,
+    departmentFaculty,
+  } = params;
   const isDepartmentReport = String(profile.id || '').startsWith('dept-');
+  const directDeptAuthors: CoAuthorSummary[] =
+    isDepartmentReport && Array.isArray(departmentFaculty)
+      ? [...departmentFaculty]
+          .filter((f) => f.publicationCount > 0 || f.totalCitations > 0)
+          .sort(
+            (a, b) =>
+              b.publicationCount - a.publicationCount ||
+              b.totalCitations - a.totalCitations ||
+              (b.hIndex || 0) - (a.hIndex || 0)
+          )
+          .map((f) => ({
+            name: f.name,
+            universityId: '',
+            universityName: '',
+            city: '',
+            country: f.homeCountry || '',
+            countryCode: '',
+            paperCount: f.publicationCount,
+            totalCitations: f.totalCitations,
+            q1Papers: f.q1Count || 0,
+            firstYear: 0,
+            latestYear: 0,
+            papers: [],
+            scholarUserId: f.scholarUserId,
+            avatarUrl: f.avatarUrl,
+            isDepartmentFaculty: true,
+          }))
+      : [];
   const deptOnlyAuthors = isDepartmentReport
     ? coAuthors.filter((a) => a.isDepartmentFaculty)
     : coAuthors;
   const reportAuthors =
-    deptOnlyAuthors.length > 0 ? deptOnlyAuthors : coAuthors;
+    directDeptAuthors.length > 0
+      ? directDeptAuthors
+      : deptOnlyAuthors.length > 0
+      ? deptOnlyAuthors
+      : coAuthors;
 
   const avatarPngUrl = await loadCircularAvatarPngDataUrl(profile);
 

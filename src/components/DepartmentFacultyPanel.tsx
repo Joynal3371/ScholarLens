@@ -37,6 +37,63 @@ interface DepartmentFacultyPanelProps {
   onRequireSignIn?: () => void;
 }
 
+function normalizeRoleComparison(val: string): string {
+  return String(val || '')
+    .toLowerCase()
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\bdept\.?\s+of\b/g, 'department of')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanAffiliationSpacing(val: string): string {
+  return String(val || '')
+    .replace(/,\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatFacultyRoleSubtitle(
+  designation?: string,
+  affiliation?: string,
+  fallbackId?: string
+): string {
+  const desig = String(designation || '').trim();
+  const aff = cleanAffiliationSpacing(affiliation || '');
+  if (!desig && !aff) return fallbackId || '';
+  if (!desig) return aff;
+  if (!aff) return desig;
+
+  const normDesig = normalizeRoleComparison(desig);
+  const normAff = normalizeRoleComparison(aff);
+
+  if (!normAff || normAff === normDesig) {
+    return desig;
+  }
+
+  // Affiliation already begins with the exact same designation (e.g. "Associate Professor, EEE, ...")
+  if (normAff.startsWith(`${normDesig} `)) {
+    return aff;
+  }
+
+  // Handle parenthetical qualifiers on designation (e.g. "Lecturer (On Leave)" vs "Lecturer, University...")
+  const baseDesig = desig.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const normBaseDesig = normalizeRoleComparison(baseDesig);
+  if (normBaseDesig && normBaseDesig !== normDesig) {
+    if (normAff === normBaseDesig) return desig;
+    if (normAff.startsWith(`${normBaseDesig} `)) {
+      const escapedBase = baseDesig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const stripped = aff
+        .replace(new RegExp(`^${escapedBase}(?:\\s+(?:of|at|in)\\b)?[\\s,;:|\\u2013\\u2014-]*`, 'i'), '')
+        .trim();
+      return stripped ? `${desig} · ${stripped}` : desig;
+    }
+  }
+
+  return `${desig} · ${aff}`;
+}
+
 export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
   dashboard,
   onDepartmentUpdated,
@@ -435,9 +492,11 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                           {fac.name}
                         </button>
                         <div className="text-[11px] text-slate-500 truncate max-w-[300px]">
-                          {[fac.designation, fac.affiliation]
-                            .filter(Boolean)
-                            .join(' · ') || fac.scholarUserId}
+                          {formatFacultyRoleSubtitle(
+                            fac.designation,
+                            fac.affiliation,
+                            fac.scholarUserId
+                          )}
                         </div>
                       </div>
                     </div>

@@ -859,3 +859,77 @@ test('isSameResearcherName and aggregateDepartmentResearcherProfiles keep M. M. 
     'Most recent publication affiliation (2025 ULAB) should beat older 2024/2019 DTU affiliation'
   );
 });
+
+test('aggregateDepartmentResearcherProfiles does not bind bare initial co-author aliases to faculty IDs or taint distinct full names', () => {
+  const dept: DepartmentSummary = {
+    departmentId: 'dept_example_uni_ee',
+    ownerUid: 'owner-uid',
+    ownerName: 'Owner Name',
+    universityName: 'Example University',
+    departmentName: 'Electrical Engineering',
+    city: 'City',
+    country: 'Country',
+    facultyCount: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const facAlice = makeFacultyProfile('facAlice', 'Alice Marie Johnson', 10, 1, [
+    {
+      id: 'p1',
+      title: 'Shared Control Systems Architecture',
+      year: 2025,
+      citations: 10,
+      venue: 'Control Journal',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      openAccess: true,
+      coAuthors: [
+        {
+          name: 'A Johnson',
+          universityId: 'unlisted',
+          universityName: '',
+          city: '',
+          country: '',
+          countryCode: 'UN',
+          continent: 'North America',
+          lat: 0,
+          lng: 0,
+          isHomeInstitution: false,
+        },
+        {
+          name: 'Arthur Johnson',
+          universityId: 'unlisted',
+          universityName: '',
+          city: '',
+          country: '',
+          countryCode: 'UN',
+          continent: 'North America',
+          lat: 0,
+          lng: 0,
+          isHomeInstitution: false,
+        },
+      ],
+    },
+  ]);
+
+  const dashboard = aggregateDepartmentResearcherProfiles(
+    dept,
+    [
+      {
+        record: { scholarUserId: 'facAlice', departmentId: dept.departmentId, name: 'Alice Marie Johnson' },
+        profile: facAlice,
+        syncedAt: '2026-01-02T00:00:00.000Z',
+      },
+    ],
+    null
+  );
+
+  const pub = dashboard.aggregatedProfile.publications[0];
+  const bare = pub.coAuthors?.find((ca) => ca.name === 'A Johnson');
+  const arthur = pub.coAuthors?.find((ca) => ca.name === 'Arthur Johnson');
+  assert.notEqual(bare?.scholarUserId, 'facAlice', 'Bare initial alias must not auto-bind to faculty scholarUserId');
+  assert.notEqual(arthur?.scholarUserId, 'facAlice', 'Distinct full name must not inherit faculty scholarUserId');
+});
+

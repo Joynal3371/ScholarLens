@@ -286,19 +286,41 @@ function hasValidInstitutionName(uniName?: string, uniId?: string): boolean {
   return true;
 }
 
+function isBareInitialName(rawName?: string): boolean {
+  const words = String(rawName || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\s-]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.length === 2 && words[0].length === 1;
+}
+
 function mergeCoAuthors(
   existing: CoAuthorAffiliation[],
   incoming: CoAuthorAffiliation[]
 ): CoAuthorAffiliation[] {
   const merged: CoAuthorAffiliation[] = [...existing];
   for (const cand of incoming) {
-    const dupIdx = merged.findIndex(
-      (m) =>
-        (cand.scholarUserId &&
-          m.scholarUserId &&
-          cand.scholarUserId.toLowerCase() === m.scholarUserId.toLowerCase()) ||
-        isSameResearcherName(m.name, cand.name)
-    );
+    const dupIdx = merged.findIndex((m) => {
+      if (
+        cand.scholarUserId &&
+        m.scholarUserId &&
+        cand.scholarUserId.toLowerCase() === m.scholarUserId.toLowerCase()
+      ) {
+        return true;
+      }
+      if (!isSameResearcherName(m.name, cand.name)) {
+        return false;
+      }
+      // Never let a bare initial alias (e.g. "K Ahmed") carrying an ID merge into
+      // or contaminate a distinct full name (e.g. "Kamran Ahmed") lacking that ID.
+      const mBare = isBareInitialName(m.name);
+      const cBare = isBareInitialName(cand.name);
+      if (mBare !== cBare && Boolean(m.scholarUserId) !== Boolean(cand.scholarUserId)) {
+        return false;
+      }
+      return true;
+    });
     if (dupIdx === -1) {
       merged.push(cand);
     } else {
@@ -553,10 +575,11 @@ export function aggregateDepartmentResearcherProfiles(
       if (byId) return byId;
     }
     const cleanName = String(name || '').trim();
-    if (!cleanName) return undefined;
-    return deptFacultyLookup.find(
+    if (!cleanName || isBareInitialName(cleanName)) return undefined;
+    const matches = deptFacultyLookup.filter(
       (f) => f.name && isSameResearcherName(f.name, cleanName)
     );
+    return matches.length === 1 ? matches[0] : undefined;
   };
 
   for (const entry of facultyEntries) {

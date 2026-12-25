@@ -6196,8 +6196,48 @@ export async function buildLiveResearcherProfile(
       scholarUserId?: string;
     }
   >();
+  const knownAbbrevEntryMap = new Map<
+    string,
+    {
+      mapped?: Omit<CoAuthorAffiliation, 'name' | 'isHomeInstitution'>;
+      orcid?: string;
+      scholarUserId?: string;
+    }
+  >();
   const knownAbbrevOwnerMap = new Map<string, string>();
   const ambiguousKnownAbbrev = new Set<string>();
+
+  function resolveKnownCoAuthorStrict(rawName: string): {
+    mapped?: Omit<CoAuthorAffiliation, 'name' | 'isHomeInstitution'>;
+    orcid?: string;
+    scholarUserId?: string;
+  } | undefined {
+    const clean = String(rawName || '').trim();
+    if (!clean) return undefined;
+    const lower = clean.toLowerCase();
+    const exact = knownCoAuthorByName.get(lower);
+    if (exact) return exact;
+
+    const words = foldLatinExtendedAccents(lower)
+      .replace(/[^\p{L}\s-]/gu, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    // Only allow first-initial + surname fallback when the raw author actually has a single-letter first initial
+    // (never let "MM Rahman" or "Kamran Ahmed" collide with "Md. Fayzur Rahman" or "Khawza Iftekhar Uddin Ahmed").
+    if (words.length === 2 && words[0].length === 1) {
+      const abbrev = `${words[0][0]} ${words[1]}`;
+      if (ambiguousKnownAbbrev.has(abbrev)) return undefined;
+      const ownerName = knownAbbrevOwnerMap.get(abbrev);
+      const entry = knownAbbrevEntryMap.get(abbrev);
+      if (ownerName && entry && isSameResearcherName(clean, ownerName)) {
+        if (isStrictSameResearcherForAvatar(clean, ownerName)) {
+          return entry;
+        }
+        return entry.mapped ? { mapped: entry.mapped } : undefined;
+      }
+    }
+    return undefined;
+  }
 
   function indexKnownCoAuthorProfile(
     fullName: string,
@@ -6233,10 +6273,10 @@ export async function buildLiveResearcherProfile(
       const existingOwner = knownAbbrevOwnerMap.get(abbrev);
       if (existingOwner && existingOwner !== lower) {
         ambiguousKnownAbbrev.add(abbrev);
-        knownCoAuthorByName.delete(abbrev);
+        knownAbbrevEntryMap.delete(abbrev);
       } else if (!ambiguousKnownAbbrev.has(abbrev)) {
         knownAbbrevOwnerMap.set(abbrev, lower);
-        knownCoAuthorByName.set(abbrev, entry);
+        knownAbbrevEntryMap.set(abbrev, entry);
       }
     }
   }
@@ -6662,15 +6702,7 @@ export async function buildLiveResearcherProfile(
       if (seenCoAuthorNames.has(lower)) continue;
       seenCoAuthorNames.add(lower);
 
-      const words = foldLatinExtendedAccents(lower)
-        .replace(/[^\p{L}\s-]/gu, ' ')
-        .split(/\s+/)
-        .filter(Boolean);
-      const abbrevLookup =
-        words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : '';
-      const knownEntry =
-        knownCoAuthorByName.get(lower) ||
-        (abbrevLookup ? knownCoAuthorByName.get(abbrevLookup) : undefined);
+      const knownEntry = resolveKnownCoAuthorStrict(rawAuth);
 
       const matchedInst = matchAuthorToSidebar(rawAuth) || knownEntry?.mapped;
       const colMeta = lookupColleagueAvatarMeta(
@@ -7282,15 +7314,7 @@ export async function buildLiveResearcherProfile(
             if (seenCrNames.has(lower)) continue;
             seenCrNames.add(lower);
 
-            const words = foldLatinExtendedAccents(lower)
-              .replace(/[^\p{L}\s-]/gu, ' ')
-              .split(/\s+/)
-              .filter(Boolean);
-            const abbrev =
-              words.length >= 2 ? `${words[0][0]} ${words[words.length - 1]}` : '';
-            const knownEntry =
-              knownCoAuthorByName.get(lower) ||
-              (abbrev ? knownCoAuthorByName.get(abbrev) : undefined);
+            const knownEntry = resolveKnownCoAuthorStrict(crAuth.name);
 
             let matchedInst = matchAuthorToSidebar(crAuth.name) || knownEntry?.mapped;
             if (!matchedInst && crAuth.affiliations.length > 0) {
@@ -7677,11 +7701,16 @@ export async function buildLiveResearcherProfile(
       for (const pub of normalizedPublications) {
         for (const ca of pub.coAuthors || []) {
           if (ca.scholarUserId) continue;
-          const matchUser = registeredList.find(
+          const words = foldLatinExtendedAccents(String(ca.name || '').toLowerCase())
+            .replace(/[^\p{L}\s-]/gu, ' ')
+            .split(/\s+/)
+            .filter(Boolean);
+          if (words.length === 2 && words[0].length === 1) continue;
+          const matches = registeredList.filter(
             (ru) => ru.scholarUserId && isSameResearcherName(ca.name, ru.name)
           );
-          if (matchUser?.scholarUserId) {
-            ca.scholarUserId = matchUser.scholarUserId;
+          if (matches.length === 1 && matches[0].scholarUserId) {
+            ca.scholarUserId = matches[0].scholarUserId;
           }
         }
       }
