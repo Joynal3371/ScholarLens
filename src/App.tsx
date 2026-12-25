@@ -1544,7 +1544,10 @@ export default function App() {
   return (
     <div
       className={`min-h-screen flex flex-col bg-transparent text-[#0B1120] pb-24 ${
-        activePage === 'directories' || activePage === 'map'
+        activePage === 'directories' ||
+        activePage === 'map' ||
+        activePage === 'publications' ||
+        activePage === 'charts'
           ? 'lg:h-screen lg:overflow-hidden lg:pb-16'
           : 'lg:pb-24'
       }`}
@@ -1708,14 +1711,20 @@ export default function App() {
       {/* Main Centered Multi-Page Workspace */}
       <div
         className={`flex-1 w-[94%] sm:w-[90%] md:w-[84%] max-w-[1380px] mx-auto ${
-          activePage === 'directories' || activePage === 'map'
+          activePage === 'directories' ||
+          activePage === 'map' ||
+          activePage === 'publications' ||
+          activePage === 'charts'
             ? 'py-3 sm:py-4 lg:flex lg:flex-col lg:min-h-0 lg:overflow-hidden'
             : 'py-6 sm:py-8'
         }`}
       >
         <main
           className={`relative w-full ${
-            activePage === 'directories' || activePage === 'map'
+            activePage === 'directories' ||
+            activePage === 'map' ||
+            activePage === 'publications' ||
+            activePage === 'charts'
               ? 'lg:flex-1 lg:min-h-0 lg:flex lg:flex-col gap-3.5'
               : activePage === 'departments' || isOnHomeSearch
                 ? ''
@@ -2267,7 +2276,7 @@ export default function App() {
             <div
               className={
                 !isAnalyzing && activePage === 'charts'
-                  ? 'block'
+                  ? 'lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1 pb-2'
                   : 'fixed -left-[9999px] -top-[9999px] pointer-events-none opacity-0 select-none'
               }
             >
@@ -2311,18 +2320,20 @@ export default function App() {
 
           {/* PAGE 4: PUBLICATIONS EXPLORER */}
           {!isAnalyzing && activeProfile && stats && activePage === 'publications' && (
-            <PublicationsExplorer
-              allPublications={activeProfile.publications}
-              filteredPublications={filteredPublications}
-              filter={filter}
-              onChangeFilter={setFilter}
-              universities={universities}
-              coAuthors={coAuthors}
-              countries={countries}
-              isDepartment={Boolean(activeDepartment)}
-              onInspectUniversityOnGlobe={handleInspectUniversityOnGlobe}
-              onSelectResearcher={handleOpenResearcherProfile}
-            />
+            <div className="lg:flex-1 lg:min-h-0 lg:flex lg:flex-col">
+              <PublicationsExplorer
+                allPublications={activeProfile.publications}
+                filteredPublications={filteredPublications}
+                filter={filter}
+                onChangeFilter={setFilter}
+                universities={universities}
+                coAuthors={coAuthors}
+                countries={countries}
+                isDepartment={Boolean(activeDepartment)}
+                onInspectUniversityOnGlobe={handleInspectUniversityOnGlobe}
+                onSelectResearcher={handleOpenResearcherProfile}
+              />
+            </div>
           )}
 
           {/* PAGE 5: COLLABORATION DIRECTORIES */}

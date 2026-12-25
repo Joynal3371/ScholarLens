@@ -9,6 +9,7 @@ import {
   ResearcherProfile,
   getPublicationPortfolioCategory,
   isSameResearcherName,
+  isCompactInitialNameMatch,
 } from './scholarAnalytics';
 
 export interface DepartmentFacultyRecord {
@@ -295,12 +296,42 @@ function isBareInitialName(rawName?: string): boolean {
   return words.length === 2 && words[0].length === 1;
 }
 
+function isSameAuthorOnPaper(nameA: string, nameB: string): boolean {
+  return (
+    isSameResearcherName(nameA, nameB) || isCompactInitialNameMatch(nameA, nameB)
+  );
+}
+
+function nameCompletenessScore(rawName: string): number {
+  const tokens = String(rawName || '')
+    .replace(/[^a-zA-Z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const fullWords = tokens.filter((t) => t.length >= 3).length;
+  return fullWords * 100 + String(rawName || '').trim().length;
+}
+
+function hasCompactInitialAbbreviation(authors: CoAuthorAffiliation[]): boolean {
+  return authors.some((a) => {
+    if (a.isDepartmentFaculty) return false;
+    const words = String(a.name || '')
+      .replace(/[^a-zA-Z\s]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    return words.length === 2 && words[0].length <= 3 && words[0] === words[0].toUpperCase();
+  });
+}
+
 function mergeCoAuthors(
   existing: CoAuthorAffiliation[],
-  incoming: CoAuthorAffiliation[]
+  incoming: CoAuthorAffiliation[],
+  options?: { allowAppendNew?: boolean }
 ): CoAuthorAffiliation[] {
-  const merged: CoAuthorAffiliation[] = [...existing];
-  for (const cand of incoming) {
+  const allowAppendNew = options?.allowAppendNew !== false;
+  const merged: CoAuthorAffiliation[] = [];
+
+  // First pass: deduplicate existing entries while keeping exact original order
+  for (const cand of existing) {
     const dupIdx = merged.findIndex((m) => {
       if (
         cand.scholarUserId &&
@@ -309,11 +340,9 @@ function mergeCoAuthors(
       ) {
         return true;
       }
-      if (!isSameResearcherName(m.name, cand.name)) {
+      if (!isSameAuthorOnPaper(m.name, cand.name)) {
         return false;
       }
-      // Never let a bare initial alias (e.g. "K Ahmed") carrying an ID merge into
-      // or contaminate a distinct full name (e.g. "Kamran Ahmed") lacking that ID.
       const mBare = isBareInitialName(m.name);
       const cBare = isBareInitialName(cand.name);
       if (mBare !== cBare && Boolean(m.scholarUserId) !== Boolean(cand.scholarUserId)) {
@@ -327,11 +356,70 @@ function mergeCoAuthors(
       const cur = merged[dupIdx];
       const curHasValidUni = hasValidInstitutionName(cur.universityName, cur.universityId);
       const candHasValidUni = hasValidInstitutionName(cand.universityName, cand.universityId);
+      const preferCandName = nameCompletenessScore(cand.name) > nameCompletenessScore(cur.name);
+      const preferCandUni = !curHasValidUni && candHasValidUni;
+      merged[dupIdx] = {
+        ...cur,
+        ...(preferCandName ? { name: cand.name } : {}),
+        ...(preferCandUni
+          ? {
+              universityId: cand.universityId,
+              universityName: cand.universityName,
+              city: cand.city,
+              country: cand.country,
+              countryCode: cand.countryCode,
+              continent: cand.continent,
+              lat: cand.lat,
+              lng: cand.lng,
+              isHomeInstitution: Boolean(cand.isHomeInstitution),
+            }
+          : {}),
+        isDepartmentFaculty: Boolean(
+          cur.isDepartmentFaculty || cand.isDepartmentFaculty
+        ),
+        scholarUserId: cur.scholarUserId || cand.scholarUserId,
+        orcid: cur.orcid || cand.orcid,
+        avatarUrl: cur.avatarUrl || cand.avatarUrl,
+      };
+    }
+  }
+
+  for (const cand of incoming) {
+    const dupIdx = merged.findIndex((m) => {
+      if (
+        cand.scholarUserId &&
+        m.scholarUserId &&
+        cand.scholarUserId.toLowerCase() === m.scholarUserId.toLowerCase()
+      ) {
+        return true;
+      }
+      if (!isSameAuthorOnPaper(m.name, cand.name)) {
+        return false;
+      }
+      // Never let a bare initial alias (e.g. "K Ahmed") carrying an ID merge into
+      // or contaminate a distinct full name (e.g. "Kamran Ahmed") lacking that ID.
+      const mBare = isBareInitialName(m.name);
+      const cBare = isBareInitialName(cand.name);
+      if (mBare !== cBare && Boolean(m.scholarUserId) !== Boolean(cand.scholarUserId)) {
+        return false;
+      }
+      return true;
+    });
+    if (dupIdx === -1) {
+      if (allowAppendNew || cand.isDepartmentFaculty) {
+        merged.push(cand);
+      }
+    } else {
+      const cur = merged[dupIdx];
+      const curHasValidUni = hasValidInstitutionName(cur.universityName, cur.universityId);
+      const candHasValidUni = hasValidInstitutionName(cand.universityName, cand.universityId);
+      const preferCandName = nameCompletenessScore(cand.name) > nameCompletenessScore(cur.name);
       // Preserve whichever record already carries the paper's real historical institution;
       // only replace missing/unlisted affiliation metadata.
       const preferCandUni = !curHasValidUni && candHasValidUni;
       merged[dupIdx] = {
         ...cur,
+        ...(preferCandName ? { name: cand.name } : {}),
         ...(preferCandUni
           ? {
               universityId: cand.universityId,
@@ -355,6 +443,107 @@ function mergeCoAuthors(
     }
   }
   return merged;
+}
+
+function getPublicationAuthorOrderScore(pub: Publication): number {
+  let score = 0;
+  if (typeof pub.authorPosition === 'number' && pub.authorPosition >= 0) score += 1000;
+  if (pub.doi) score += 500;
+  if (!hasTrailingTruncation(pub.title)) score += 300;
+  if (pub.authorshipRole === 'First Author') score += 200;
+  const list = pub.coAuthors || [];
+  if (list.length > 0 && !hasCompactInitialAbbreviation(list)) score += 150;
+  score += Math.min(list.length, 40) * 5;
+  return score;
+}
+
+function insertFacultyAuthorInOrder(
+  externalCoAuthors: CoAuthorAffiliation[],
+  facultyAuthor: CoAuthorAffiliation,
+  pub: Publication,
+  referenceOrder?: string[]
+): CoAuthorAffiliation[] {
+  const dedupedExternal = mergeCoAuthors(externalCoAuthors, []);
+  const existingIdx = dedupedExternal.findIndex(
+    (ca) =>
+      (facultyAuthor.scholarUserId &&
+        ca.scholarUserId &&
+        ca.scholarUserId.toLowerCase() === facultyAuthor.scholarUserId.toLowerCase()) ||
+      isSameAuthorOnPaper(ca.name, facultyAuthor.name)
+  );
+  if (existingIdx !== -1) {
+    const mergedList = [...dedupedExternal];
+    const cur = mergedList[existingIdx];
+    const curHasValidUni = hasValidInstitutionName(cur.universityName, cur.universityId);
+    const facHasValidUni = hasValidInstitutionName(
+      facultyAuthor.universityName,
+      facultyAuthor.universityId
+    );
+    mergedList[existingIdx] = {
+      ...cur,
+      ...(facHasValidUni && !curHasValidUni
+        ? {
+            universityId: facultyAuthor.universityId,
+            universityName: facultyAuthor.universityName,
+            city: facultyAuthor.city,
+            country: facultyAuthor.country,
+            countryCode: facultyAuthor.countryCode,
+            continent: facultyAuthor.continent,
+            lat: facultyAuthor.lat,
+            lng: facultyAuthor.lng,
+            isHomeInstitution: Boolean(facultyAuthor.isHomeInstitution),
+          }
+        : {}),
+      name:
+        nameCompletenessScore(facultyAuthor.name) >= nameCompletenessScore(cur.name)
+          ? facultyAuthor.name
+          : cur.name,
+      isDepartmentFaculty: true,
+      scholarUserId: facultyAuthor.scholarUserId || cur.scholarUserId,
+      orcid: facultyAuthor.orcid || cur.orcid,
+      avatarUrl: facultyAuthor.avatarUrl || cur.avatarUrl,
+    };
+    return reorderByReferenceList(mergedList, referenceOrder);
+  }
+
+  // If a reference full author sequence exists for this exact paper, honor it verbatim.
+  if (referenceOrder && referenceOrder.length > 0) {
+    const combined = [...dedupedExternal, facultyAuthor];
+    return reorderByReferenceList(combined, referenceOrder);
+  }
+
+  // If exact 0-based authorPosition is recorded from OpenAlex/Crossref/Scholar, place precisely.
+  if (typeof pub.authorPosition === 'number' && pub.authorPosition >= 0) {
+    const idx = Math.min(pub.authorPosition, dedupedExternal.length);
+    return [
+      ...dedupedExternal.slice(0, idx),
+      facultyAuthor,
+      ...dedupedExternal.slice(idx),
+    ];
+  }
+
+  // Legacy fallback (no authorPosition yet): place First Author at index 0, never bump Co-Author ahead of First Author.
+  if (pub.authorshipRole === 'First Author') {
+    return [facultyAuthor, ...dedupedExternal];
+  }
+  return [...dedupedExternal, facultyAuthor];
+}
+
+function reorderByReferenceList(
+  authors: CoAuthorAffiliation[],
+  referenceOrder?: string[]
+): CoAuthorAffiliation[] {
+  if (!referenceOrder || referenceOrder.length === 0) return authors;
+  const getRank = (author: CoAuthorAffiliation): number => {
+    const idx = referenceOrder.findIndex((refName) =>
+      isSameAuthorOnPaper(author.name, refName)
+    );
+    return idx === -1 ? Number.MAX_SAFE_INTEGER : idx;
+  };
+  return authors
+    .map((author, origIdx) => ({ author, origIdx, rank: getRank(author) }))
+    .sort((a, b) => a.rank - b.rank || a.origIdx - b.origIdx)
+    .map((item) => item.author);
 }
 
 function mergePublicationRecords(
@@ -402,6 +591,16 @@ function mergePublicationRecords(
       ? primary.year
       : secondary.year;
 
+  const priOrderScore = getPublicationAuthorOrderScore(primary);
+  const secOrderScore = getPublicationAuthorOrderScore(secondary);
+  const orderBase = priOrderScore >= secOrderScore ? primary : secondary;
+  const orderOther = priOrderScore >= secOrderScore ? secondary : primary;
+  const otherIsTruncatedOrAbbrev =
+    hasTrailingTruncation(orderOther.title) ||
+    (!orderOther.doi && Boolean(orderBase.doi)) ||
+    hasCompactInitialAbbreviation(orderOther.coAuthors || []);
+  const allowAppendFromOther = !otherIsTruncatedOrAbbrev;
+
   const merged: Publication = {
     ...primary,
     title: bestTitle,
@@ -416,7 +615,10 @@ function mergePublicationRecords(
       primary.impactFactor !== undefined && secondary.impactFactor !== undefined
         ? Math.max(primary.impactFactor, secondary.impactFactor)
         : primary.impactFactor ?? secondary.impactFactor,
-    coAuthors: mergeCoAuthors(primary.coAuthors || [], secondary.coAuthors || []),
+    authorPosition: orderBase.authorPosition ?? orderOther.authorPosition,
+    coAuthors: mergeCoAuthors(orderBase.coAuthors || [], orderOther.coAuthors || [], {
+      allowAppendNew: allowAppendFromOther,
+    }),
   };
 
   return { merged, duplicateCitationsRemoved };
@@ -425,12 +627,100 @@ function mergePublicationRecords(
 export function aggregateDepartmentResearcherProfiles(
   department: DepartmentSummary,
   facultyEntries: FacultyProfileWithMeta[],
-  viewerUid?: string | null
+  viewerUid?: string | null,
+  referenceProfiles?: Array<Pick<ResearcherProfile, 'name' | 'publications'>>,
+  authorOrderByDoi?: Map<string, string[]>
 ): DepartmentDashboardPayload {
   const facultyAnalytics: DepartmentFacultyAnalytics[] = [];
   const dedupedPublications: Publication[] = [];
   const doiIndex = new Map<string, number>();
   const titleIndex = new Map<string, number[]>();
+
+  // Build authoritative reference author sequences from First Author / complete papers
+  // across the department and any optional cached researcher profiles so every paper
+  // restores its true published author order even if an individual copy omitted authorPosition.
+  const referenceOrderByDoi = new Map<string, string[]>();
+  const referenceOrderByTitle = new Map<string, string[]>();
+  const referenceOrderScoreByDoi = new Map<string, number>();
+  const referenceOrderScoreByTitle = new Map<string, number>();
+
+  // Highest priority: authoritative published author sequences resolved directly from OpenAlex/Crossref by DOI.
+  if (authorOrderByDoi && authorOrderByDoi.size > 0) {
+    for (const [rawDoi, names] of authorOrderByDoi.entries()) {
+      const doiKey = normalizeDoiKey(rawDoi);
+      if (doiKey && Array.isArray(names) && names.length >= 1) {
+        referenceOrderByDoi.set(doiKey, names);
+        referenceOrderScoreByDoi.set(doiKey, 1_000_000);
+      }
+    }
+  }
+
+  const registerReferenceOrder = (
+    ownerName: string | undefined,
+    pub: Publication
+  ) => {
+    const cleanOwner = String(ownerName || '').trim();
+    const rawList = (pub.coAuthors || [])
+      .map((ca) => String(ca.name || '').trim())
+      .filter(Boolean);
+    if (rawList.length === 0 && !cleanOwner) return;
+
+    let fullOrder: string[] | null = null;
+    if (cleanOwner) {
+      const ownerIdx = rawList.findIndex((nm) => isSameAuthorOnPaper(nm, cleanOwner));
+      if (ownerIdx !== -1) {
+        fullOrder = rawList;
+      } else if (typeof pub.authorPosition === 'number' && pub.authorPosition >= 0) {
+        const clamped = Math.min(pub.authorPosition, rawList.length);
+        fullOrder = [...rawList.slice(0, clamped), cleanOwner, ...rawList.slice(clamped)];
+      } else if (pub.authorshipRole === 'First Author') {
+        fullOrder = [cleanOwner, ...rawList];
+      }
+    } else if (rawList.length >= 2) {
+      fullOrder = rawList;
+    }
+    if (!fullOrder || fullOrder.length < 2) return;
+
+    // Deduplicate same-author dual-affiliation repeats in reference sequence while keeping first position
+    const dedupedOrder: string[] = [];
+    for (const nm of fullOrder) {
+      if (!dedupedOrder.some((ex) => isSameAuthorOnPaper(ex, nm))) {
+        dedupedOrder.push(nm);
+      }
+    }
+
+    const score =
+      getPublicationAuthorOrderScore(pub) +
+      (pub.authorshipRole === 'First Author' ? 400 : 0) +
+      (typeof pub.authorPosition === 'number' && pub.authorPosition >= 0 ? 500 : 0);
+
+    const doiKey = normalizeDoiKey(pub.doi);
+    if (doiKey && score > (referenceOrderScoreByDoi.get(doiKey) ?? -1)) {
+      referenceOrderScoreByDoi.set(doiKey, score);
+      referenceOrderByDoi.set(doiKey, dedupedOrder);
+    }
+    const tKey = normalizeTitleKey(pub.title);
+    if (tKey && score > (referenceOrderScoreByTitle.get(tKey) ?? -1)) {
+      referenceOrderScoreByTitle.set(tKey, score);
+      referenceOrderByTitle.set(tKey, dedupedOrder);
+    }
+  };
+
+  for (const fe of facultyEntries) {
+    if (!fe.profile) continue;
+    const ownerName = fe.profile.name || fe.record.name;
+    for (const p of fe.profile.publications || []) {
+      registerReferenceOrder(ownerName, p);
+    }
+  }
+  if (referenceProfiles && referenceProfiles.length > 0) {
+    for (const rp of referenceProfiles) {
+      if (!rp?.publications) continue;
+      for (const p of rp.publications) {
+        registerReferenceOrder(rp.name, p);
+      }
+    }
+  }
 
   let combinedPublicationsRaw = 0;
   let sharedDuplicateCitationsRemoved = 0;
@@ -718,6 +1008,14 @@ export function aggregateDepartmentResearcherProfiles(
           : {}),
       };
 
+      const refOrder =
+        (normalizeDoiKey(pub.doi)
+          ? referenceOrderByDoi.get(normalizeDoiKey(pub.doi))
+          : undefined) ||
+        (normalizeTitleKey(pub.title)
+          ? referenceOrderByTitle.get(normalizeTitleKey(pub.title))
+          : undefined);
+
       const pubWithFacultyAuthor: Publication = {
         ...pub,
         ...(pub.authorAffiliation
@@ -731,9 +1029,11 @@ export function aggregateDepartmentResearcherProfiles(
               },
             }
           : {}),
-        coAuthors: mergeCoAuthors(
-          [paperFacultyAuthorEntry],
-          normalizedExternalCoAuthors
+        coAuthors: insertFacultyAuthorInOrder(
+          normalizedExternalCoAuthors,
+          paperFacultyAuthorEntry,
+          pub,
+          refOrder
         ),
       };
 
@@ -830,6 +1130,21 @@ export function aggregateDepartmentResearcherProfiles(
       lastSyncedAt: entry.syncedAt,
       syncStatus: 'live',
     });
+  }
+
+  for (let i = 0; i < dedupedPublications.length; i++) {
+    const pub = dedupedPublications[i];
+    const doiKey = normalizeDoiKey(pub.doi);
+    const tKey = normalizeTitleKey(pub.title);
+    const refOrder =
+      (doiKey ? referenceOrderByDoi.get(doiKey) : undefined) ||
+      (tKey ? referenceOrderByTitle.get(tKey) : undefined);
+    if (refOrder && refOrder.length > 0 && pub.coAuthors.length > 1) {
+      dedupedPublications[i] = {
+        ...pub,
+        coAuthors: reorderByReferenceList(pub.coAuthors, refOrder),
+      };
+    }
   }
 
   dedupedPublications.sort((a, b) => (b.citations || 0) - (a.citations || 0) || (b.year || 0) - (a.year || 0));

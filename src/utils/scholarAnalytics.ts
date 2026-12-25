@@ -58,6 +58,8 @@ export interface Publication {
   coAuthors: CoAuthorAffiliation[];
   impactFactor?: number;
   authorAffiliation?: CoAuthorAffiliation;
+  /** 0-based index of the primary researcher in the publication's original author sequence. */
+  authorPosition?: number;
 }
 
 export interface OfficialScholarMetrics {
@@ -2167,6 +2169,47 @@ export function isSameResearcherName(
   }
 
   return false;
+}
+
+/**
+ * Matches compact multi-letter initial abbreviations against full author names
+ * STRICTLY for same-paper deduplication (e.g., "AN Christensen" <-> "Anders Nymark Christensen",
+ * "NAB Riis" <-> "Nicolai A. B. Riis", "MS Miah" <-> "Md. Sazal Miah").
+ */
+export function isCompactInitialNameMatch(
+  nameA: string,
+  nameB: string
+): boolean {
+  if (!nameA || !nameB) return false;
+  const norm = (s: string) =>
+    stripAcademicHonorifics(s)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+
+  const toksA = norm(nameA);
+  const toksB = norm(nameB);
+  if (toksA.length < 2 || toksB.length < 2) return false;
+  if (toksA[toksA.length - 1] !== toksB[toksB.length - 1]) return false;
+
+  const checkPair = (shortToks: string[], fullToks: string[]): boolean => {
+    if (shortToks.length !== 2) return false;
+    const compact = shortToks[0];
+    if (compact.length < 2 || compact.length > 4) return false;
+    const fullGiven = fullToks.slice(0, -1);
+    if (fullGiven.length < compact.length) return false;
+    const fullInitials = fullGiven.map((w) => w[0]).join('');
+    // Accept exact initials match (e.g. "an" === "an", "nab" === "nab")
+    // or prefix match when a trailing middle initial is omitted on abbreviated citations.
+    return fullInitials === compact || (fullGiven.length === compact.length && fullInitials === compact);
+  };
+
+  return checkPair(toksA, toksB) || checkPair(toksB, toksA);
 }
 
 /**

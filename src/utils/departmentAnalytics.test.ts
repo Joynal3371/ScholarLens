@@ -933,3 +933,146 @@ test('aggregateDepartmentResearcherProfiles does not bind bare initial co-author
   assert.notEqual(arthur?.scholarUserId, 'facAlice', 'Distinct full name must not inherit faculty scholarUserId');
 });
 
+test('aggregateDepartmentResearcherProfiles preserves exact paper author sequence and collapses compact-initial and dual-affiliation duplicates', () => {
+  const dept: DepartmentSummary = {
+    departmentId: 'dept_example_uni_seq',
+    ownerUid: 'owner-uid',
+    ownerName: 'Owner Name',
+    universityName: 'Example University',
+    departmentName: 'Electrical Engineering',
+    city: 'City',
+    country: 'Country',
+    facultyCount: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const makeCa = (name: string, uni = 'Example University') => ({
+    name,
+    universityId: uni.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    universityName: uni,
+    city: 'City',
+    country: 'Country',
+    countryCode: 'US',
+    continent: 'North America' as const,
+    lat: 0,
+    lng: 0,
+    isHomeInstitution: false,
+  });
+
+  const facBob = makeFacultyProfile('facBob', 'Bob Middle Smith', 200, 5, [
+    {
+      id: 'p-seq-1',
+      title: 'Accurate Author Order Study',
+      year: 2024,
+      citations: 120,
+      venue: 'Energy Journal',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'Co-Author',
+      openAccess: true,
+      doi: '10.1000/order.2024',
+      coAuthors: [
+        makeCa('Lead First Author', 'University A'),
+        makeCa('Second Author', 'University B'),
+        makeCa('Dual Affil Author', 'University C'),
+        makeCa('Dual Affil Author', 'University D'),
+        makeCa('Last Author', 'University E'),
+      ],
+    },
+    {
+      id: 'p-seq-2',
+      title: 'Wind Turbine Blade Inspection Analysis',
+      year: 2023,
+      citations: 80,
+      venue: 'Energies',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      authorPosition: 0,
+      openAccess: true,
+      doi: '10.1000/wind.2023',
+      coAuthors: [
+        makeCa('Anders Nymark Christensen', 'Technical University of Denmark'),
+        makeCa('Nicolai A. B. Riis', 'Technical University of Denmark'),
+      ],
+    },
+    {
+      id: 'p-seq-2-dup',
+      title: 'Wind Turbine Blade Inspection Analysis. Energies 12, 4',
+      year: 2023,
+      citations: 10,
+      venue: 'Energies',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      openAccess: true,
+      coAuthors: [
+        makeCa('AN Christensen', 'Technical University of Denmark'),
+        makeCa('NAB Riis', 'Technical University of Denmark'),
+      ],
+    },
+  ]);
+
+  const referenceLeadProfile = makeFacultyProfile('extLead', 'Lead First Author', 500, 10, [
+    {
+      id: 'ref-1',
+      title: 'Accurate Author Order Study',
+      year: 2024,
+      citations: 120,
+      venue: 'Energy Journal',
+      quartile: 'Q1',
+      type: 'Journal',
+      authorshipRole: 'First Author',
+      authorPosition: 0,
+      openAccess: true,
+      doi: '10.1000/order.2024',
+      coAuthors: [
+        makeCa('Second Author', 'University B'),
+        makeCa('Dual Affil Author', 'University C'),
+        makeCa('Bob Middle Smith', 'Example University'),
+        makeCa('Last Author', 'University E'),
+      ],
+    },
+  ]);
+
+  const dashboard = aggregateDepartmentResearcherProfiles(
+    dept,
+    [
+      {
+        record: { scholarUserId: 'facBob', departmentId: dept.departmentId, name: 'Bob Middle Smith' },
+        profile: facBob,
+        syncedAt: '2026-01-02T00:00:00.000Z',
+      },
+    ],
+    null,
+    [referenceLeadProfile]
+  );
+
+  const orderedPaper = dashboard.aggregatedProfile.publications.find(
+    (p) => p.doi === '10.1000/order.2024'
+  );
+  assert.ok(orderedPaper);
+  assert.deepEqual(
+    orderedPaper.coAuthors.map((c) => c.name),
+    [
+      'Lead First Author',
+      'Second Author',
+      'Dual Affil Author',
+      'Bob Middle Smith',
+      'Last Author',
+    ],
+    'Co-author faculty must remain at their exact paper position and dual affiliations must collapse'
+  );
+
+  const windPaper = dashboard.aggregatedProfile.publications.find(
+    (p) => p.doi === '10.1000/wind.2023'
+  );
+  assert.ok(windPaper);
+  assert.deepEqual(
+    windPaper.coAuthors.map((c) => c.name),
+    ['Bob Middle Smith', 'Anders Nymark Christensen', 'Nicolai A. B. Riis'],
+    'Compact initial duplicates (AN Christensen, NAB Riis) must collapse cleanly without appending duplicates'
+  );
+});
+

@@ -69,6 +69,11 @@ import {
   DailyAnalysisCache,
 } from './src/server/dailyAnalysisCache';
 import {
+  authorOrderResolver,
+  applyAuthorOrderToPublication,
+  normalizeDoiForOrderLookup,
+} from './src/server/authorOrderResolver';
+import {
   AdaptiveRateController,
   AdaptiveRateStateStore,
   DEFAULT_SCHOLAR_DIRECT_PROFILE,
@@ -6397,6 +6402,7 @@ export async function buildLiveResearcherProfile(
     year: number;
     coAuthors: CoAuthorAffiliation[];
     authorAffiliation?: CoAuthorAffiliation;
+    authorPosition?: number;
   }> {
     const year = Number(w.publication_year) || 0;
     const source = w.primary_location?.source;
@@ -6413,7 +6419,7 @@ export async function buildLiveResearcherProfile(
       ? w.authorships
       : [];
     let authorshipRole: AuthorshipRole = 'Co-Author';
-    const selfAuthorship = authorships.find((a: any) => {
+    const selfAuthorshipIdx = authorships.findIndex((a: any) => {
       const aId = String(a.author?.id || '').replace(
         'https://openalex.org/',
         ''
@@ -6424,6 +6430,7 @@ export async function buildLiveResearcherProfile(
         isSameResearcherName(aName, targetName)
       );
     });
+    const selfAuthorship = selfAuthorshipIdx >= 0 ? authorships[selfAuthorshipIdx] : undefined;
     if (selfAuthorship?.author_position === 'first') {
       authorshipRole = 'First Author';
     } else if (
@@ -6685,6 +6692,7 @@ export async function buildLiveResearcherProfile(
       year,
       coAuthors,
       authorAffiliation,
+      ...(selfAuthorshipIdx >= 0 ? { authorPosition: selfAuthorshipIdx } : {}),
     };
   }
 
@@ -6916,6 +6924,9 @@ export async function buildLiveResearcherProfile(
       url: paperUrl,
       coAuthors: oaDetails.coAuthors,
       authorAffiliation: oaDetails.authorAffiliation,
+      ...(typeof oaDetails.authorPosition === 'number'
+        ? { authorPosition: oaDetails.authorPosition }
+        : {}),
       impactFactor:
         quartile !== 'Unranked'
           ? getJournalImpactFactor(
@@ -7266,6 +7277,9 @@ export async function buildLiveResearcherProfile(
           url: paperUrl,
           coAuthors: effectiveCoAuthors,
           authorAffiliation: oaDetails.authorAffiliation,
+          ...(typeof oaDetails.authorPosition === 'number'
+            ? { authorPosition: oaDetails.authorPosition }
+            : {}),
           impactFactor:
             quartile !== 'Unranked'
               ? getJournalImpactFactor(
@@ -7300,7 +7314,14 @@ export async function buildLiveResearcherProfile(
           targetName,
           isSameResearcherName
         );
+        let authorPosition: number | undefined = undefined;
         if (crossref?.authors && crossref.authors.length > 0) {
+          const crSelfIdx = crossref.authors.findIndex((a) =>
+            Boolean(a?.name && isSameResearcherName(a.name, targetName))
+          );
+          if (crSelfIdx >= 0) {
+            authorPosition = crSelfIdx;
+          }
           if (isSameResearcherName(crossref.authors[0].name, targetName)) {
             authorshipRole = 'First Author';
           }
@@ -7369,6 +7390,16 @@ export async function buildLiveResearcherProfile(
             }
           }
         } else {
+          const rawAuthorParts = (gsDetail?.authorsText || gsPub.authorsText || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s && s !== '...');
+          const gsSelfIdx = rawAuthorParts.findIndex((s) =>
+            isSameResearcherName(s, targetName)
+          );
+          if (gsSelfIdx >= 0) {
+            authorPosition = gsSelfIdx;
+          }
           coAuthors = parseScholarCoAuthors(
             gsDetail?.authorsText || gsPub.authorsText
           );
@@ -7433,6 +7464,7 @@ export async function buildLiveResearcherProfile(
           doi: crossref?.doi,
           url: paperUrl,
           coAuthors,
+          ...(typeof authorPosition === 'number' ? { authorPosition } : {}),
           impactFactor:
             quartile !== 'Unranked'
               ? getJournalImpactFactor(
@@ -7503,6 +7535,9 @@ export async function buildLiveResearcherProfile(
           url: sw.url || (sw.doi ? `https://doi.org/${sw.doi}` : undefined),
           coAuthors: Array.isArray(sw.coAuthors) ? sw.coAuthors : (Array.isArray(sw.coAuthorNames) ? sw.coAuthorNames.map((n: string) => ({ name: n, universityName: 'Independent / Unlisted', country: 'Unlisted' })) : []),
           authorAffiliation: sw.authorAffiliation,
+          ...(typeof sw.authorPosition === 'number'
+            ? { authorPosition: sw.authorPosition }
+            : {}),
           impactFactor: typeof sw.impactFactor === 'number' ? sw.impactFactor : getJournalImpactFactor(sVenue, sType, undefined),
         });
       }
@@ -7628,6 +7663,28 @@ export async function buildLiveResearcherProfile(
 
   const normalizedPublications =
     normalizePublicationsVenueConsistency(finalPublications);
+
+  // Ensure every DOI-backed publication carries its authoritative published author sequence and exact authorPosition.
+  try {
+    const doisForOrder = normalizedPublications
+      .map((p) => p.doi || '')
+      .filter(Boolean);
+    if (doisForOrder.length > 0) {
+      const resolvedOrders = await authorOrderResolver.resolveOrdersForDois(doisForOrder);
+      if (resolvedOrders.size > 0) {
+        for (let i = 0; i < normalizedPublications.length; i++) {
+          const p = normalizedPublications[i];
+          const doiKey = normalizeDoiForOrderLookup(p.doi);
+          const order = doiKey ? resolvedOrders.get(doiKey) : undefined;
+          if (order && order.length > 0) {
+            normalizedPublications[i] = applyAuthorOrderToPublication(p, targetName, order);
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-critical author order enrichment fallback
+  }
 
   // Bounded pre-enrichment for top co-authors (capped at 1.8s so response latency stays snappy)
   try {
@@ -11670,10 +11727,44 @@ async function buildLiveDepartmentDashboardPayload(
         for (const r of results) {
           if (r) r.syncedAt = batchSyncedAt;
         }
+        const referenceProfiles = dailyAnalysisCache
+          .listFreshProfiles()
+          .map((entry) => entry.profile)
+          .filter(Boolean);
+        // Resolve authoritative published author sequences for ALL DOI-backed papers across the entire department
+        // (persisted in authorOrderCache.json so each DOI worldwide is fetched at most once).
+        const deptDois = new Set<string>();
+        for (const r of results) {
+          for (const p of r?.profile?.publications || []) {
+            if (p.doi) deptDois.add(p.doi);
+          }
+        }
+        const resolvedDeptAuthorOrders =
+          deptDois.size > 0
+            ? await authorOrderResolver.resolveOrdersForDois([...deptDois], {
+                allowCrossrefFallback: true,
+              })
+            : new Map<string, string[]>();
+        // Stamp resolved authorPosition back onto cached faculty publications so single-profile views benefit too.
+        for (const r of results) {
+          const prof = r?.profile;
+          if (!prof || !Array.isArray(prof.publications)) continue;
+          const ownerName = prof.name || r.record.name;
+          for (let i = 0; i < prof.publications.length; i++) {
+            const p = prof.publications[i];
+            const dk = normalizeDoiForOrderLookup(p.doi);
+            const ord = dk ? resolvedDeptAuthorOrders.get(dk) : undefined;
+            if (ord && ord.length > 0) {
+              prof.publications[i] = applyAuthorOrderToPublication(p, ownerName, ord);
+            }
+          }
+        }
         const aggregated = aggregateDepartmentResearcherProfiles(
           department,
           results,
-          null
+          null,
+          referenceProfiles,
+          resolvedDeptAuthorOrders
         );
         aggregated.lastUpdatedAt = batchSyncedAt;
 

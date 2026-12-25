@@ -316,10 +316,10 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
     <section
       id="publications"
       aria-label="Publications Explorer"
-      className="scroll-mt-20 surface-card rounded-2xl overflow-hidden"
+      className="scroll-mt-20 surface-card rounded-2xl overflow-hidden flex flex-col lg:flex-1 lg:min-h-0"
     >
       {/* Top Search & Filter Toggle Bar */}
-      <div className="p-4 sm:p-5 bg-[#F9F8F4] border-b border-[#E7E5DD]">
+      <div className="p-4 sm:p-5 bg-[#F9F8F4] border-b border-[#E7E5DD] shrink-0">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           {/* Main Title/Venue/Co-Author Search */}
           <div className="relative flex-1">
@@ -722,7 +722,7 @@ export const PublicationsExplorer: React.FC<PublicationsExplorerProps> = ({
 
       {/* Compact Publications Table with Sticky Header */}
       {filteredPublications.length > 0 ? (
-        <div className="overflow-x-auto max-h-[calc(100vh-230px)] overflow-y-auto">
+        <div className="overflow-x-auto overflow-y-auto flex-1 min-h-0 max-h-[calc(100vh-230px)] lg:max-h-none">
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-20 bg-[#F9F8F4] border-b border-[#E7E5DD]">
               <tr className="bg-[#F9F8F4] text-[11px] font-semibold text-slate-500">
