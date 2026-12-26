@@ -837,6 +837,26 @@ export function aggregateDepartmentResearcherProfiles(
     );
   };
 
+  // Never duplicate large inline base64 data: image URIs across hundreds of publication rows;
+  // serve avatars through the cached /api/scholar/avatar proxy so payloads stay small and fast on mobile/serverless.
+  const compactAvatarUrl = (
+    rawUrl: string | undefined,
+    scholarUserId?: string,
+    name?: string
+  ): string | undefined => {
+    const clean = String(rawUrl || '').trim();
+    const id = String(scholarUserId || '').trim();
+    if (clean && !clean.startsWith('data:')) {
+      return clean;
+    }
+    if (id) {
+      return `/api/scholar/avatar?userId=${encodeURIComponent(id)}&name=${encodeURIComponent(
+        String(name || '').trim()
+      )}`;
+    }
+    return undefined;
+  };
+
   // Pre-index all registered department faculty so any appearance across publications
   // is accurately tagged with isDepartmentFaculty without altering historical paper affiliations.
   const deptFacultyLookup: Array<{
@@ -845,13 +865,17 @@ export function aggregateDepartmentResearcherProfiles(
     name: string;
     avatarUrl?: string;
     orcid?: string;
-  }> = facultyEntries.map((fe) => ({
-    scholarUserIdLower: String(fe.record.scholarUserId || '').trim().toLowerCase(),
-    scholarUserId: String(fe.record.scholarUserId || '').trim(),
-    name: fe.profile?.name || fe.record.name || '',
-    avatarUrl: fe.profile?.avatarUrl || fe.record.avatarUrl || undefined,
-    orcid: fe.profile?.orcid || undefined,
-  }));
+  }> = facultyEntries.map((fe) => {
+    const sid = String(fe.record.scholarUserId || '').trim();
+    const nm = fe.profile?.name || fe.record.name || '';
+    return {
+      scholarUserIdLower: sid.toLowerCase(),
+      scholarUserId: sid,
+      name: nm,
+      avatarUrl: compactAvatarUrl(fe.profile?.avatarUrl || fe.record.avatarUrl, sid, nm),
+      orcid: fe.profile?.orcid || undefined,
+    };
+  });
 
   const findRegisteredDepartmentFaculty = (
     name?: string,
@@ -923,8 +947,14 @@ export function aggregateDepartmentResearcherProfiles(
       isDepartmentFaculty: true,
       scholarUserId: rec.scholarUserId,
       ...(prof.orcid ? { orcid: prof.orcid } : {}),
-      ...(prof.avatarUrl || rec.avatarUrl
-        ? { avatarUrl: prof.avatarUrl || rec.avatarUrl }
+      ...(compactAvatarUrl(prof.avatarUrl || rec.avatarUrl, rec.scholarUserId, facultyDisplayName)
+        ? {
+            avatarUrl: compactAvatarUrl(
+              prof.avatarUrl || rec.avatarUrl,
+              rec.scholarUserId,
+              facultyDisplayName
+            ),
+          }
         : {}),
     };
 
@@ -948,15 +978,22 @@ export function aggregateDepartmentResearcherProfiles(
             ca.name,
             ca.scholarUserId
           );
+          const cleanCaAvatar = compactAvatarUrl(
+            ca.avatarUrl,
+            ca.scholarUserId || matchedFaculty?.scholarUserId,
+            ca.name
+          );
+          const { avatarUrl: _ignoredAvatar, ...caWithoutAvatar } = ca;
           return {
-            ...ca,
+            ...caWithoutAvatar,
+            ...(cleanCaAvatar ? { avatarUrl: cleanCaAvatar } : {}),
             ...(matchesHomeUni ? { universityId: deptHomeUniversityId } : {}),
             isHomeInstitution: matchesHomeUni,
             ...(matchedFaculty
               ? {
                   isDepartmentFaculty: true,
                   scholarUserId: ca.scholarUserId || matchedFaculty.scholarUserId,
-                  ...(matchedFaculty.avatarUrl && !ca.avatarUrl
+                  ...(matchedFaculty.avatarUrl && !cleanCaAvatar
                     ? { avatarUrl: matchedFaculty.avatarUrl }
                     : {}),
                   ...(matchedFaculty.orcid && !ca.orcid
@@ -993,8 +1030,14 @@ export function aggregateDepartmentResearcherProfiles(
       const paperAffMatchesDept = isDepartmentHomeUniversity(
         paperAffSource.universityName
       );
+      const facultyCompactAvatar = compactAvatarUrl(
+        prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl,
+        rec.scholarUserId,
+        facultyDisplayName
+      );
+      const { avatarUrl: _paperAffAvatar, ...paperAffWithoutAvatar } = paperAffSource;
       const paperFacultyAuthorEntry: CoAuthorAffiliation = {
-        ...paperAffSource,
+        ...paperAffWithoutAvatar,
         name: facultyDisplayName,
         ...(paperAffMatchesDept ? { universityId: deptHomeUniversityId } : {}),
         isHomeInstitution: paperAffMatchesDept,
@@ -1003,9 +1046,7 @@ export function aggregateDepartmentResearcherProfiles(
         ...(prof.orcid || paperAffSource.orcid
           ? { orcid: prof.orcid || paperAffSource.orcid }
           : {}),
-        ...(prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl
-          ? { avatarUrl: prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl }
-          : {}),
+        ...(facultyCompactAvatar ? { avatarUrl: facultyCompactAvatar } : {}),
       };
 
       const refOrder =
@@ -1016,12 +1057,20 @@ export function aggregateDepartmentResearcherProfiles(
           ? referenceOrderByTitle.get(normalizeTitleKey(pub.title))
           : undefined);
 
+      const pubAffCompactAvatar = pub.authorAffiliation
+        ? compactAvatarUrl(
+            pub.authorAffiliation.avatarUrl,
+            pub.authorAffiliation.scholarUserId || rec.scholarUserId,
+            pub.authorAffiliation.name || facultyDisplayName
+          )
+        : undefined;
       const pubWithFacultyAuthor: Publication = {
         ...pub,
         ...(pub.authorAffiliation
           ? {
               authorAffiliation: {
-                ...pub.authorAffiliation,
+                ...(({ avatarUrl: _a, ...rest }) => rest)(pub.authorAffiliation),
+                ...(pubAffCompactAvatar ? { avatarUrl: pubAffCompactAvatar } : {}),
                 ...(isDepartmentHomeUniversity(pub.authorAffiliation.universityName)
                   ? { universityId: deptHomeUniversityId, isHomeInstitution: true }
                   : { isHomeInstitution: false }),
@@ -1115,7 +1164,12 @@ export function aggregateDepartmentResearcherProfiles(
       ...rec,
       name: prof.name || rec.name,
       affiliation: prof.affiliation || rec.affiliation || '',
-      avatarUrl: prof.avatarUrl || rec.avatarUrl || '',
+      avatarUrl:
+        compactAvatarUrl(
+          prof.avatarUrl || rec.avatarUrl,
+          rec.scholarUserId,
+          prof.name || rec.name
+        ) || '',
       scholarUrl: prof.scholarUrl || rec.scholarUrl || '',
       homeUniversity: prof.homeUniversity,
       homeCountry: prof.homeCountry,

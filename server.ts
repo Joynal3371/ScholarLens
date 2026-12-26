@@ -12402,6 +12402,65 @@ app.get('/api/departments/:departmentId/sync-status', (req, res) => {
   });
 });
 
+const stripInlineAvatarsFromDepartmentPayload = (
+  payload: DepartmentDashboardPayload
+): DepartmentDashboardPayload => {
+  const compact = (url: string | undefined, sid?: string, nm?: string): string | undefined => {
+    const clean = String(url || '').trim();
+    if (clean && !clean.startsWith('data:')) return clean;
+    if (sid) {
+      return `/api/scholar/avatar?userId=${encodeURIComponent(sid)}&name=${encodeURIComponent(
+        String(nm || '').trim()
+      )}`;
+    }
+    return undefined;
+  };
+  return {
+    ...payload,
+    department: {
+      ...payload.department,
+      ...(Array.isArray(payload.department.faculty)
+        ? {
+            faculty: payload.department.faculty.map((f) => {
+              const av = compact(f.avatarUrl, f.scholarUserId, f.name);
+              const { avatarUrl: _old, ...rest } = f;
+              return av ? { ...rest, avatarUrl: av } : rest;
+            }),
+          }
+        : {}),
+    },
+    facultyAnalytics: (payload.facultyAnalytics || []).map((f) => {
+      const av = compact(f.avatarUrl, f.scholarUserId, f.name);
+      const { avatarUrl: _old, ...rest } = f;
+      return av ? { ...rest, avatarUrl: av } : rest;
+    }),
+    aggregatedProfile: {
+      ...payload.aggregatedProfile,
+      publications: (payload.aggregatedProfile?.publications || []).map((pub) => ({
+        ...pub,
+        ...(pub.authorAffiliation
+          ? {
+              authorAffiliation: (() => {
+                const av = compact(
+                  pub.authorAffiliation!.avatarUrl,
+                  pub.authorAffiliation!.scholarUserId,
+                  pub.authorAffiliation!.name
+                );
+                const { avatarUrl: _old, ...rest } = pub.authorAffiliation!;
+                return av ? { ...rest, avatarUrl: av } : rest;
+              })(),
+            }
+          : {}),
+        coAuthors: (pub.coAuthors || []).map((ca) => {
+          const av = compact(ca.avatarUrl, ca.scholarUserId, ca.name);
+          const { avatarUrl: _old, ...rest } = ca;
+          return av ? { ...rest, avatarUrl: av } : rest;
+        }),
+      })),
+    },
+  };
+};
+
 // Retrieve & aggregate Google Scholar data for a Department (24-hour lazy read-through cache)
 app.get('/api/departments/:departmentId', async (req, res) => {
   try {
@@ -12443,7 +12502,7 @@ app.get('/api/departments/:departmentId', async (req, res) => {
                 new Date(viewerDashboard.cachedAt).toISOString()
             );
             res.setHeader('X-Cache-Expires-At', String(viewerDashboard.expiresAt));
-            res.json(viewerDashboard.data);
+            res.json(stripInlineAvatarsFromDepartmentPayload(viewerDashboard.data));
             return;
           }
         }
@@ -12495,12 +12554,80 @@ app.get('/api/departments/:departmentId', async (req, res) => {
             new Date(staleMeta.cachedAt).toISOString()
         );
         res.setHeader('X-Cache-Expires-At', String(staleMeta.expiresAt));
-        res.json({
-          ...staleMeta.data,
-          department: dept,
-          isOwner: Boolean(sessionUser?.uid && dept.ownerUid === sessionUser.uid),
-        });
+        res.json(
+          stripInlineAvatarsFromDepartmentPayload({
+            ...staleMeta.data,
+            department: dept,
+            isOwner: Boolean(sessionUser?.uid && dept.ownerUid === sessionUser.uid),
+          })
+        );
         return;
+      }
+
+      // Cold department cache fast-path: hydrate immediately from any cached/stale faculty profiles
+      // so mobile browsers and serverless proxies never time out waiting for multi-minute Scholar scrapes.
+      const facultyList = dept.faculty || [];
+      if (facultyList.length > 0) {
+        const hydratedResults: FacultyProfileWithMeta[] = [];
+        let hydratedCount = 0;
+        let hasMissingOrStale = false;
+        for (const fac of facultyList) {
+          const cachedFac = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+          if (cachedFac?.data?.profile) {
+            hydratedCount++;
+            if (cachedFac.isStale) hasMissingOrStale = true;
+            hydratedResults.push({
+              record: fac,
+              profile: cachedFac.data.profile,
+              syncedAt: cachedFac.cachedAt
+                ? new Date(cachedFac.cachedAt).toISOString()
+                : new Date().toISOString(),
+            });
+          } else {
+            hasMissingOrStale = true;
+            hydratedResults.push({
+              record: fac,
+              profile: null,
+              syncedAt: new Date().toISOString(),
+            });
+          }
+        }
+        if (hydratedCount > 0) {
+          const referenceProfiles = dailyAnalysisCache
+            .listFreshProfiles()
+            .map((entry) => entry.profile)
+            .filter(Boolean);
+          const hydratedPayload = stripInlineAvatarsFromDepartmentPayload(
+            aggregateDepartmentResearcherProfiles(
+              dept,
+              hydratedResults,
+              sessionUser?.uid || null,
+              referenceProfiles,
+              authorOrderResolver.getCachedOrders()
+            )
+          );
+          hydratedPayload.lastUpdatedAt = new Date().toISOString();
+          dailyAnalysisCache.setDepartment(departmentId, hydratedPayload);
+          if (hasMissingOrStale && !isDepartmentInRetryBackoff(departmentId)) {
+            void refreshRegisteredDepartmentById(
+              dept,
+              false,
+              DEPARTMENT_PROFILE_MAX_AGE_MS
+            );
+          }
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader(
+            'X-ScholarLens-Cache',
+            hasMissingOrStale ? 'STALE-HYDRATED' : 'HIT-HYDRATED'
+          );
+          res.setHeader('X-Cache-Updated-At', hydratedPayload.lastUpdatedAt);
+          res.setHeader(
+            'X-Cache-Expires-At',
+            String(Date.now() + DEPARTMENT_REFRESH_TTL_MS)
+          );
+          res.json(hydratedPayload);
+          return;
+        }
       }
     }
 
@@ -12527,7 +12654,7 @@ app.get('/api/departments/:departmentId', async (req, res) => {
       'X-Cache-Expires-At',
       String(storedMeta?.expiresAt || Date.now() + DEPARTMENT_REFRESH_TTL_MS)
     );
-    res.json(dashboard);
+    res.json(stripInlineAvatarsFromDepartmentPayload(dashboard));
   } catch (err) {
     sendDepartmentError(res, err);
   }

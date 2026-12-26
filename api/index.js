@@ -2956,13 +2956,30 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       norm && normDeptUni && (norm === normDeptUni || norm.includes(normDeptUni) || normDeptUni.includes(norm))
     );
   };
-  const deptFacultyLookup = facultyEntries.map((fe) => ({
-    scholarUserIdLower: String(fe.record.scholarUserId || "").trim().toLowerCase(),
-    scholarUserId: String(fe.record.scholarUserId || "").trim(),
-    name: fe.profile?.name || fe.record.name || "",
-    avatarUrl: fe.profile?.avatarUrl || fe.record.avatarUrl || void 0,
-    orcid: fe.profile?.orcid || void 0
-  }));
+  const compactAvatarUrl = (rawUrl, scholarUserId, name) => {
+    const clean = String(rawUrl || "").trim();
+    const id = String(scholarUserId || "").trim();
+    if (clean && !clean.startsWith("data:")) {
+      return clean;
+    }
+    if (id) {
+      return `/api/scholar/avatar?userId=${encodeURIComponent(id)}&name=${encodeURIComponent(
+        String(name || "").trim()
+      )}`;
+    }
+    return void 0;
+  };
+  const deptFacultyLookup = facultyEntries.map((fe) => {
+    const sid = String(fe.record.scholarUserId || "").trim();
+    const nm = fe.profile?.name || fe.record.name || "";
+    return {
+      scholarUserIdLower: sid.toLowerCase(),
+      scholarUserId: sid,
+      name: nm,
+      avatarUrl: compactAvatarUrl(fe.profile?.avatarUrl || fe.record.avatarUrl, sid, nm),
+      orcid: fe.profile?.orcid || void 0
+    };
+  });
   const findRegisteredDepartmentFaculty = (name, scholarUserId) => {
     const idLower = String(scholarUserId || "").trim().toLowerCase();
     if (idLower) {
@@ -3020,7 +3037,13 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       isDepartmentFaculty: true,
       scholarUserId: rec.scholarUserId,
       ...prof.orcid ? { orcid: prof.orcid } : {},
-      ...prof.avatarUrl || rec.avatarUrl ? { avatarUrl: prof.avatarUrl || rec.avatarUrl } : {}
+      ...compactAvatarUrl(prof.avatarUrl || rec.avatarUrl, rec.scholarUserId, facultyDisplayName) ? {
+        avatarUrl: compactAvatarUrl(
+          prof.avatarUrl || rec.avatarUrl,
+          rec.scholarUserId,
+          facultyDisplayName
+        )
+      } : {}
     };
     let q1Count = 0;
     let q2Count = 0;
@@ -3037,14 +3060,21 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
             ca.name,
             ca.scholarUserId
           );
+          const cleanCaAvatar = compactAvatarUrl(
+            ca.avatarUrl,
+            ca.scholarUserId || matchedFaculty?.scholarUserId,
+            ca.name
+          );
+          const { avatarUrl: _ignoredAvatar, ...caWithoutAvatar } = ca;
           return {
-            ...ca,
+            ...caWithoutAvatar,
+            ...cleanCaAvatar ? { avatarUrl: cleanCaAvatar } : {},
             ...matchesHomeUni ? { universityId: deptHomeUniversityId } : {},
             isHomeInstitution: matchesHomeUni,
             ...matchedFaculty ? {
               isDepartmentFaculty: true,
               scholarUserId: ca.scholarUserId || matchedFaculty.scholarUserId,
-              ...matchedFaculty.avatarUrl && !ca.avatarUrl ? { avatarUrl: matchedFaculty.avatarUrl } : {},
+              ...matchedFaculty.avatarUrl && !cleanCaAvatar ? { avatarUrl: matchedFaculty.avatarUrl } : {},
               ...matchedFaculty.orcid && !ca.orcid ? { orcid: matchedFaculty.orcid } : {}
             } : {}
           };
@@ -3063,22 +3093,34 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       const paperAffMatchesDept = isDepartmentHomeUniversity(
         paperAffSource.universityName
       );
+      const facultyCompactAvatar = compactAvatarUrl(
+        prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl,
+        rec.scholarUserId,
+        facultyDisplayName
+      );
+      const { avatarUrl: _paperAffAvatar, ...paperAffWithoutAvatar } = paperAffSource;
       const paperFacultyAuthorEntry = {
-        ...paperAffSource,
+        ...paperAffWithoutAvatar,
         name: facultyDisplayName,
         ...paperAffMatchesDept ? { universityId: deptHomeUniversityId } : {},
         isHomeInstitution: paperAffMatchesDept,
         isDepartmentFaculty: true,
         scholarUserId: rec.scholarUserId,
         ...prof.orcid || paperAffSource.orcid ? { orcid: prof.orcid || paperAffSource.orcid } : {},
-        ...prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl ? { avatarUrl: prof.avatarUrl || rec.avatarUrl || paperAffSource.avatarUrl } : {}
+        ...facultyCompactAvatar ? { avatarUrl: facultyCompactAvatar } : {}
       };
       const refOrder = (normalizeDoiKey(pub.doi) ? referenceOrderByDoi.get(normalizeDoiKey(pub.doi)) : void 0) || (normalizeTitleKey(pub.title) ? referenceOrderByTitle.get(normalizeTitleKey(pub.title)) : void 0);
+      const pubAffCompactAvatar = pub.authorAffiliation ? compactAvatarUrl(
+        pub.authorAffiliation.avatarUrl,
+        pub.authorAffiliation.scholarUserId || rec.scholarUserId,
+        pub.authorAffiliation.name || facultyDisplayName
+      ) : void 0;
       const pubWithFacultyAuthor = {
         ...pub,
         ...pub.authorAffiliation ? {
           authorAffiliation: {
-            ...pub.authorAffiliation,
+            ...(({ avatarUrl: _a, ...rest }) => rest)(pub.authorAffiliation),
+            ...pubAffCompactAvatar ? { avatarUrl: pubAffCompactAvatar } : {},
             ...isDepartmentHomeUniversity(pub.authorAffiliation.universityName) ? { universityId: deptHomeUniversityId, isHomeInstitution: true } : { isHomeInstitution: false },
             isDepartmentFaculty: true
           }
@@ -3163,7 +3205,11 @@ function aggregateDepartmentResearcherProfiles(department, facultyEntries, viewe
       ...rec,
       name: prof.name || rec.name,
       affiliation: prof.affiliation || rec.affiliation || "",
-      avatarUrl: prof.avatarUrl || rec.avatarUrl || "",
+      avatarUrl: compactAvatarUrl(
+        prof.avatarUrl || rec.avatarUrl,
+        rec.scholarUserId,
+        prof.name || rec.name
+      ) || "",
       scholarUrl: prof.scholarUrl || rec.scholarUrl || "",
       homeUniversity: prof.homeUniversity,
       homeCountry: prof.homeCountry,
@@ -16228,6 +16274,58 @@ app.get("/api/departments/:departmentId/sync-status", (req, res) => {
     nextScheduledSyncAt: meta ? meta.cachedAt + DEPARTMENT_REFRESH_TTL_MS : dailyDepartmentSchedule.nextRunAt || null
   });
 });
+var stripInlineAvatarsFromDepartmentPayload = (payload) => {
+  const compact = (url, sid, nm) => {
+    const clean = String(url || "").trim();
+    if (clean && !clean.startsWith("data:")) return clean;
+    if (sid) {
+      return `/api/scholar/avatar?userId=${encodeURIComponent(sid)}&name=${encodeURIComponent(
+        String(nm || "").trim()
+      )}`;
+    }
+    return void 0;
+  };
+  return {
+    ...payload,
+    department: {
+      ...payload.department,
+      ...Array.isArray(payload.department.faculty) ? {
+        faculty: payload.department.faculty.map((f) => {
+          const av = compact(f.avatarUrl, f.scholarUserId, f.name);
+          const { avatarUrl: _old, ...rest } = f;
+          return av ? { ...rest, avatarUrl: av } : rest;
+        })
+      } : {}
+    },
+    facultyAnalytics: (payload.facultyAnalytics || []).map((f) => {
+      const av = compact(f.avatarUrl, f.scholarUserId, f.name);
+      const { avatarUrl: _old, ...rest } = f;
+      return av ? { ...rest, avatarUrl: av } : rest;
+    }),
+    aggregatedProfile: {
+      ...payload.aggregatedProfile,
+      publications: (payload.aggregatedProfile?.publications || []).map((pub) => ({
+        ...pub,
+        ...pub.authorAffiliation ? {
+          authorAffiliation: (() => {
+            const av = compact(
+              pub.authorAffiliation.avatarUrl,
+              pub.authorAffiliation.scholarUserId,
+              pub.authorAffiliation.name
+            );
+            const { avatarUrl: _old, ...rest } = pub.authorAffiliation;
+            return av ? { ...rest, avatarUrl: av } : rest;
+          })()
+        } : {},
+        coAuthors: (pub.coAuthors || []).map((ca) => {
+          const av = compact(ca.avatarUrl, ca.scholarUserId, ca.name);
+          const { avatarUrl: _old, ...rest } = ca;
+          return av ? { ...rest, avatarUrl: av } : rest;
+        })
+      }))
+    }
+  };
+};
 app.get("/api/departments/:departmentId", async (req, res) => {
   try {
     const departmentId = String(req.params.departmentId || "").trim();
@@ -16254,7 +16352,7 @@ app.get("/api/departments/:departmentId", async (req, res) => {
               viewerDashboard.data.lastUpdatedAt || new Date(viewerDashboard.cachedAt).toISOString()
             );
             res.setHeader("X-Cache-Expires-At", String(viewerDashboard.expiresAt));
-            res.json(viewerDashboard.data);
+            res.json(stripInlineAvatarsFromDepartmentPayload(viewerDashboard.data));
             return;
           }
         }
@@ -16296,12 +16394,72 @@ app.get("/api/departments/:departmentId", async (req, res) => {
           staleMeta.data.lastUpdatedAt || new Date(staleMeta.cachedAt).toISOString()
         );
         res.setHeader("X-Cache-Expires-At", String(staleMeta.expiresAt));
-        res.json({
-          ...staleMeta.data,
-          department: dept,
-          isOwner: Boolean(sessionUser?.uid && dept.ownerUid === sessionUser.uid)
-        });
+        res.json(
+          stripInlineAvatarsFromDepartmentPayload({
+            ...staleMeta.data,
+            department: dept,
+            isOwner: Boolean(sessionUser?.uid && dept.ownerUid === sessionUser.uid)
+          })
+        );
         return;
+      }
+      const facultyList = dept.faculty || [];
+      if (facultyList.length > 0) {
+        const hydratedResults = [];
+        let hydratedCount = 0;
+        let hasMissingOrStale = false;
+        for (const fac of facultyList) {
+          const cachedFac = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+          if (cachedFac?.data?.profile) {
+            hydratedCount++;
+            if (cachedFac.isStale) hasMissingOrStale = true;
+            hydratedResults.push({
+              record: fac,
+              profile: cachedFac.data.profile,
+              syncedAt: cachedFac.cachedAt ? new Date(cachedFac.cachedAt).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+            });
+          } else {
+            hasMissingOrStale = true;
+            hydratedResults.push({
+              record: fac,
+              profile: null,
+              syncedAt: (/* @__PURE__ */ new Date()).toISOString()
+            });
+          }
+        }
+        if (hydratedCount > 0) {
+          const referenceProfiles = dailyAnalysisCache.listFreshProfiles().map((entry) => entry.profile).filter(Boolean);
+          const hydratedPayload = stripInlineAvatarsFromDepartmentPayload(
+            aggregateDepartmentResearcherProfiles(
+              dept,
+              hydratedResults,
+              sessionUser?.uid || null,
+              referenceProfiles,
+              authorOrderResolver.getCachedOrders()
+            )
+          );
+          hydratedPayload.lastUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
+          dailyAnalysisCache.setDepartment(departmentId, hydratedPayload);
+          if (hasMissingOrStale && !isDepartmentInRetryBackoff(departmentId)) {
+            void refreshRegisteredDepartmentById(
+              dept,
+              false,
+              DEPARTMENT_PROFILE_MAX_AGE_MS
+            );
+          }
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader(
+            "X-ScholarLens-Cache",
+            hasMissingOrStale ? "STALE-HYDRATED" : "HIT-HYDRATED"
+          );
+          res.setHeader("X-Cache-Updated-At", hydratedPayload.lastUpdatedAt);
+          res.setHeader(
+            "X-Cache-Expires-At",
+            String(Date.now() + DEPARTMENT_REFRESH_TTL_MS)
+          );
+          res.json(hydratedPayload);
+          return;
+        }
       }
     }
     const dashboard = await buildLiveDepartmentDashboardPayload(dept, {
@@ -16324,7 +16482,7 @@ app.get("/api/departments/:departmentId", async (req, res) => {
       "X-Cache-Expires-At",
       String(storedMeta?.expiresAt || Date.now() + DEPARTMENT_REFRESH_TTL_MS)
     );
-    res.json(dashboard);
+    res.json(stripInlineAvatarsFromDepartmentPayload(dashboard));
   } catch (err) {
     sendDepartmentError(res, err);
   }
