@@ -1076,3 +1076,105 @@ test('aggregateDepartmentResearcherProfiles preserves exact paper author sequenc
   );
 });
 
+test('DepartmentStore.reorderFacultyMembers and aggregateDepartmentResearcherProfiles persist custom faculty sequence', async () => {
+  const os = await import('node:os');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholarlens-reorder-'));
+  const mirrorPath = path.join(tmpDir, 'departments.json');
+
+  const store = new DepartmentStore({
+    firestoreDocBase: 'https://firestore.googleapis.com/v1/projects/test/databases/(default)/documents',
+    getBridgeToken: async () => null,
+    mirrorFilePath: mirrorPath,
+  });
+
+  const created = await store.createDepartment({
+    universityName: 'Test Tech University',
+    departmentName: 'Department of Electrical Engineering',
+    ownerUid: 'owner_1',
+    ownerName: 'Chair',
+    faculty: [
+      { scholarUserId: 'fac1', name: 'Dr. Alpha', designation: 'Professor' },
+      { scholarUserId: 'fac2', name: 'Dr. Beta', designation: 'Associate Professor' },
+      { scholarUserId: 'fac3', name: 'Dr. Gamma', designation: 'Assistant Professor' },
+    ],
+  });
+
+  const profAlpha = makeFacultyProfile('fac1', 'Dr. Alpha', 900, 15, []);
+  const profBeta = makeFacultyProfile('fac2', 'Dr. Beta', 400, 10, []);
+  const profGamma = makeFacultyProfile('fac3', 'Dr. Gamma', 120, 6, []);
+
+  // Without custom sortOrder, facultyAnalytics defaults to citations descending
+  const defaultDash = aggregateDepartmentResearcherProfiles(
+    created,
+    [
+      { record: created.faculty![0], profile: profAlpha, syncedAt: '2026-01-01T00:00:00.000Z' },
+      { record: created.faculty![1], profile: profBeta, syncedAt: '2026-01-01T00:00:00.000Z' },
+      { record: created.faculty![2], profile: profGamma, syncedAt: '2026-01-01T00:00:00.000Z' },
+    ],
+    'owner_1'
+  );
+  assert.deepEqual(
+    defaultDash.facultyAnalytics.map((f) => f.scholarUserId),
+    ['fac1', 'fac2', 'fac3']
+  );
+
+  // Move Dr. Gamma to first, then Dr. Beta, then Dr. Alpha
+  const reordered = await store.reorderFacultyMembers(created.departmentId, 'owner_1', [
+    'fac3',
+    'fac2',
+    'fac1',
+  ]);
+  assert.deepEqual(
+    (reordered.faculty || []).map((f) => [f.scholarUserId, f.sortOrder]),
+    [
+      ['fac3', 0],
+      ['fac2', 1],
+      ['fac1', 2],
+    ]
+  );
+
+  // Reload from disk mirror to confirm sequence persists across restarts
+  const reloadedStore = new DepartmentStore({
+    firestoreDocBase: 'https://firestore.googleapis.com/v1/projects/test/databases/(default)/documents',
+    getBridgeToken: async () => null,
+    mirrorFilePath: mirrorPath,
+  });
+  const reloadedDept = await reloadedStore.getDepartment(created.departmentId);
+  assert.ok(reloadedDept);
+  assert.deepEqual(
+    (reloadedDept.faculty || []).map((f) => f.scholarUserId),
+    ['fac3', 'fac2', 'fac1']
+  );
+
+  // Aggregation must preserve the custom faculty sequence even though citations differ
+  const customDash = aggregateDepartmentResearcherProfiles(
+    reloadedDept,
+    [
+      { record: reloadedDept.faculty![2], profile: profAlpha, syncedAt: '2026-01-01T00:00:00.000Z' },
+      { record: reloadedDept.faculty![1], profile: profBeta, syncedAt: '2026-01-01T00:00:00.000Z' },
+      { record: reloadedDept.faculty![0], profile: profGamma, syncedAt: '2026-01-01T00:00:00.000Z' },
+    ],
+    'owner_1'
+  );
+  assert.deepEqual(
+    customDash.facultyAnalytics.map((f) => f.scholarUserId),
+    ['fac3', 'fac2', 'fac1']
+  );
+
+  // Newly added faculty member appends to the end of the custom order
+  const withFourth = await reloadedStore.addFacultyMember(created.departmentId, 'owner_1', {
+    scholarUserId: 'fac4',
+    name: 'Dr. Delta',
+  });
+  assert.deepEqual(
+    (withFourth.faculty || []).map((f) => [f.scholarUserId, f.sortOrder]),
+    [
+      ['fac3', 0],
+      ['fac2', 1],
+      ['fac1', 2],
+      ['fac4', 3],
+    ]
+  );
+});

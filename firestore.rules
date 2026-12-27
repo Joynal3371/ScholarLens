@@ -258,6 +258,7 @@ service cloud.firestore {
           'affiliation',
           'avatarUrl',
           'scholarUrl',
+          'sortOrder',
           'addedByUid',
           'addedAt',
           'updatedAt'
@@ -281,6 +282,7 @@ service cloud.firestore {
         && (!('affiliation' in data) || (data.affiliation is string && data.affiliation.size() <= 220))
         && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 1500))
         && (!('scholarUrl' in data) || (data.scholarUrl is string && data.scholarUrl.size() <= 500))
+        && (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500))
         && data.addedByUid is string
         && isValidId(data.addedByUid)
         && isValidTimestampOrIsoDate(data.addedAt)
@@ -499,6 +501,7 @@ service cloud.firestore {
                 'affiliation',
                 'avatarUrl',
                 'scholarUrl',
+                'sortOrder',
                 'updatedAt'
               ])
               && get(/databases/$(database)/documents/departments/$(departmentId)).data.ownerUid == request.auth.uid

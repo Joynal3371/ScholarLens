@@ -17,6 +17,7 @@ import {
   User,
   Building2,
   RefreshCw,
+  Edit3,
 } from 'lucide-react';
 import {
   parseGoogleScholarInput,
@@ -1863,27 +1864,45 @@ export default function App() {
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h1
-                      data-testid="active-department-name"
-                      className="font-display text-2xl sm:text-3xl font-bold text-[#0B1120] tracking-[-0.025em] leading-tight break-words"
-                    >
-                      {activeDepartment.department.departmentName}
-                    </h1>
-                    <div className="text-sm text-slate-600 font-medium break-words mt-1 leading-snug">
-                      {activeDepartment.department.universityName}
-                      {[
-                        activeDepartment.department.city,
-                        activeDepartment.department.country,
-                      ]
-                        .filter(Boolean)
-                        .join(', ')
-                        ? ` · ${[
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h1
+                          data-testid="active-department-name"
+                          className="font-display text-2xl sm:text-3xl font-bold text-[#0B1120] tracking-[-0.025em] leading-tight break-words"
+                        >
+                          {activeDepartment.department.departmentName}
+                        </h1>
+                        <div className="text-sm text-slate-600 font-medium break-words mt-1 leading-snug">
+                          {activeDepartment.department.universityName}
+                          {[
                             activeDepartment.department.city,
                             activeDepartment.department.country,
                           ]
                             .filter(Boolean)
-                            .join(', ')}`
-                        : ''}
+                            .join(', ')
+                            ? ` · ${[
+                                activeDepartment.department.city,
+                                activeDepartment.department.country,
+                              ]
+                                .filter(Boolean)
+                                .join(', ')}`
+                            : ''}
+                        </div>
+                      </div>
+                      {activeDepartment.isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingDepartment(activeDepartment.department);
+                            setIsDeptModalOpen(true);
+                          }}
+                          data-testid="edit-department-btn"
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1120] bg-[#F3F1EB] hover:bg-[#E7E5DD] border border-[#E7E5DD] rounded-lg transition-colors cursor-pointer shrink-0 self-center sm:self-start"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit Department</span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-2.5 text-xs">
@@ -2045,7 +2064,7 @@ export default function App() {
                   dashboard={activeDepartment}
                   onDepartmentUpdated={(payload) => {
                     clientDailyCache.invalidateDepartmentList();
-                    applyDepartmentPayload(payload);
+                    applyDepartmentPayload(payload, { preserveViewState: true });
                   }}
                   onDepartmentDeleted={() => {
                     clientDailyCache.invalidateDepartment(
@@ -2055,10 +2074,6 @@ export default function App() {
                     setActiveDepartment(null);
                     setActiveProfile(null);
                     navigateToPage('departments');
-                  }}
-                  onOpenEditModal={() => {
-                    setEditingDepartment(activeDepartment.department);
-                    setIsDeptModalOpen(true);
                   }}
                   onInspectFacultyProfile={handleOpenResearcherProfile}
                   onRequireSignIn={() => {

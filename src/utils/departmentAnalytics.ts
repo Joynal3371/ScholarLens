@@ -24,6 +24,7 @@ export interface DepartmentFacultyRecord {
   addedByUid?: string;
   addedAt?: string;
   updatedAt?: string;
+  sortOrder?: number;
 }
 
 export interface DepartmentFacultyAnalytics extends DepartmentFacultyRecord {
@@ -1202,7 +1203,23 @@ export function aggregateDepartmentResearcherProfiles(
   }
 
   dedupedPublications.sort((a, b) => (b.citations || 0) - (a.citations || 0) || (b.year || 0) - (a.year || 0));
-  facultyAnalytics.sort((a, b) => b.totalCitations - a.totalCitations || b.hIndex - a.hIndex);
+  const hasCustomFacultyOrder = facultyAnalytics.some(
+    (f) => typeof f.sortOrder === 'number' && Number.isFinite(f.sortOrder)
+  );
+  facultyAnalytics.sort((a, b) => {
+    if (hasCustomFacultyOrder) {
+      const orderA =
+        typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder)
+          ? a.sortOrder
+          : Number.MAX_SAFE_INTEGER;
+      const orderB =
+        typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder)
+          ? b.sortOrder
+          : Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+    }
+    return b.totalCitations - a.totalCitations || b.hIndex - a.hIndex;
+  });
 
   const dedupPubCitSum = dedupedPublications.reduce(
     (sum, p) => sum + (p.citations || 0),

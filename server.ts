@@ -13011,6 +13011,76 @@ app.delete('/api/departments/:departmentId/faculty/:scholarUserId', async (req, 
   }
 });
 
+// Reorder faculty sequence within a Department (owner only) without re-scraping Google Scholar
+app.patch('/api/departments/:departmentId/faculty/order', async (req, res) => {
+  const sessionUser = await verifySessionUserFromRequest(req);
+  if (!sessionUser) {
+    res.status(401).json({ error: 'Please sign in to reorder faculty members.' });
+    return;
+  }
+
+  try {
+    const departmentId = String(req.params.departmentId || '').trim();
+    const rawIds = req.body?.orderedScholarUserIds;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      res.status(400).json({ error: 'orderedScholarUserIds array is required.' });
+      return;
+    }
+    const orderedIds = rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean);
+
+    const existingDept = await getDepartmentStore().getDepartment(departmentId);
+    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
+    const updatedDept = await getDepartmentStore().reorderFacultyMembers(
+      departmentId,
+      sessionUser.uid,
+      orderedIds
+    );
+
+    const cachedMeta = dailyAnalysisCache.getDepartmentWithStatus(
+      departmentId,
+      null,
+      updatedDept.ownerUid
+    );
+    if (cachedMeta?.data) {
+      const orderMap = new Map(
+        (updatedDept.faculty || []).map((f, idx) => [f.scholarUserId, f.sortOrder ?? idx])
+      );
+      const reorderedAnalytics = [...(cachedMeta.data.facultyAnalytics || [])]
+        .map((f) => ({
+          ...f,
+          ...(orderMap.has(f.scholarUserId) ? { sortOrder: orderMap.get(f.scholarUserId) } : {}),
+        }))
+        .sort((a, b) => {
+          const idxA = orderMap.get(a.scholarUserId) ?? Number.MAX_SAFE_INTEGER;
+          const idxB = orderMap.get(b.scholarUserId) ?? Number.MAX_SAFE_INTEGER;
+          return idxA - idxB;
+        });
+
+      const updatedPayload: DepartmentDashboardPayload = {
+        ...cachedMeta.data,
+        department: updatedDept,
+        facultyAnalytics: reorderedAnalytics,
+        isOwner: updatedDept.ownerUid === sessionUser.uid,
+      };
+      dailyAnalysisCache.setDepartment(
+        departmentId,
+        updatedPayload,
+        cachedMeta.isStale ? Date.now() - 1 : cachedMeta.expiresAt
+      );
+      res.json(stripInlineAvatarsFromDepartmentPayload(updatedPayload));
+      return;
+    }
+
+    const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
+      forceRefresh: false,
+      viewerUid: sessionUser.uid,
+    });
+    res.json(stripInlineAvatarsFromDepartmentPayload(dashboard));
+  } catch (err) {
+    sendDepartmentError(res, err);
+  }
+});
+
 // Proxies the researcher's or co-author's authentic profile photo (with CORS headers for PDF & Canvas export)
 app.get('/api/scholar/avatar', async (req, res) => {
   const userId = String(req.query.userId || '').trim();

@@ -259,6 +259,9 @@ export class DepartmentStore {
       ...(typeof raw.addedByUid === 'string' && raw.addedByUid ? { addedByUid: raw.addedByUid } : {}),
       ...(typeof raw.addedAt === 'string' && raw.addedAt ? { addedAt: raw.addedAt } : {}),
       ...(typeof raw.updatedAt === 'string' && raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+      ...(typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder)
+        ? { sortOrder: Math.max(0, Math.min(500, Math.trunc(raw.sortOrder))) }
+        : {}),
     };
   }
 
@@ -352,6 +355,23 @@ export class DepartmentStore {
     };
   }
 
+  private sortFacultyList(list: DepartmentFacultyRecord[]): DepartmentFacultyRecord[] {
+    if (!list.some((f) => typeof f.sortOrder === 'number' && Number.isFinite(f.sortOrder))) {
+      return list;
+    }
+    return [...list].sort((a, b) => {
+      const orderA =
+        typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder)
+          ? a.sortOrder
+          : Number.MAX_SAFE_INTEGER;
+      const orderB =
+        typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder)
+          ? b.sortOrder
+          : Number.MAX_SAFE_INTEGER;
+      return orderA - orderB;
+    });
+  }
+
   async listDepartmentFaculty(departmentId: string): Promise<DepartmentFacultyRecord[]> {
     const cleanId = departmentId.trim();
     if (!cleanId) return [];
@@ -359,16 +379,18 @@ export class DepartmentStore {
       `departments/${encodeURIComponent(cleanId)}/faculty`
     );
     if (remote !== 'UNAVAILABLE') {
-      const list = remote
-        .map((row) => this.mapRawFaculty(row.data, row.id, cleanId))
-        .filter((f) => Boolean(f.scholarUserId));
+      const list = this.sortFacultyList(
+        remote
+          .map((row) => this.mapRawFaculty(row.data, row.id, cleanId))
+          .filter((f) => Boolean(f.scholarUserId))
+      );
       const map: Record<string, DepartmentFacultyRecord> = {};
       for (const f of list) map[f.scholarUserId] = f;
       this.mirror.faculty[cleanId] = map;
       this.persistMirrorToDisk();
       return list;
     }
-    return Object.values(this.mirror.faculty[cleanId] || {});
+    return this.sortFacultyList(Object.values(this.mirror.faculty[cleanId] || {}));
   }
 
   async findDuplicateDepartment(
@@ -603,6 +625,17 @@ export class DepartmentStore {
 
     const nowIso = new Date().toISOString();
     const prevMember = currentFaculty.find((f) => f.scholarUserId === sid);
+    const hasCustomOrder = currentFaculty.some((f) => typeof f.sortOrder === 'number');
+    const maxSortOrder = currentFaculty.reduce(
+      (max, f) => (typeof f.sortOrder === 'number' && f.sortOrder > max ? f.sortOrder : max),
+      -1
+    );
+    const nextSortOrder =
+      typeof prevMember?.sortOrder === 'number'
+        ? prevMember.sortOrder
+        : hasCustomOrder
+        ? Math.min(500, maxSortOrder + 1)
+        : undefined;
     const facDoc: DepartmentFacultyRecord = {
       scholarUserId: sid,
       departmentId: existing.departmentId,
@@ -612,6 +645,7 @@ export class DepartmentStore {
       ...(member.affiliation?.trim() ? { affiliation: member.affiliation.trim().slice(0, 220) } : {}),
       ...(member.avatarUrl?.trim() ? { avatarUrl: member.avatarUrl.trim().slice(0, 1500) } : {}),
       ...(member.scholarUrl?.trim() ? { scholarUrl: member.scholarUrl.trim().slice(0, 500) } : {}),
+      ...(typeof nextSortOrder === 'number' ? { sortOrder: nextSortOrder } : {}),
       addedByUid: prevMember?.addedByUid || actorUid,
       addedAt: prevMember?.addedAt || nowIso,
       updatedAt: nowIso,
@@ -675,6 +709,12 @@ export class DepartmentStore {
       this.mirror.faculty[existing.departmentId] = {};
     }
 
+    const hasCustomOrder = currentFaculty.some((f) => typeof f.sortOrder === 'number');
+    let nextNewSortOrder = currentFaculty.reduce(
+      (max, f) => (typeof f.sortOrder === 'number' && f.sortOrder > max ? f.sortOrder : max),
+      -1
+    ) + 1;
+
     for (const member of members) {
       const sid = String(member.scholarUserId || '').trim();
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sid)) {
@@ -685,6 +725,12 @@ export class DepartmentStore {
       }
 
       const prevMember = existingMap.get(sid);
+      const assignedSortOrder =
+        typeof prevMember?.sortOrder === 'number'
+          ? prevMember.sortOrder
+          : hasCustomOrder
+          ? Math.min(500, nextNewSortOrder++)
+          : undefined;
       const facDoc: DepartmentFacultyRecord = {
         scholarUserId: sid,
         departmentId: existing.departmentId,
@@ -694,6 +740,7 @@ export class DepartmentStore {
         ...(member.affiliation?.trim() ? { affiliation: member.affiliation.trim().slice(0, 220) } : {}),
         ...(member.avatarUrl?.trim() ? { avatarUrl: member.avatarUrl.trim().slice(0, 1500) } : {}),
         ...(member.scholarUrl?.trim() ? { scholarUrl: member.scholarUrl.trim().slice(0, 500) } : {}),
+        ...(typeof assignedSortOrder === 'number' ? { sortOrder: assignedSortOrder } : {}),
         addedByUid: prevMember?.addedByUid || actorUid,
         addedAt: prevMember?.addedAt || nowIso,
         updatedAt: nowIso,
@@ -763,6 +810,90 @@ export class DepartmentStore {
     this.invalidateListCache();
 
     return { ...updatedDept, faculty: remaining };
+  }
+
+  async reorderFacultyMembers(
+    departmentId: string,
+    actorUid: string,
+    orderedScholarUserIds: string[]
+  ): Promise<DepartmentSummary> {
+    const existing = await this.getDepartment(departmentId);
+    if (!existing) {
+      throw new DepartmentNotFoundError('Department not found.');
+    }
+    if (existing.ownerUid !== actorUid) {
+      throw new DepartmentForbiddenError('Only the department creator can reorder faculty members.');
+    }
+
+    const currentFaculty = existing.faculty || [];
+    const byId = new Map(currentFaculty.map((f) => [f.scholarUserId, f]));
+    const reorderedBase: DepartmentFacultyRecord[] = [];
+    const seen = new Set<string>();
+
+    for (const rawId of orderedScholarUserIds || []) {
+      const sid = String(rawId || '').trim();
+      const record = byId.get(sid);
+      if (record && !seen.has(sid)) {
+        seen.add(sid);
+        reorderedBase.push(record);
+      }
+    }
+    for (const record of currentFaculty) {
+      if (!seen.has(record.scholarUserId)) {
+        seen.add(record.scholarUserId);
+        reorderedBase.push(record);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    if (!this.mirror.faculty[existing.departmentId]) {
+      this.mirror.faculty[existing.departmentId] = {};
+    }
+
+    const changedDocs: DepartmentFacultyRecord[] = [];
+    const reorderedFaculty: DepartmentFacultyRecord[] = reorderedBase.map((rec, index) => {
+      const boundedOrder = Math.max(0, Math.min(500, index));
+      if (rec.sortOrder === boundedOrder) {
+        return rec;
+      }
+      const nextRec: DepartmentFacultyRecord = {
+        ...rec,
+        sortOrder: boundedOrder,
+        updatedAt: nowIso,
+      };
+      changedDocs.push(nextRec);
+      return nextRec;
+    });
+
+    await Promise.all(
+      changedDocs.map((facDoc) =>
+        this.upsertFirestoreDoc(
+          `departments/${encodeURIComponent(existing.departmentId)}/faculty/${encodeURIComponent(
+            facDoc.scholarUserId
+          )}`,
+          { ...facDoc }
+        )
+      )
+    );
+    for (const facDoc of reorderedFaculty) {
+      this.mirror.faculty[existing.departmentId][facDoc.scholarUserId] = facDoc;
+    }
+
+    const { faculty: _fac, ...existingDeptFields } = existing;
+    const updatedDept: DepartmentSummary = {
+      ...existingDeptFields,
+      facultyCount: reorderedFaculty.length,
+      updatedAt: nowIso,
+    };
+    await this.upsertFirestoreDoc(
+      `departments/${encodeURIComponent(existing.departmentId)}`,
+      { ...updatedDept }
+    );
+    this.mirror.departments[existing.departmentId] = updatedDept;
+    this.persistMirrorToDisk();
+    this.invalidateListCache();
+
+    return { ...updatedDept, faculty: reorderedFaculty };
   }
 
   async deleteDepartment(departmentId: string, actorUid: string): Promise<void> {

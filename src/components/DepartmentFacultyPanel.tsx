@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Users,
   Plus,
   Trash2,
   ExternalLink,
-  Edit3,
+  ArrowUp,
+  ArrowDown,
   AlertCircle,
   RotateCcw,
   Check,
@@ -32,7 +33,6 @@ interface DepartmentFacultyPanelProps {
   dashboard: DepartmentDashboardPayload;
   onDepartmentUpdated: (payload: DepartmentDashboardPayload) => void;
   onDepartmentDeleted: () => void;
-  onOpenEditModal: () => void;
   onInspectFacultyProfile: (name: string, scholarUserId: string) => void;
   onRequireSignIn?: () => void;
 }
@@ -98,7 +98,6 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
   dashboard,
   onDepartmentUpdated,
   onDepartmentDeleted,
-  onOpenEditModal,
   onInspectFacultyProfile,
   onRequireSignIn,
 }) => {
@@ -112,7 +111,25 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [confirmDeleteDept, setConfirmDeleteDept] = useState(false);
   const [isDeletingDept, setIsDeletingDept] = useState(false);
+  const [optimisticOrderIds, setOptimisticOrderIds] = useState<string[] | null>(null);
+  const reorderSeqRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOptimisticOrderIds(null);
+  }, [department.departmentId, facultyAnalytics.length]);
+
+  const displayedFaculty = useMemo(() => {
+    if (!optimisticOrderIds || optimisticOrderIds.length === 0) {
+      return facultyAnalytics;
+    }
+    const orderIndex = new Map(optimisticOrderIds.map((id, idx) => [id, idx]));
+    return [...facultyAnalytics].sort((a, b) => {
+      const idxA = orderIndex.get(a.scholarUserId) ?? Number.MAX_SAFE_INTEGER;
+      const idxB = orderIndex.get(b.scholarUserId) ?? Number.MAX_SAFE_INTEGER;
+      return idxA - idxB;
+    });
+  }, [facultyAnalytics, optimisticOrderIds]);
 
   const handleAddBlankRow = () => {
     setFacultyRows((prev) => [...prev, createBlankRow()]);
@@ -263,6 +280,60 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
     }
   };
 
+  const handleMoveFaculty = async (
+    scholarUserId: string,
+    direction: 'up' | 'down'
+  ) => {
+    const currentOrder = displayedFaculty.map((f) => f.scholarUserId);
+    const currentIndex = currentOrder.indexOf(scholarUserId);
+    if (currentIndex === -1) return;
+    const targetIndex = direction === 'up' ? currentIndex - 1 : currentIndex + 1;
+    if (targetIndex < 0 || targetIndex >= currentOrder.length) return;
+
+    const nextOrder = [...currentOrder];
+    const [moved] = nextOrder.splice(currentIndex, 1);
+    nextOrder.splice(targetIndex, 0, moved);
+
+    setError(null);
+    setOptimisticOrderIds(nextOrder);
+    const seq = ++reorderSeqRef.current;
+
+    try {
+      const headers = await getAuthorizedHeaders(true);
+      const resp = await fetch(
+        `/api/departments/${encodeURIComponent(department.departmentId)}/faculty/order`,
+        {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ orderedScholarUserIds: nextOrder }),
+        }
+      );
+      const data = await resp.json();
+      if (resp.status === 401) {
+        if (seq === reorderSeqRef.current) {
+          setOptimisticOrderIds(null);
+        }
+        onRequireSignIn?.();
+        throw new Error(data.error || 'Please sign in to reorder faculty.');
+      }
+      if (!resp.ok || !data.department) {
+        throw new Error(data.error || 'Could not save faculty sequence.');
+      }
+      if (seq === reorderSeqRef.current) {
+        setOptimisticOrderIds(null);
+        onDepartmentUpdated(data as DepartmentDashboardPayload);
+      }
+    } catch (err) {
+      if (seq === reorderSeqRef.current) {
+        setOptimisticOrderIds(null);
+        setError(
+          err instanceof Error ? err.message : 'Unable to reorder faculty sequence.'
+        );
+      }
+    }
+  };
+
   const hasAnyInput = facultyRows.some((r) => Boolean(r.scholarInput.trim()));
 
   return (
@@ -284,16 +355,6 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
 
           {isOwner && (
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenEditModal}
-                data-testid="edit-department-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1120] bg-[#F3F1EB] hover:bg-[#E7E5DD] border border-[#E7E5DD] rounded-lg transition-colors cursor-pointer"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                <span>Edit Department</span>
-              </button>
-
               {!confirmDeleteDept ? (
                 <button
                   type="button"
@@ -466,7 +527,7 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
               </tr>
             </thead>
             <tbody>
-              {facultyAnalytics.map((fac) => (
+              {displayedFaculty.map((fac, rowIndex) => (
                 <tr
                   key={fac.scholarUserId}
                   data-testid={`faculty-row-${fac.scholarUserId}`}
@@ -537,6 +598,36 @@ export const DepartmentFacultyPanel: React.FC<DepartmentFacultyPanelProps> = ({
                       )}
                       {isOwner && (
                         <>
+                          {displayedFaculty.length > 1 && (
+                            <div className="inline-flex items-center rounded-md border border-[#E7E5DD] bg-[#F9F8F4] p-0.5">
+                              <button
+                                type="button"
+                                disabled={rowIndex === 0}
+                                onClick={() =>
+                                  void handleMoveFaculty(fac.scholarUserId, 'up')
+                                }
+                                data-testid={`move-faculty-up-${fac.scholarUserId}`}
+                                aria-label={`Move ${fac.name} up`}
+                                title="Move up"
+                                className="p-1 text-slate-600 hover:text-[#1E3A8A] hover:bg-white rounded transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-slate-600"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={rowIndex === displayedFaculty.length - 1}
+                                onClick={() =>
+                                  void handleMoveFaculty(fac.scholarUserId, 'down')
+                                }
+                                data-testid={`move-faculty-down-${fac.scholarUserId}`}
+                                aria-label={`Move ${fac.name} down`}
+                                title="Move down"
+                                className="p-1 text-slate-600 hover:text-[#1E3A8A] hover:bg-white rounded transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-slate-600"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                           {confirmRemoveId === fac.scholarUserId ? (
                             <div className="inline-flex items-center gap-1">
                               <button
