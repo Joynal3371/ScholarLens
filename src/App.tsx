@@ -720,7 +720,8 @@ export default function App() {
                 ) {
                   const isStillStale =
                     pollCacheStatus === 'STALE' ||
-                    pollCacheStatus === 'STALE-REVALIDATING';
+                    pollCacheStatus === 'STALE-REVALIDATING' ||
+                    pollCacheStatus === 'STALE-HYDRATED';
                   const validExpires =
                     !isStillStale &&
                     Number.isFinite(pollExpiresAt) &&
@@ -799,7 +800,8 @@ export default function App() {
             ) {
               const isStaleResp =
                 cacheStatus === 'STALE' ||
-                cacheStatus === 'STALE-REVALIDATING';
+                cacheStatus === 'STALE-REVALIDATING' ||
+                cacheStatus === 'STALE-HYDRATED';
               applyDepartmentPayload(data, {
                 fromPopState: true,
                 skipClientCacheWrite: isStaleResp,
@@ -962,7 +964,9 @@ export default function App() {
         res.headers.get('X-ScholarLens-Cache') || ''
       ).toUpperCase();
       const isStaleRevalidating =
-        cacheStatus === 'STALE' || cacheStatus === 'STALE-REVALIDATING';
+        cacheStatus === 'STALE' ||
+        cacheStatus === 'STALE-REVALIDATING' ||
+        cacheStatus === 'STALE-HYDRATED';
       const expiresAtHeader = Number(res.headers.get('X-Cache-Expires-At') || '');
       const data = await res.json();
       if (!res.ok || !data.department) {
