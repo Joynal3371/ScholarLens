@@ -1553,13 +1553,15 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col bg-transparent text-[#0B1120] pb-24 ${
-        activePage === 'directories' ||
-        activePage === 'map' ||
-        activePage === 'publications' ||
-        activePage === 'charts'
-          ? 'lg:h-screen lg:overflow-hidden lg:pb-16'
-          : 'lg:pb-24'
+      className={`min-h-screen flex flex-col bg-transparent text-[#0B1120] ${
+        activePage === 'departments'
+          ? 'h-[100dvh] overflow-hidden pb-20'
+          : activePage === 'directories' ||
+              activePage === 'map' ||
+              activePage === 'publications' ||
+              activePage === 'charts'
+            ? 'pb-24 lg:h-screen lg:overflow-hidden lg:pb-16'
+            : 'pb-24 lg:pb-24'
       }`}
     >
       {/* Top Bar: Brand Logo and Right Actions */}
@@ -1721,24 +1723,28 @@ export default function App() {
       {/* Main Centered Multi-Page Workspace */}
       <div
         className={`flex-1 w-[94%] sm:w-[90%] md:w-[84%] max-w-[1380px] mx-auto ${
-          activePage === 'directories' ||
-          activePage === 'map' ||
-          activePage === 'publications' ||
-          activePage === 'charts'
-            ? 'py-3 sm:py-4 lg:flex lg:flex-col lg:min-h-0 lg:overflow-hidden'
-            : 'py-6 sm:py-8'
+          activePage === 'departments'
+            ? 'py-3 sm:py-4 flex flex-col min-h-0 overflow-hidden'
+            : activePage === 'directories' ||
+                activePage === 'map' ||
+                activePage === 'publications' ||
+                activePage === 'charts'
+              ? 'py-3 sm:py-4 lg:flex lg:flex-col lg:min-h-0 lg:overflow-hidden'
+              : 'py-6 sm:py-8'
         }`}
       >
         <main
           className={`relative w-full ${
-            activePage === 'directories' ||
-            activePage === 'map' ||
-            activePage === 'publications' ||
-            activePage === 'charts'
-              ? 'lg:flex-1 lg:min-h-0 lg:flex lg:flex-col gap-3.5'
-              : activePage === 'departments' || isOnHomeSearch
-                ? ''
-                : 'space-y-6'
+            activePage === 'departments'
+              ? 'flex-1 min-h-0 flex flex-col'
+              : activePage === 'directories' ||
+                  activePage === 'map' ||
+                  activePage === 'publications' ||
+                  activePage === 'charts'
+                ? 'lg:flex-1 lg:min-h-0 lg:flex lg:flex-col gap-3.5'
+                : isOnHomeSearch
+                  ? ''
+                  : 'space-y-6'
           }`}
         >
           {/* Contextual Back Bar (shown outside Home Search & Departments when Navigator isn't already hosting Back) */}

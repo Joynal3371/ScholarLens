@@ -230,73 +230,85 @@ export const DepartmentDirectorySection: React.FC<
     <section
       aria-label="Department Analytics"
       data-testid="department-directory-section"
-      className="w-full pt-[18vh] sm:pt-[22vh] pb-12 px-4"
+      className="w-full flex-1 min-h-0 flex flex-col pt-[8vh] sm:pt-[11vh] pb-2 px-4"
     >
-      <div className="w-full max-w-[580px] mx-auto">
-        <div className="text-center mb-7">
-          <h1 className="font-display text-2xl sm:text-[2rem] font-semibold text-[#0B1120] tracking-[-0.03em] leading-[1.2]">
-            Department Analytics
-          </h1>
-          <p className="text-sm leading-5 text-slate-500 mt-2">
-            Search institutional departments or build a faculty portfolio.
-          </p>
-        </div>
-
-        <form onSubmit={handleAnalyzeSubmit} noValidate className="space-y-2.5">
-          <div className="search-bar-orbit">
-            <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-white rounded-[14.5px] p-1.5">
-              <div className="relative flex-1">
-                <label
-                  htmlFor="department-directory-search-input"
-                  className="sr-only"
-                >
-                  Search by department, institution, location, or faculty
-                </label>
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="department-directory-search-input"
-                  type="text"
-                  autoFocus
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    if (submitError) setSubmitError(null);
-                  }}
-                  data-testid="department-directory-search-input"
-                  aria-label="Search by department, institution, location, or faculty"
-                  placeholder="Search by department, institution, or faculty..."
-                  className="w-full h-10 pl-10 pr-3.5 text-sm leading-5 bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none"
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <span>Search</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
+      <div className="w-full max-w-[580px] mx-auto flex-1 min-h-0 flex flex-col">
+        <div className="shrink-0">
+          <div className="text-center mb-6">
+            <h1 className="font-display text-2xl sm:text-[2rem] font-semibold text-[#0B1120] tracking-[-0.03em] leading-[1.2]">
+              Department Analytics
+            </h1>
+            <p className="text-sm leading-5 text-slate-500 mt-2">
+              Search institutional departments or build a faculty portfolio.
+            </p>
           </div>
 
-          {activeError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-3.5 py-2.5"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 text-[#BE123C]" />
-              <span>{activeError}</span>
-            </div>
-          )}
-        </form>
+          <form onSubmit={handleAnalyzeSubmit} noValidate className="space-y-2.5">
+            <div className="search-bar-orbit">
+              <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 bg-white rounded-[14.5px] p-1.5">
+                <div className="relative flex-1">
+                  <label
+                    htmlFor="department-directory-search-input"
+                    className="sr-only"
+                  >
+                    Search by department, institution, location, or faculty
+                  </label>
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="department-directory-search-input"
+                    type="text"
+                    autoFocus
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      if (submitError) setSubmitError(null);
+                    }}
+                    data-testid="department-directory-search-input"
+                    aria-label="Search by department, institution, location, or faculty"
+                    placeholder="Search by department, institution, or faculty..."
+                    className="w-full h-10 pl-10 pr-3.5 text-sm leading-5 bg-transparent rounded-xl text-[#0B1120] placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
 
-        {/* Quiet Utility Row */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs text-slate-400">
-          {isLoading && departments.length === 0 ? (
-            <span>Loading departments...</span>
-          ) : departments.length === 0 ? (
-            <>
-              {query.trim() && <span>No matching departments found.</span>}
+                <button
+                  type="submit"
+                  className="h-10 px-4 text-sm font-semibold text-white bg-[#0B1120] hover:bg-[#1E293B] rounded-xl transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <span>Search</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {activeError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 text-xs text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-3.5 py-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 text-[#BE123C]" />
+                <span>{activeError}</span>
+              </div>
+            )}
+          </form>
+
+          {/* Quiet Utility Row */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-xs text-slate-400">
+            {isLoading && departments.length === 0 ? (
+              <span>Loading departments...</span>
+            ) : departments.length === 0 ? (
+              <>
+                {query.trim() && <span>No matching departments found.</span>}
+                <button
+                  type="button"
+                  onClick={onCreateDepartment}
+                  data-testid="open-create-department-btn"
+                  className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
+                >
+                  <span>Register your department now</span>
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 onClick={onCreateDepartment}
@@ -306,78 +318,73 @@ export const DepartmentDirectorySection: React.FC<
                 <span>Register your department now</span>
                 <Plus className="w-3.5 h-3.5" />
               </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={onCreateDepartment}
-              data-testid="open-create-department-btn"
-              className="inline-flex items-center gap-1 font-medium text-[#0B1120] hover:text-[#1E3A8A] transition-colors cursor-pointer"
-            >
-              <span>Register your department now</span>
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          )}
+            )}
+          </div>
         </div>
 
-        {/* Hairline List of Registered Departments */}
+        {/* Independently Scrollable Hairline List of Registered Departments */}
         {departments.length > 0 && (
-          <div className="mt-7 border-t border-[#E7E5DD] divide-y divide-[#E7E5DD]">
-            {departments.map((dept) => {
-              const facultyTotal =
-                dept.facultyCount || (dept.faculty ? dept.faculty.length : 0);
-              const metaLine = [
-                dept.universityName,
-                [dept.city, dept.country].filter(Boolean).join(', '),
-              ]
-                .filter(Boolean)
-                .join(' · ');
+          <div
+            data-testid="department-directory-scroll-list"
+            className="mt-5 w-full max-w-[490px] mx-auto flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+          >
+            <div className="border-t border-[#E7E5DD] divide-y divide-[#E7E5DD] pb-2">
+              {departments.map((dept) => {
+                const facultyTotal =
+                  dept.facultyCount || (dept.faculty ? dept.faculty.length : 0);
+                const metaLine = [
+                  dept.universityName,
+                  [dept.city, dept.country].filter(Boolean).join(', '),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
 
-              return (
-                <article
-                  key={dept.departmentId}
-                  data-testid={`department-card-${dept.departmentId}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectDepartment(dept.departmentId)}
-                    data-testid={`open-department-btn-${dept.departmentId}`}
-                    className="group w-full text-left py-3.5 px-2.5 -mx-2.5 rounded-xl hover:bg-white/75 transition-colors flex items-center justify-between gap-4 cursor-pointer"
+                return (
+                  <article
+                    key={dept.departmentId}
+                    data-testid={`department-card-${dept.departmentId}`}
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-7 h-7 rounded-lg flex items-center justify-center overflow-hidden shrink-0">
-                        {dept.logoUrl ? (
-                          <img
-                            src={dept.logoUrl}
-                            alt={`${dept.departmentName} logo`}
-                            className="w-full h-full object-contain"
-                          />
-                        ) : (
-                          <Building2 className="w-4 h-4 text-slate-400 group-hover:text-[#0B1120] transition-colors" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-display text-sm font-semibold text-[#0B1120] group-hover:text-[#1E3A8A] tracking-[-0.01em] truncate transition-colors">
-                          {dept.departmentName}
+                    <button
+                      type="button"
+                      onClick={() => onSelectDepartment(dept.departmentId)}
+                      data-testid={`open-department-btn-${dept.departmentId}`}
+                      className="group w-full text-left py-2.5 px-2 rounded-lg hover:bg-white/75 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div className="w-6 h-6 rounded-md flex items-center justify-center overflow-hidden shrink-0">
+                          {dept.logoUrl ? (
+                            <img
+                              src={dept.logoUrl}
+                              alt={`${dept.departmentName} logo`}
+                              className="w-full h-full object-contain"
+                            />
+                          ) : (
+                            <Building2 className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0B1120] transition-colors" />
+                          )}
                         </div>
-                        {metaLine && (
-                          <div className="text-xs text-slate-500 truncate mt-0.5">
-                            {metaLine}
+                        <div className="min-w-0 flex-1">
+                          <div className="font-display text-[13px] leading-snug font-semibold text-[#0B1120] group-hover:text-[#1E3A8A] tracking-[-0.01em] truncate transition-colors">
+                            {dept.departmentName}
                           </div>
-                        )}
+                          {metaLine && (
+                            <div className="text-[11px] leading-tight text-slate-500 truncate mt-0.5">
+                              {metaLine}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="text-xs font-mono text-slate-400 tabular-nums whitespace-nowrap">
-                        {facultyTotal} faculty
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#0B1120] group-hover:translate-x-0.5 transition-all" />
-                    </div>
-                  </button>
-                </article>
-              );
-            })}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-mono text-slate-400 tabular-nums whitespace-nowrap">
+                          {facultyTotal} faculty
+                        </span>
+                        <ArrowRight className="w-3 h-3 text-slate-400 group-hover:text-[#0B1120] group-hover:translate-x-0.5 transition-all" />
+                      </div>
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
