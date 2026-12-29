@@ -1,0 +1,31 @@
+{
+  "name": "ScholarLens Analytics — Research Profile & Global Collaboration Analytics",
+  "short_name": "ScholarLens",
+  "description": "Analyze Google Scholar profiles and academic departments with SCImago Q1–Q4 journal breakdowns, interactive citation-range filtering, a 3D collaboration globe, co-author registries, and PDF reports.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F9F8F4",
+  "theme_color": "#0B1120",
+  "lang": "en",
+  "categories": ["education", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

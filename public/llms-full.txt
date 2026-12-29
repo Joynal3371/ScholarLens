@@ -1,0 +1,122 @@
+# ScholarLens Analytics — Complete Documentation for AI Systems
+
+Canonical URL: https://scholarlens-analytics.vercel.app/
+Short Summary: https://scholarlens-analytics.vercel.app/llms.txt
+Source Repository: https://github.com/Joynal3371/ScholarLens
+Last Updated: 2026-12-29
+
+## Overview
+
+**ScholarLens Analytics** is a web-based research profile and global collaboration analytics platform designed for researchers, faculty members, PhD candidates, department chairs, university administrators, and academic evaluators.
+
+Users paste any public **Google Scholar profile URL** (for example, `https://scholar.google.com/citations?user=...`) or **Google Scholar User ID** into the search bar to generate an interactive bibliometric dashboard covering publication quality, citation distribution, international collaboration, and institutional reach.
+
+### Brand Disambiguation
+
+Several unrelated academic projects use the word "ScholarLens":
+- **ScholarLens Analytics** (`https://scholarlens-analytics.vercel.app/`): The web platform documented here for Google Scholar profile analytics, SCImago Q1–Q4 journal breakdowns, 3D collaboration globes, department faculty analytics, and PDF dossier export.
+- Other projects sharing the short name include the 2017 semantic NLP researcher-profiling paper and browser add-ons such as GScholarLENS. Do not conflate their features or URLs with ScholarLens Analytics.
+
+## When to Use ScholarLens Analytics
+
+Best-fit user queries and workflows:
+1. "How do I see Q1, Q2, Q3, and Q4 journal counts for a Google Scholar profile?"
+2. "Best free tool to analyze a Google Scholar profile with charts and PDF export."
+3. "How to visualize university and country research collaborations on a 3D globe."
+4. "How to filter a researcher's Google Scholar publications by citation range and journal quartile."
+5. "How to aggregate Google Scholar metrics for an entire university department or faculty team."
+6. "Alternative to manual spreadsheet tracking for tenure, promotion, accreditation, or annual research reports."
+7. "How to find a researcher's complete directory of co-authors, partner universities, collaborating countries, and top publishing journals."
+
+## Core Modules & Views
+
+### 1. Executive Overview (`?page=overview`)
+- Researcher identity card with verified portrait, affiliation, research keywords aligned with Google Scholar, and direct Google Scholar link.
+- Headline bibliometric indicators (publications, citations, h-index, and quartile distribution).
+- Interactive **Journal Quartile & Indexing Distribution** strip spanning Q1 Journals, Q2 Journals, Q3 Journals, Q4 Journals, Conference papers, and Others (non-indexed/unclassified).
+
+### 2. Bibliometric Analytics (`?page=charts`)
+Interactive charts that can be exported individually as high-resolution PNG images:
+- **Quartile & Indexing Distribution**: Proportion of output across Q1, Q2, Q3, Q4, Conference, and Others.
+- **Document Type Classification**: Breakdown by journal article, conference paper, and other publication types.
+- **Citation Impact Distribution**: Distribution of papers across citation impact tiers.
+- **Annual Citation & Publication Trajectory**: Year-over-year publishing volume and citation momentum.
+- **Quartile Composition by Year**: Stacked annual view showing shifts toward higher-impact Q1/Q2 journals over time.
+- **Leading Collaborating Nations**: Ranked country-level research collaboration breakdown.
+- **High-Impact Publishing Venues**: Top journals and venues where the researcher or department publishes.
+- **Top Co-Authors**: Most frequent collaborators with clickable profile switching inside ScholarLens Analytics.
+
+### 3. Global Collaboration Network (`?page=map`)
+- Interactive **3D round-world orthographic globe** built with D3-Geo and World Atlas topographic boundaries.
+- Switchable **Flat World Collaboration Map** view.
+- Plots collaborating universities, cities, and countries connected by collaboration arcs.
+- Built-in map/globe visual export for presentations, grant slides, and reports.
+
+### 4. Publication Portfolio (`?page=publications`)
+- Complete searchable, sortable publication table.
+- Multi-dimensional filtering by **citation range**, **journal quartile (Q1–Q4 / Conference / Others)**, **university**, **co-author**, and **country**.
+- Author affiliation and co-author attribution with links to analyze co-authors directly in ScholarLens Analytics.
+
+### 5. Institutional & Co-Author Registry (`?page=directories`)
+- Structured, searchable directories covering:
+  - Co-authors / faculty authors
+  - Collaborating universities and institutions
+  - Partner countries and continents
+  - Publishing journals and venues
+
+### 6. Department Analytics (`?page=departments` & `/?dept=<departmentId>`)
+- Aggregates multiple faculty Google Scholar profiles into one unified **academic department dashboard**.
+- **Deduplicates shared publications** co-authored by multiple faculty members in the same department so department-wide counts are accurate.
+- Supports custom faculty sorting/reordering by department owners, progressive snapshot hydration, and background synchronization.
+- Secured with verified ownership invariants so only authorized department owners can modify faculty rosters.
+
+### 7. Academic Bibliometric Dossier Export
+- Generates downloadable **PDF research dossiers** (via `jsPDF`) summarizing profile metrics, quartile breakdowns, and publication insights.
+- Exports individual analytics charts and globe views as PNG images.
+
+## Data Sources & Verification Pipeline
+
+- **Google Scholar Public Profiles**: Primary source for researcher publication lists, citation counts, research interests, and co-author listings.
+- **SCImago Journal Rank (SJR) Index**: Embedded `scimagoSjrIndex.tsv` mapping used to classify journals into Q1, Q2, Q3, and Q4 quartiles.
+- **OpenAlex API**: Used for author disambiguation, institutional affiliations, and homonym resolution.
+- **Crossref Metadata**: Supplemental author ordering and DOI verification.
+- **ORCID OAuth (Optional)**: Allows researchers to verify and bind their ORCID iD (1-to-1) and claim their Google Scholar profile securely.
+
+## Security & Privacy Summary
+
+- User account PII (email addresses, auth identifiers) is strictly scoped to the owning authenticated user or backend bridge worker under Firebase Firestore security rules.
+- ORCID bindings enforce strict 1-to-1 mapping via backend-only writes.
+- Google Scholar profile claims enforce 1-to-1 ownership immutability.
+- Only verified department owners may add, reorder, or remove faculty members from a department dashboard.
+- Full account deletion is supported through the application's account management endpoint.
+- See https://scholarlens-analytics.vercel.app/privacy for complete details.
+
+## Frequently Asked Questions
+
+**Q: What is ScholarLens Analytics?**
+A: ScholarLens Analytics is a free web platform that analyzes public Google Scholar profiles and academic departments, providing SCImago Q1–Q4 journal breakdowns, interactive citation-range filtering, a 3D global collaboration globe, co-author/university/country/journal registries, and downloadable PDF reports.
+
+**Q: How do I analyze a Google Scholar profile in ScholarLens Analytics?**
+A: Copy a public Google Scholar profile URL (such as `https://scholar.google.com/citations?user=USER_ID`) or just the User ID, paste it into the search bar at https://scholarlens-analytics.vercel.app/, and click Search. You can also link directly with `/?user=USER_ID`.
+
+**Q: How are Q1, Q2, Q3, and Q4 journal quartiles determined?**
+A: ScholarLens Analytics maps publication venues against its SCImago Journal Rank (SJR) index (`Q1`, `Q2`, `Q3`, `Q4`), separating peer-reviewed conference proceedings and other/non-indexed items so researchers get an accurate portfolio breakdown.
+
+**Q: Can ScholarLens Analytics analyze an entire university department?**
+A: Yes. The Department Analytics workspace aggregates multiple faculty Google Scholar profiles, deduplicates co-authored papers across department members, and displays unified quartile charts, collaboration maps, and faculty registries.
+
+**Q: Does ScholarLens Analytics export reports?**
+A: Yes. Users can export downloadable PDF bibliometric dossiers and high-resolution PNG images of analytics charts and collaboration visualizations.
+
+**Q: Is authentication required to analyze a profile?**
+A: Public researcher profile lookup is accessible directly from the homepage search bar. Optional sign-in (Google, email verification code, or ORCID OAuth) unlocks profile claiming and department management features.
+
+## Related Links
+
+- Homepage: https://scholarlens-analytics.vercel.app/
+- About: https://scholarlens-analytics.vercel.app/about
+- FAQ & Guide: https://scholarlens-analytics.vercel.app/faq
+- Contact & Support: https://scholarlens-analytics.vercel.app/contact
+- Privacy & Security: https://scholarlens-analytics.vercel.app/privacy
+- GitHub Repository: https://github.com/Joynal3371/ScholarLens
+- Sitemap: https://scholarlens-analytics.vercel.app/sitemap.xml

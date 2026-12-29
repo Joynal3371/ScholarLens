@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FAQ &amp; User Guide — ScholarLens Analytics</title>
+    <meta
+      name="description"
+      content="Answers to common questions about analyzing Google Scholar profiles, SCImago Q1–Q4 journal quartiles, 3D collaboration globes, department faculty analytics, citation-range filtering, and PDF reports in ScholarLens Analytics."
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <link rel="canonical" href="https://scholarlens-analytics.vercel.app/faq" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="alternate" type="text/markdown" href="https://scholarlens-analytics.vercel.app/llms.txt" title="ScholarLens Analytics LLM Summary" />
+    <meta property="og:site_name" content="ScholarLens Analytics" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://scholarlens-analytics.vercel.app/faq" />
+    <meta property="og:title" content="FAQ &amp; User Guide — ScholarLens Analytics" />
+    <meta property="og:description" content="Step-by-step guide and frequently asked questions about ScholarLens Analytics." />
+    <meta property="og:image" content="https://scholarlens-analytics.vercel.app/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="FAQ &amp; User Guide — ScholarLens Analytics" />
+    <meta name="twitter:description" content="How to analyze Google Scholar profiles, Q1–Q4 quartiles, 3D collaboration maps, and academic departments." />
+    <meta name="twitter:image" content="https://scholarlens-analytics.vercel.app/og-image.png" />
+    <meta name="theme-color" content="#0B1120" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is ScholarLens Analytics?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "ScholarLens Analytics is a free web-based bibliometric analytics platform that analyzes public Google Scholar researcher profiles and university departments with SCImago SJR Q1–Q4 journal quartile breakdowns, interactive citation-range filtering, a 3D round-world collaboration globe, institutional and co-author registries, and downloadable PDF dossiers."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I analyze a Google Scholar profile in ScholarLens Analytics?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Copy any public Google Scholar profile URL (such as https://scholar.google.com/citations?user=USER_ID) or just the Google Scholar User ID, paste it into the search bar at https://scholarlens-analytics.vercel.app/, and click Search. You can also share a direct link using /?user=USER_ID."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How are Q1, Q2, Q3, and Q4 journal quartiles calculated?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "ScholarLens Analytics matches publication venues against its embedded SCImago Journal Rank (SJR) index to categorize journal articles into Q1, Q2, Q3, and Q4 quartiles, while separating conference proceedings and non-indexed/other publications."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can ScholarLens Analytics visualize international research collaborations?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. The Global Collaboration Network view provides both an interactive 3D orthographic globe and a flat world map plotting collaborating universities, cities, and countries alongside leading collaborating nation charts and complete co-author registries."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does ScholarLens Analytics support university department and faculty analytics?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Department Analytics aggregates multiple faculty Google Scholar profiles into one unified dashboard, deduplicating shared co-authored publications so department totals, Q1–Q4 breakdowns, collaboration maps, and faculty registries remain accurate."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I export PDF reports and charts from ScholarLens Analytics?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. You can download a publication-grade academic bibliometric dossier as a PDF and export individual analytics charts and globe visuals as high-resolution PNG images for CVs, tenure reviews, grants, and presentations."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How is ScholarLens Analytics different from other projects named ScholarLens?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "ScholarLens Analytics (scholarlens-analytics.vercel.app) is a live web platform for Google Scholar profile analytics, SCImago Q1–Q4 journal classification, 3D collaboration mapping, and department aggregation. It is unrelated to the 2017 semantic NLP paper named ScholarLens or browser extensions such as GScholarLENS."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Do I need an account to use ScholarLens Analytics?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No account is required to analyze public Google Scholar profiles. Optional sign-in via Google, email verification code, or ORCID OAuth enables claiming your Google Scholar profile and managing university department dashboards."
+                }
+              }
+            ]
+          },
+          {
+            "@type": "HowTo",
+            "name": "How to Analyze a Google Scholar Profile with ScholarLens Analytics",
+            "description": "Step-by-step guide to generating Q1–Q4 journal breakdowns, collaboration maps, and PDF dossiers from a public Google Scholar profile.",
+            "step": [
+              { "@type": "HowToStep", "position": 1, "name": "Copy Google Scholar URL or ID", "text": "Open a public Google Scholar profile and copy either the full URL (https://scholar.google.com/citations?user=...) or the User ID parameter." },
+              { "@type": "HowToStep", "position": 2, "name": "Run Analysis", "text": "Paste the URL or ID into the search box at https://scholarlens-analytics.vercel.app/ and select Search." },
+              { "@type": "HowToStep", "position": 3, "name": "Explore Analytics Tabs", "text": "Review Executive Overview, Bibliometric Analytics charts (Q1–Q4 quartiles, annual trajectory, citation distribution), the 3D Global Collaboration Network globe, Publication Portfolio filters, and the Institutional & Co-Author Registry." },
+              { "@type": "HowToStep", "position": 4, "name": "Export Report", "text": "Download a PDF bibliometric dossier or export charts and maps as PNG images." }
+            ]
+          },
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://scholarlens-analytics.vercel.app/" },
+              { "@type": "ListItem", "position": 2, "name": "FAQ & Guide", "item": "https://scholarlens-analytics.vercel.app/faq" }
+            ]
+          }
+        ]
+      }
+    </script>
+    <style>
+      :root { --bg:#F9F8F4; --ink:#0B1120; --muted:#475569; --accent:#1E3A8A; --card:#FFFFFF; --border:#E2E8F0; }
+      * { box-sizing: border-box; }
+      body { margin:0; font-family:'Plus Jakarta Sans',system-ui,sans-serif; background:var(--bg); color:var(--ink); line-height:1.68; -webkit-font-smoothing:antialiased; }
+      a { color:var(--accent); text-decoration:none; }
+      a:hover { text-decoration:underline; }
+      header { background:#fff; border-bottom:1px solid var(--border); }
+      .nav { max-width:960px; margin:0 auto; padding:16px 24px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+      .brand { display:flex; align-items:center; gap:10px; font-weight:700; color:var(--ink); font-size:1.05rem; }
+      .brand:hover { text-decoration:none; }
+      .links { display:flex; gap:18px; font-size:0.9rem; font-weight:500; flex-wrap:wrap; }
+      main { max-width:860px; margin:0 auto; padding:48px 24px 72px; }
+      h1 { font-family:'Fraunces',Georgia,serif; font-size:clamp(2rem,4vw,2.75rem); line-height:1.15; letter-spacing:-0.025em; margin:0 0 16px; }
+      h2 { font-family:'Fraunces',Georgia,serif; font-size:1.5rem; margin:36px 0 12px; letter-spacing:-0.015em; }
+      p, li { color:#334155; font-size:1rem; }
+      .lead { font-size:1.125rem; color:var(--muted); margin:0 0 32px; }
+      details { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:18px 22px; margin:12px 0; }
+      summary { font-weight:600; color:var(--ink); cursor:pointer; font-size:1.02rem; }
+      details p { margin:12px 0 0; }
+      code { font-family:'JetBrains Mono',monospace; background:#F1F5F9; padding:2px 6px; border-radius:6px; font-size:0.9em; }
+      .cta { display:inline-block; background:var(--ink); color:#fff; padding:12px 22px; border-radius:12px; font-weight:600; margin-top:16px; }
+      .cta:hover { background:#1E293B; text-decoration:none; }
+      footer { border-top:1px solid var(--border); background:#fff; padding:28px 24px; font-size:0.875rem; color:var(--muted); }
+      .foot-inner { max-width:960px; margin:0 auto; display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <nav class="nav" aria-label="Primary navigation">
+        <a class="brand" href="/">
+          <img src="/favicon.svg" alt="ScholarLens Analytics logo" width="28" height="28" />
+          <span>ScholarLens Analytics</span>
+        </a>
+        <div class="links">
+          <a href="/">Launch App</a>
+          <a href="/about">About</a>
+          <a href="/faq" aria-current="page">FAQ &amp; Guide</a>
+          <a href="/contact">Contact</a>
+          <a href="/privacy">Privacy</a>
+        </div>
+      </nav>
+    </header>
+
+    <main>
+      <h1>FAQ &amp; User Guide</h1>
+      <p class="lead">
+        Everything you need to know about analyzing Google Scholar profiles, SCImago Q1–Q4 journal quartiles, 3D collaboration globes, department faculty analytics, and PDF reports.
+      </p>
+
+      <section>
+        <h2>Quick-Start Guide</h2>
+        <ol>
+          <li><strong>Copy a Google Scholar profile link or ID:</strong> Find any public profile URL like <code>https://scholar.google.com/citations?user=USER_ID</code> or copy just the <code>USER_ID</code>.</li>
+          <li><strong>Analyze in ScholarLens Analytics:</strong> Paste it into the search bar on the <a href="/">homepage</a> and click <strong>Search</strong>.</li>
+          <li><strong>Explore five analytics workspaces:</strong> Switch between <em>Executive Overview</em>, <em>Bibliometric Analytics</em>, <em>Global Collaboration Network</em> (3D globe &amp; flat map), <em>Publication Portfolio</em>, and <em>Institutional &amp; Co-Author Registry</em>.</li>
+          <li><strong>Share or export:</strong> Share direct links via <code>/?user=USER_ID</code> or <code>/?dept=DEPT_ID</code>, or download a PDF bibliometric dossier and PNG chart exports.</li>
+        </ol>
+      </section>
+
+      <section>
+        <h2>Frequently Asked Questions</h2>
+
+        <details open>
+          <summary>What is ScholarLens Analytics?</summary>
+          <p>ScholarLens Analytics is a free web-based bibliometric analytics platform that analyzes public Google Scholar researcher profiles and university departments with SCImago SJR Q1–Q4 journal quartile breakdowns, interactive citation-range filtering, a 3D round-world collaboration globe, institutional and co-author registries, and downloadable PDF dossiers.</p>
+        </details>
+
+        <details>
+          <summary>How do I analyze a Google Scholar profile in ScholarLens Analytics?</summary>
+          <p>Copy any public Google Scholar profile URL or User ID, paste it into the search bar at <a href="/">https://scholarlens-analytics.vercel.app/</a>, and click Search. You can also link directly with <code>/?user=USER_ID</code> and select a view using <code>&amp;page=overview|charts|map|publications|directories|departments</code>.</p>
+        </details>
+
+        <details>
+          <summary>How are Q1, Q2, Q3, and Q4 journal quartiles calculated?</summary>
+          <p>ScholarLens Analytics matches publication venues against its embedded SCImago Journal Rank (SJR) index to categorize journal articles into Q1, Q2, Q3, and Q4 quartiles, while separating conference proceedings and non-indexed/other publications.</p>
+        </details>
+
+        <details>
+          <summary>Can ScholarLens Analytics visualize international research collaborations?</summary>
+          <p>Yes. The Global Collaboration Network view provides both an interactive 3D orthographic globe and a flat world map plotting collaborating universities, cities, and countries alongside leading collaborating nation charts and complete co-author registries.</p>
+        </details>
+
+        <details>
+          <summary>Does ScholarLens Analytics support university department and faculty analytics?</summary>
+          <p>Yes. Department Analytics aggregates multiple faculty Google Scholar profiles into one unified dashboard, deduplicating shared co-authored publications so department totals, Q1–Q4 breakdowns, collaboration maps, and faculty registries remain accurate.</p>
+        </details>
+
+        <details>
+          <summary>Can I export PDF reports and charts from ScholarLens Analytics?</summary>
+          <p>Yes. You can download a publication-grade academic bibliometric dossier as a PDF and export individual analytics charts and globe visuals as high-resolution PNG images for CVs, tenure reviews, grants, and presentations.</p>
+        </details>
+
+        <details>
+          <summary>How is ScholarLens Analytics different from other projects named ScholarLens?</summary>
+          <p>ScholarLens Analytics (<code>scholarlens-analytics.vercel.app</code>) is a live web platform for Google Scholar profile analytics, SCImago Q1–Q4 journal classification, 3D collaboration mapping, and department aggregation. It is unrelated to the 2017 semantic NLP paper named ScholarLens or browser extensions such as GScholarLENS.</p>
+        </details>
+
+        <details>
+          <summary>Do I need an account to use ScholarLens Analytics?</summary>
+          <p>No account is required to analyze public Google Scholar profiles. Optional sign-in via Google, email verification code, or ORCID OAuth enables claiming your Google Scholar profile and managing university department dashboards.</p>
+        </details>
+      </section>
+
+      <a class="cta" href="/">Try ScholarLens Analytics Now</a>
+    </main>
+
+    <footer>
+      <div class="foot-inner">
+        <span>© 2026 ScholarLens Analytics</span>
+        <span>
+          <a href="/">Home</a> ·
+          <a href="/about">About</a> ·
+          <a href="/contact">Contact</a> ·
+          <a href="/privacy">Privacy</a> ·
+          <a href="/llms.txt">llms.txt</a> ·
+          <a href="https://github.com/Joynal3371/ScholarLens" rel="noopener noreferrer">GitHub</a>
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>

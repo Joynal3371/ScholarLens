@@ -1,0 +1,103 @@
+# ScholarLens Analytics — robots.txt
+# Canonical site: https://scholarlens-analytics.vercel.app
+# AI & LLM summary: https://scholarlens-analytics.vercel.app/llms.txt
+# Full documentation: https://scholarlens-analytics.vercel.app/llms-full.txt
+
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+# Explicitly allow major search engines
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Applebot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: DuckDuckBot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+# Explicitly allow AI search, answer engines, and assistant crawlers (GEO / AEO)
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Claude-Web
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: anthropic-ai
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Perplexity-User
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Meta-ExternalAgent
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: Meta-ExternalFetcher
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: cohere-ai
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+User-agent: CCBot
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+
+Sitemap: https://scholarlens-analytics.vercel.app/sitemap.xml

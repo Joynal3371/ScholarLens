@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy &amp; Security Policy — ScholarLens Analytics</title>
+    <meta
+      name="description"
+      content="Read how ScholarLens Analytics handles public Google Scholar metadata, ORCID OAuth verification, Firebase authentication security, Firestore access controls, caching, and account deletion."
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <link rel="canonical" href="https://scholarlens-analytics.vercel.app/privacy" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="alternate" type="text/markdown" href="https://scholarlens-analytics.vercel.app/llms.txt" title="ScholarLens Analytics LLM Summary" />
+    <meta property="og:site_name" content="ScholarLens Analytics" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://scholarlens-analytics.vercel.app/privacy" />
+    <meta property="og:title" content="Privacy &amp; Security Policy — ScholarLens Analytics" />
+    <meta property="og:description" content="Data protection, ORCID security, Firestore access invariants, and account deletion for ScholarLens Analytics." />
+    <meta property="og:image" content="https://scholarlens-analytics.vercel.app/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Privacy &amp; Security Policy — ScholarLens Analytics" />
+    <meta name="twitter:description" content="How ScholarLens Analytics protects researcher accounts, ORCID bindings, and public academic metadata." />
+    <meta name="twitter:image" content="https://scholarlens-analytics.vercel.app/og-image.png" />
+    <meta name="theme-color" content="#0B1120" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500..700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebPage",
+            "url": "https://scholarlens-analytics.vercel.app/privacy",
+            "name": "Privacy & Security Policy — ScholarLens Analytics",
+            "description": "Data handling, authentication, Firestore security rules, and account deletion policy for ScholarLens Analytics.",
+            "inLanguage": "en",
+            "isPartOf": { "@id": "https://scholarlens-analytics.vercel.app/#website" }
+          },
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://scholarlens-analytics.vercel.app/" },
+              { "@type": "ListItem", "position": 2, "name": "Privacy & Security", "item": "https://scholarlens-analytics.vercel.app/privacy" }
+            ]
+          }
+        ]
+      }
+    </script>
+    <style>
+      :root { --bg:#F9F8F4; --ink:#0B1120; --muted:#475569; --accent:#1E3A8A; --card:#FFFFFF; --border:#E2E8F0; }
+      * { box-sizing: border-box; }
+      body { margin:0; font-family:'Plus Jakarta Sans',system-ui,sans-serif; background:var(--bg); color:var(--ink); line-height:1.68; -webkit-font-smoothing:antialiased; }
+      a { color:var(--accent); text-decoration:none; }
+      a:hover { text-decoration:underline; }
+      header { background:#fff; border-bottom:1px solid var(--border); }
+      .nav { max-width:960px; margin:0 auto; padding:16px 24px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+      .brand { display:flex; align-items:center; gap:10px; font-weight:700; color:var(--ink); font-size:1.05rem; }
+      .brand:hover { text-decoration:none; }
+      .links { display:flex; gap:18px; font-size:0.9rem; font-weight:500; flex-wrap:wrap; }
+      main { max-width:860px; margin:0 auto; padding:48px 24px 72px; }
+      h1 { font-family:'Fraunces',Georgia,serif; font-size:clamp(2rem,4vw,2.75rem); line-height:1.15; letter-spacing:-0.025em; margin:0 0 16px; }
+      h2 { font-family:'Fraunces',Georgia,serif; font-size:1.45rem; margin:34px 0 10px; }
+      p, li { color:#334155; font-size:1rem; }
+      .lead { font-size:1.1rem; color:var(--muted); margin:0 0 28px; }
+      .meta { font-size:0.875rem; color:var(--muted); margin-bottom:24px; }
+      footer { border-top:1px solid var(--border); background:#fff; padding:28px 24px; font-size:0.875rem; color:var(--muted); }
+      .foot-inner { max-width:960px; margin:0 auto; display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <nav class="nav" aria-label="Primary navigation">
+        <a class="brand" href="/">
+          <img src="/favicon.svg" alt="ScholarLens Analytics logo" width="28" height="28" />
+          <span>ScholarLens Analytics</span>
+        </a>
+        <div class="links">
+          <a href="/">Launch App</a>
+          <a href="/about">About</a>
+          <a href="/faq">FAQ &amp; Guide</a>
+          <a href="/contact">Contact</a>
+          <a href="/privacy" aria-current="page">Privacy</a>
+        </div>
+      </nav>
+    </header>
+
+    <main>
+      <h1>Privacy &amp; Security Policy</h1>
+      <p class="meta">Last updated: December 29, 2026</p>
+      <p class="lead">
+        ScholarLens Analytics is designed around strict data minimization, verified ownership rules, and transparency over how scholarly metadata and optional account information are handled.
+      </p>
+
+      <section>
+        <h2>1. Public Scholarly Data</h2>
+        <p>
+          When you analyze a Google Scholar profile or department, ScholarLens Analytics retrieves and aggregates publicly available scholarly metadata—including publication titles, venues, citation counts, co-author names, research interests, and institutional affiliations—supplemented by SCImago SJR journal quartiles, OpenAlex, and Crossref. Analytical snapshots may be cached temporarily to improve responsiveness and avoid excessive upstream requests.
+        </p>
+      </section>
+
+      <section>
+        <h2>2. Optional Account &amp; Authentication Data</h2>
+        <p>
+          Basic researcher profile analysis does not require signing in. If you choose to sign in (via Google Sign-In, email verification code, or ORCID OAuth) to claim your profile or manage a university department, ScholarLens Analytics processes only the minimum identity fields required for authentication and session cookies.
+        </p>
+        <ul>
+          <li>User profile documents containing personal identifiers (such as email addresses) are strictly isolated so they can only be read by the owning authenticated user or the backend service worker.</li>
+          <li>ORCID OAuth bindings enforce a 1-to-1 link between an ORCID iD and an account and are written exclusively by the backend service.</li>
+          <li>Google Scholar profile claims enforce 1-to-1 immutable ownership so no one else can hijack a claimed profile.</li>
+          <li>Department faculty rosters can only be modified by the verified department owner.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>3. Security Controls</h2>
+        <p>
+          All traffic is served over HTTPS with strict transport security (HSTS). Session tokens and email verification tokens are cryptographically signed, and database access is enforced with explicit Firestore security rules covering identity validation, field allow-lists, immutable audit timestamps, and size constraints.
+        </p>
+      </section>
+
+      <section>
+        <h2>4. Data Sharing &amp; Deletion</h2>
+        <p>
+          ScholarLens Analytics does not sell personal information to third parties. Signed-in users can remove their account and associated session data through the account deletion endpoint inside the application. For privacy questions or removal requests, please review our <a href="/contact">Contact &amp; Support</a> page.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <div class="foot-inner">
+        <span>© 2026 ScholarLens Analytics</span>
+        <span>
+          <a href="/">Home</a> ·
+          <a href="/about">About</a> ·
+          <a href="/faq">FAQ</a> ·
+          <a href="/contact">Contact</a> ·
+          <a href="/llms.txt">llms.txt</a> ·
+          <a href="https://github.com/Joynal3371/ScholarLens" rel="noopener noreferrer">GitHub</a>
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>
