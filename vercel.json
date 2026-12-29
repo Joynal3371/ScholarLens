@@ -7,18 +7,127 @@
       "maxDuration": 60
     }
   },
-  "rewrites": [
+  "routes": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/index"
+      "src": "^/api/seo$",
+      "dest": "/api/seo"
     },
     {
-      "source": "/auth/(.*)",
-      "destination": "/api/index"
+      "src": "^/api/(.*)$",
+      "dest": "/api/index"
     },
     {
-      "source": "/((?!api/|auth/|assets/).*)",
-      "destination": "/index.html"
+      "src": "^/auth/(.*)$",
+      "dest": "/api/index"
+    },
+    {
+      "src": "^/assets/(.*)$",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/(.*)$",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/$",
+      "has": [
+        {
+          "type": "header",
+          "key": "accept",
+          "value": ".*text/markdown.*"
+        }
+      ],
+      "dest": "/api/seo?mode=markdown&path=/"
+    },
+    {
+      "src": "^/(about|faq|contact|privacy)/?$",
+      "has": [
+        {
+          "type": "header",
+          "key": "accept",
+          "value": ".*text/markdown.*"
+        }
+      ],
+      "dest": "/api/seo?mode=markdown&path=/$1"
+    },
+    {
+      "src": "^/$",
+      "headers": {
+        "Vary": "Accept",
+        "Link": "</llms.txt>; rel=\"describedby\"; type=\"text/plain\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\""
+      },
+      "continue": true
+    },
+    {
+      "src": "^/(about|faq|contact|privacy)/?$",
+      "headers": {
+        "Vary": "Accept"
+      },
+      "dest": "/$1.html"
+    },
+    {
+      "src": "^/robots\\.txt$",
+      "headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "public, max-age=3600"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/sitemap\\.xml$",
+      "headers": {
+        "Content-Type": "application/xml; charset=utf-8",
+        "Cache-Control": "public, max-age=3600"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/llms(-full)?\\.txt$",
+      "headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "public, max-age=3600"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/site\\.webmanifest$",
+      "headers": {
+        "Content-Type": "application/manifest+json; charset=utf-8",
+        "Cache-Control": "public, max-age=86400"
+      },
+      "continue": true
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "^/(.*)$",
+      "has": [
+        {
+          "type": "header",
+          "key": "accept",
+          "value": ".*text/markdown.*"
+        }
+      ],
+      "dest": "/api/seo?mode=notfound&path=/$1"
+    },
+    {
+      "src": "^/(.*)$",
+      "status": 404,
+      "headers": {
+        "Vary": "Accept",
+        "Cache-Control": "no-store"
+      },
+      "dest": "/404.html"
     }
   ]
 }
