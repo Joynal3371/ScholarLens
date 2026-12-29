@@ -898,7 +898,8 @@ export default function App() {
             ).toUpperCase();
             const isBgStale =
               bgCacheStatus === 'STALE' ||
-              bgCacheStatus === 'STALE-REVALIDATING';
+              bgCacheStatus === 'STALE-REVALIDATING' ||
+              bgCacheStatus === 'STALE-HYDRATED';
             const bgExpiresAt = Number(
               bgRes.headers.get('X-Cache-Expires-At') || ''
             );
@@ -912,7 +913,11 @@ export default function App() {
                 : undefined;
             const serverIsNewer =
               bgData.lastUpdatedAt !== cachedDepartment.lastUpdatedAt ||
-              bgData.isOwner !== cachedDepartment.isOwner;
+              bgData.isOwner !== cachedDepartment.isOwner ||
+              bgData.metrics?.deduplicatedCitations !==
+                cachedDepartment.metrics?.deduplicatedCitations ||
+              bgData.metrics?.deduplicatedPublications !==
+                cachedDepartment.metrics?.deduplicatedPublications;
             if (serverIsNewer && activeDepartmentIdRef.current === cleanId) {
               applyDepartmentPayload(bgData, {
                 fromPopState: true,

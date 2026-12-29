@@ -7,8 +7,8 @@ export const DAILY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const DEPARTMENT_REFRESH_TTL_MS = DAILY_CACHE_TTL_MS;
 export const STALE_DEPARTMENT_RETENTION_MS = 7 * DAILY_CACHE_TTL_MS;
 const CACHE_SCHEMA_VERSION = 4;
-const DEFAULT_MAX_PROFILES = 250;
-const DEFAULT_MAX_DEPARTMENTS = 60;
+const DEFAULT_MAX_PROFILES = 1000;
+const DEFAULT_MAX_DEPARTMENTS = 100;
 
 export interface CachedProfilePayload {
   profile: ResearcherProfile;

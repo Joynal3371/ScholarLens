@@ -1,24 +1,24 @@
 {
   "scholarDirect": {
     "state": "closed",
-    "currentDelayMs": 1960,
+    "currentDelayMs": 9983,
     "consecutiveBlocks": 0,
     "consecutiveSuccesses": 0,
     "consecutiveTransientErrors": 1,
     "blockedUntil": 0,
-    "latencyEmaMs": 2503,
+    "latencyEmaMs": 2203,
     "headerProfileIndex": 3,
-    "lastUpdatedAt": 1798237675404
+    "lastUpdatedAt": 1798523948138
   },
   "scholarRelay": {
     "state": "open",
-    "currentDelayMs": 3600,
+    "currentDelayMs": 12000,
     "consecutiveBlocks": 1,
     "consecutiveSuccesses": 0,
     "consecutiveTransientErrors": 0,
-    "blockedUntil": 1798237874406,
-    "latencyEmaMs": 0,
-    "headerProfileIndex": 3,
-    "lastUpdatedAt": 1798237678805
+    "blockedUntil": 1798524152376,
+    "latencyEmaMs": 2933,
+    "headerProfileIndex": 2,
+    "lastUpdatedAt": 1798523952475
   }
 }

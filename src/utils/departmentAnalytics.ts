@@ -1343,3 +1343,110 @@ export function aggregateDepartmentResearcherProfiles(
     isOwner: Boolean(viewerUid && department.ownerUid === viewerUid),
   };
 }
+
+/**
+ * Reconstructs a previously live faculty member's ResearcherProfile from an existing
+ * cached DepartmentDashboardPayload when their standalone profile entry was evicted or
+ * is temporarily unreachable during upstream rate limits.
+ */
+export function reconstructFacultyProfileFromDepartmentPayload(
+  payload: DepartmentDashboardPayload | null | undefined,
+  faculty: DepartmentFacultyRecord
+): { profile: ResearcherProfile; syncedAt: string } | null {
+  const cleanId = String(faculty?.scholarUserId || '').trim();
+  const cleanIdLower = cleanId.toLowerCase();
+  if (!payload || !cleanIdLower) return null;
+
+  const row = (payload.facultyAnalytics || []).find(
+    (f) => String(f.scholarUserId || '').trim().toLowerCase() === cleanIdLower
+  );
+  if (!row || row.syncStatus !== 'live') return null;
+
+  const prefixLower = `${cleanIdLower}__`;
+  const extractedPubs: Publication[] = [];
+  for (const pub of payload.aggregatedProfile?.publications || []) {
+    const pubIdLower = String(pub.id || '').toLowerCase();
+    const matchesOwnerAffil =
+      String(pub.authorAffiliation?.scholarUserId || '')
+        .trim()
+        .toLowerCase() === cleanIdLower;
+    const matchesCoAuthor = (pub.coAuthors || []).some(
+      (ca) => String(ca.scholarUserId || '').trim().toLowerCase() === cleanIdLower
+    );
+    if (pubIdLower.startsWith(prefixLower) || matchesOwnerAffil || matchesCoAuthor) {
+      extractedPubs.push(pub);
+    }
+  }
+
+  // Only reconstruct when we can preserve their actual publications (unless they genuinely had 0 pubs)
+  if (extractedPubs.length === 0 && (row.publicationCount || 0) > 0) {
+    return null;
+  }
+
+  const papersByYear: Record<number, number> = {};
+  for (const pub of extractedPubs) {
+    if (pub.year > 1950 && pub.year <= new Date().getFullYear() + 1) {
+      papersByYear[pub.year] = (papersByYear[pub.year] || 0) + 1;
+    }
+  }
+
+  const homeUni =
+    row.homeUniversity ||
+    payload.department?.universityName ||
+    payload.aggregatedProfile?.homeUniversity ||
+    '';
+  const homeCountry =
+    row.homeCountry ||
+    payload.department?.country ||
+    payload.aggregatedProfile?.homeCountry ||
+    'Global';
+
+  const profile: ResearcherProfile = {
+    id: cleanId,
+    scholarUserId: cleanId,
+    scholarUrl:
+      row.scholarUrl ||
+      faculty.scholarUrl ||
+      `https://scholar.google.com/citations?user=${encodeURIComponent(cleanId)}&hl=en`,
+    name: row.name || faculty.name || cleanId,
+    affiliation: row.affiliation || faculty.affiliation || homeUni,
+    avatarUrl:
+      row.avatarUrl ||
+      faculty.avatarUrl ||
+      `/api/scholar/avatar?userId=${encodeURIComponent(cleanId)}&name=${encodeURIComponent(
+        row.name || faculty.name || cleanId
+      )}`,
+    homeUniversityId:
+      (homeUni
+        ? homeUni
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+        : '') ||
+      payload.aggregatedProfile?.homeUniversityId ||
+      cleanIdLower,
+    homeUniversity: homeUni,
+    homeCity:
+      payload.department?.city ||
+      payload.aggregatedProfile?.homeCity ||
+      'Global',
+    homeCountry,
+    homeLat: payload.aggregatedProfile?.homeLat || 20,
+    homeLng: payload.aggregatedProfile?.homeLng || 0,
+    verifiedDomain: payload.aggregatedProfile?.verifiedDomain || '',
+    fields: Array.isArray(row.fields) ? row.fields : [],
+    officialMetrics: {
+      totalCitations: row.totalCitations || 0,
+      hIndex: row.hIndex || 0,
+      i10Index: row.i10Index || 0,
+      ...(Object.keys(papersByYear).length > 0 ? { papersByYear } : {}),
+    },
+    publications: extractedPubs,
+  };
+
+  return {
+    profile,
+    syncedAt: row.lastSyncedAt || payload.lastUpdatedAt || new Date().toISOString(),
+  };
+}
+

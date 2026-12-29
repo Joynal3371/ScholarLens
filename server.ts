@@ -58,6 +58,7 @@ import {
   DepartmentSummary,
   FacultyProfileWithMeta,
   isSameDepartmentIdentity,
+  reconstructFacultyProfileFromDepartmentPayload,
 } from './src/utils/departmentAnalytics';
 import {
   DESIGNATED_DEPARTMENT_OWNERS,
@@ -68,6 +69,10 @@ import {
   DEPARTMENT_REFRESH_TTL_MS,
   DailyAnalysisCache,
 } from './src/server/dailyAnalysisCache';
+import {
+  FallbackProfileCacheEntry,
+  syncDepartmentPayloadWithCache,
+} from './src/server/departmentCacheSync';
 import {
   authorOrderResolver,
   applyAuthorOrderToPublication,
@@ -4075,6 +4080,11 @@ export async function buildLiveResearcherProfile(
   options?: {
     strictScholarForId?: boolean;
     onScholarStatus?: (status: ScholarPageFetchStatus, retryAfterSeconds?: number) => void;
+    facultyHint?: {
+      name?: string;
+      affiliation?: string;
+      country?: string;
+    };
   }
 ): Promise<{ profile: ResearcherProfile; source: string } | null> {
   const cleanQueryNameInput = String(queryNameInput || '').trim();
@@ -4106,6 +4116,19 @@ export async function buildLiveResearcherProfile(
   const deptFacultyRegs = isValidScholarId(effectiveUserId)
     ? getDepartmentFacultyRegisteredList(effectiveUserId)
     : [];
+  const hintName = String(options?.facultyHint?.name || '').trim();
+  const hintAffil = String(options?.facultyHint?.affiliation || '').trim();
+  const combinedFacultyRegs =
+    isValidScholarId(effectiveUserId) && (hintName || hintAffil)
+      ? [
+          ...deptFacultyRegs,
+          {
+            scholarUserId: effectiveUserId,
+            name: hintName || undefined,
+            affiliation: hintAffil || undefined,
+          },
+        ]
+      : deptFacultyRegs;
   const fastStoreIdentity =
     !effectiveQueryName && isValidScholarId(effectiveUserId)
       ? lookupScholarIdentityInStores({
@@ -4113,7 +4136,7 @@ export async function buildLiveResearcherProfile(
           colleagueList: scholarColleagueList,
           verifiedSnapshot,
           digests: bundledMirrorDigests,
-          registeredUsers: deptFacultyRegs,
+          registeredUsers: combinedFacultyRegs,
         })
       : null;
 
@@ -4124,7 +4147,7 @@ export async function buildLiveResearcherProfile(
           colleagueList: scholarColleagueList,
           verifiedSnapshot,
           digests: bundledMirrorDigests,
-          registeredUsers: deptFacultyRegs,
+          registeredUsers: combinedFacultyRegs,
         })
       : { knownWorkTitles: [], knownCollaboratorNames: [] };
 
@@ -11372,9 +11395,16 @@ app.get('/api/scholar/claim-status', async (req, res) => {
 
 const PROFILE_FRESH_TTL_MS = DAILY_CACHE_TTL_MS;
 const DEPARTMENT_PROFILE_MAX_AGE_MS = DEPARTMENT_REFRESH_TTL_MS;
+const IN_MEMORY_FALLBACK_TTL_MS = 10 * 60 * 1000;
+const inMemoryFallbackProfiles = new Map<string, FallbackProfileCacheEntry>();
 const inFlightProfileResolves = new Map<
   string,
-  Promise<{ profile: ResearcherProfile; source: string; usedStaleFallback?: boolean } | null>
+  Promise<{
+    profile: ResearcherProfile;
+    source: string;
+    usedStaleFallback?: boolean;
+    wasFreshlyFetched?: boolean;
+  } | null>
 >();
 const inFlightDepartmentDashboards = new Map<
   string,
@@ -11388,16 +11418,30 @@ const departmentSyncProgress = new Map<
 async function resolveCachedOrLiveScholarProfile(
   scholarUserId: string,
   forceRefresh: boolean = false,
-  maxAgeMs?: number
-): Promise<{ profile: ResearcherProfile; source: string; usedStaleFallback?: boolean } | null> {
+  maxAgeMs?: number,
+  options?: {
+    facultyName?: string;
+    affiliationHint?: string;
+  }
+): Promise<{
+  profile: ResearcherProfile;
+  source: string;
+  usedStaleFallback?: boolean;
+  wasFreshlyFetched?: boolean;
+} | null> {
   const cleanId = scholarUserId.trim();
   if (!isValidScholarId(cleanId)) return null;
-  const cacheKey = `${cleanId.toLowerCase()}::`;
+  const cleanIdLower = cleanId.toLowerCase();
+  const cacheKey = `${cleanIdLower}::`;
 
   if (!forceRefresh) {
     const dailyCached = dailyAnalysisCache.getProfile(cleanId, undefined, maxAgeMs);
     if (dailyCached && dailyCached.data.source === 'google-scholar-official') {
-      return dailyCached.data;
+      return {
+        ...dailyCached.data,
+        usedStaleFallback: false,
+        wasFreshlyFetched: false,
+      };
     }
     const memCached = profileCache.get(cacheKey);
     const effectiveMemTtl =
@@ -11409,7 +11453,11 @@ async function resolveCachedOrLiveScholarProfile(
       memCached.data.source === 'google-scholar-official' &&
       Date.now() - memCached.timestamp < effectiveMemTtl
     ) {
-      return memCached.data;
+      return {
+        ...memCached.data,
+        usedStaleFallback: false,
+        wasFreshlyFetched: false,
+      };
     }
   }
 
@@ -11421,10 +11469,54 @@ async function resolveCachedOrLiveScholarProfile(
 
   const promise = (async () => {
     try {
-      let built = await buildLiveResearcherProfile(cleanId, '');
+      const gsRateLimited =
+        scholarDirectController.isBlocked() && !hasAnyScholarApiProvider();
+      let built: { profile: ResearcherProfile; source: string } | null = null;
       let usedStaleFallback = false;
+
+      if (gsRateLimited) {
+        const staleEntry = dailyAnalysisCache.getStaleProfile(cleanId, options?.facultyName);
+        if (
+          staleEntry?.data?.source === 'google-scholar-official' &&
+          staleEntry.data.profile?.publications?.length > 0
+        ) {
+          built = staleEntry.data;
+          usedStaleFallback = true;
+        } else {
+          const verifiedSnap =
+            getVerifiedScholarSnapshots()[cleanId]?.profile ||
+            getVerifiedScholarSnapshots()[cleanId];
+          if (verifiedSnap?.publications?.length > 0) {
+            built = {
+              profile: verifiedSnap as ResearcherProfile,
+              source: 'google-scholar-official',
+            };
+            usedStaleFallback = true;
+          } else {
+            const memFallback = inMemoryFallbackProfiles.get(cleanIdLower);
+            if (
+              memFallback &&
+              Date.now() - memFallback.timestamp < IN_MEMORY_FALLBACK_TTL_MS &&
+              memFallback.data.profile?.publications?.length > 0
+            ) {
+              built = memFallback.data;
+              usedStaleFallback = true;
+            }
+          }
+        }
+      }
+
+      if (!built) {
+        built = await buildLiveResearcherProfile(cleanId, '', {
+          strictScholarForId: true,
+          facultyHint: options
+            ? { name: options.facultyName, affiliation: options.affiliationHint }
+            : undefined,
+        });
+      }
+
       if (!built || built.source !== 'google-scholar-official') {
-        const staleEntry = dailyAnalysisCache.getStaleProfile(cleanId);
+        const staleEntry = dailyAnalysisCache.getStaleProfile(cleanId, options?.facultyName);
         const verifiedSnap =
           getVerifiedScholarSnapshots()[cleanId]?.profile ||
           getVerifiedScholarSnapshots()[cleanId];
@@ -11442,6 +11534,7 @@ async function resolveCachedOrLiveScholarProfile(
           usedStaleFallback = true;
         }
       }
+
       if (!built?.profile) return null;
       built.profile.publications = enrichAndPrewarmProfileCoAuthors(
         built.profile.publications || []
@@ -11458,8 +11551,18 @@ async function resolveCachedOrLiveScholarProfile(
           void getSocialStore().recordResearcherWorksDigest(digest).catch(() => {});
         }
         profileCache.set(cacheKey, { timestamp: Date.now(), data: built });
+        inMemoryFallbackProfiles.delete(cleanIdLower);
+      } else if ((built.profile.publications || []).length > 0) {
+        inMemoryFallbackProfiles.set(cleanIdLower, {
+          timestamp: Date.now(),
+          data: built,
+        });
       }
-      return { ...built, usedStaleFallback: !isFreshOfficial };
+      return {
+        ...built,
+        usedStaleFallback: !isFreshOfficial,
+        wasFreshlyFetched: isFreshOfficial,
+      };
     } finally {
       inFlightProfileResolves.delete(inflightKey);
     }
@@ -11489,6 +11592,13 @@ async function buildLiveDepartmentDashboardPayload(
   );
   const isRefreshPass = skipDepartmentCache || Boolean(profileMaxAgeMs);
 
+  // Capture any previously cached department snapshot BEFORE progressive saves mutate it
+  const priorExistingCache = dailyAnalysisCache.getDepartmentWithStatus(
+    department.departmentId,
+    null,
+    department.ownerUid
+  );
+
   if (!skipDepartmentCache) {
     const cachedDept = dailyAnalysisCache.getDepartment(
       department.departmentId,
@@ -11496,7 +11606,20 @@ async function buildLiveDepartmentDashboardPayload(
       department.ownerUid
     );
     if (cachedDept) {
-      return cachedDept.data;
+      const synced = syncDepartmentPayloadWithCache(
+        department,
+        { ...cachedDept, isStale: false },
+        {
+          dailyCache: dailyAnalysisCache,
+          fallbackProfiles: inMemoryFallbackProfiles,
+          fallbackTtlMs: IN_MEMORY_FALLBACK_TTL_MS,
+          verifiedSnapshots: getVerifiedScholarSnapshots(),
+          authorOrders: authorOrderResolver.getCachedOrders(),
+          profileMaxAgeMs: profileMaxAgeMs || DEPARTMENT_PROFILE_MAX_AGE_MS,
+          viewerUid,
+        }
+      );
+      return synced ? synced.payload : cachedDept.data;
     }
   }
 
@@ -11506,18 +11629,26 @@ async function buildLiveDepartmentDashboardPayload(
     buildPromise = (async () => {
       try {
         const facultyList = department.faculty || [];
-        const concurrency = 3;
+        const verifiedSnapshots = getVerifiedScholarSnapshots();
+        const priorLiveCount =
+          priorExistingCache?.data.facultyAnalytics?.filter(
+            (f) => f.syncStatus === 'live'
+          ).length ?? 0;
+
         const results: FacultyProfileWithMeta[] = new Array(facultyList.length);
+        const facultyIsOfficialFresh = new Array<boolean>(facultyList.length).fill(false);
         const seedMeta = new Array<{
           isFreshWithinMaxAge: boolean;
           citations: number;
           cachedAt: number;
+          hadPriorProfile: boolean;
         }>(facultyList.length);
 
-        // Seed results from existing cache so progressive saves always include every faculty member.
+        // Seed results from standalone profile cache, reconstructed prior department snapshot,
+        // bundled verified snapshots, or in-memory OpenAlex fallback so progressive builds never drop faculty.
         for (let idx = 0; idx < facultyList.length; idx++) {
           const fac = facultyList[idx];
-          const existing = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+          const existing = dailyAnalysisCache.getStaleProfile(fac.scholarUserId, fac.name);
           const freshForWindow =
             !forceRefresh &&
             Boolean(
@@ -11527,24 +11658,55 @@ async function buildLiveDepartmentDashboardPayload(
                 profileMaxAgeMs
               )
             );
-          if (existing?.data?.profile) {
-            const p = existing.data.profile;
+          const reconstructed =
+            !existing?.data?.profile && priorExistingCache
+              ? reconstructFacultyProfileFromDepartmentPayload(
+                  priorExistingCache.data,
+                  fac
+                )
+              : null;
+          const verifiedRaw = verifiedSnapshots?.[fac.scholarUserId];
+          const verifiedProf = (verifiedRaw?.profile || verifiedRaw) as
+            | ResearcherProfile
+            | undefined;
+          const memFallback = inMemoryFallbackProfiles.get(
+            fac.scholarUserId.trim().toLowerCase()
+          );
+
+          const seededProfile =
+            existing?.data?.profile ||
+            reconstructed?.profile ||
+            (verifiedProf && Array.isArray(verifiedProf.publications) && verifiedProf.publications.length > 0
+              ? verifiedProf
+              : null) ||
+            (memFallback &&
+            Date.now() - memFallback.timestamp < IN_MEMORY_FALLBACK_TTL_MS
+              ? memFallback.data.profile
+              : null);
+
+          if (seededProfile) {
             results[idx] = {
               record: fac,
               profile: {
-                ...p,
+                ...seededProfile,
                 avatarUrl:
-                  p.avatarUrl ||
+                  seededProfile.avatarUrl ||
                   `/api/scholar/avatar?userId=${encodeURIComponent(
-                    p.scholarUserId
-                  )}&name=${encodeURIComponent(p.name)}`,
+                    seededProfile.scholarUserId || fac.scholarUserId
+                  )}&name=${encodeURIComponent(seededProfile.name || fac.name)}`,
               },
-              syncedAt: new Date(existing.cachedAt).toISOString(),
+              syncedAt: existing?.cachedAt
+                ? new Date(existing.cachedAt).toISOString()
+                : reconstructed?.syncedAt || new Date().toISOString(),
             };
+            facultyIsOfficialFresh[idx] =
+              freshForWindow &&
+              existing?.data?.source === 'google-scholar-official';
             seedMeta[idx] = {
-              isFreshWithinMaxAge: freshForWindow,
-              citations: p.officialMetrics?.totalCitations || 0,
-              cachedAt: existing.cachedAt,
+              isFreshWithinMaxAge: facultyIsOfficialFresh[idx],
+              citations: seededProfile.officialMetrics?.totalCitations || 0,
+              cachedAt: existing?.cachedAt || 0,
+              hadPriorProfile: true,
             };
           } else {
             results[idx] = {
@@ -11556,12 +11718,13 @@ async function buildLiveDepartmentDashboardPayload(
               isFreshWithinMaxAge: false,
               citations: 0,
               cachedAt: 0,
+              hadPriorProfile: false,
             };
           }
         }
 
-        // Prioritize profiles that need refreshing first, then highest-cited faculty first
-        // so the most visible metrics update in the earliest batch.
+        // Prioritize profiles that need refreshing first (uncached/unavailable before stale),
+        // then highest-cited faculty first so key metrics refresh first.
         const orderedIndices = facultyList
           .map((_, idx) => idx)
           .sort((a, b) => {
@@ -11570,13 +11733,16 @@ async function buildLiveDepartmentDashboardPayload(
             if (ma.isFreshWithinMaxAge !== mb.isFreshWithinMaxAge) {
               return ma.isFreshWithinMaxAge ? 1 : -1;
             }
+            if (ma.hadPriorProfile !== mb.hadPriorProfile) {
+              return ma.hadPriorProfile ? 1 : -1;
+            }
             if (mb.citations !== ma.citations) {
               return mb.citations - ma.citations;
             }
             return ma.cachedAt - mb.cachedAt;
           });
 
-        let freshFacultyCount = 0;
+        let newlyUpdatedOfficialCount = 0;
         let staleFallbackCount = 0;
         let completedFaculty = 0;
         const snapshotsToSync: Array<{
@@ -11593,71 +11759,80 @@ async function buildLiveDepartmentDashboardPayload(
           startedAt: Date.now(),
         });
 
-        for (let i = 0; i < orderedIndices.length; i += concurrency) {
-          const chunkIndices = orderedIndices.slice(i, i + concurrency);
-          await Promise.all(
-            chunkIndices.map(async (idx) => {
-              const fac = facultyList[idx];
-              const syncedAt = new Date().toISOString();
-              try {
-                let live = await resolveCachedOrLiveScholarProfile(
-                  fac.scholarUserId,
-                  forceRefresh,
-                  profileMaxAgeMs
-                );
-                let fellBack = Boolean(live?.usedStaleFallback);
-                if (!live?.profile && isRefreshPass) {
-                  const staleProf = dailyAnalysisCache.getStaleProfile(
-                    fac.scholarUserId
-                  );
-                  if (staleProf?.data) {
-                    live = staleProf.data;
-                    fellBack = true;
-                  }
-                }
-                if (live?.profile) {
-                  if (fellBack) {
-                    staleFallbackCount++;
-                  } else {
-                    freshFacultyCount++;
-                  }
-                  const p = live.profile;
-                  const resolved: ResearcherProfile = {
-                    ...p,
-                    avatarUrl:
-                      p.avatarUrl ||
-                      `/api/scholar/avatar?userId=${encodeURIComponent(
-                        p.scholarUserId
-                      )}&name=${encodeURIComponent(p.name)}`,
-                  };
-                  results[idx] = { record: fac, profile: resolved, syncedAt };
-                  if (
-                    !fellBack &&
-                    live.source === 'google-scholar-official' &&
-                    (!fac.name || isSameResearcherName(p.name, fac.name))
-                  ) {
-                    snapshotsToSync.push({
-                      scholarUserId: fac.scholarUserId,
-                      name: p.name || fac.name,
-                      affiliation: p.affiliation || fac.affiliation || '',
-                      avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
-                        fac.scholarUserId
-                      )}&name=${encodeURIComponent(p.name || fac.name)}`,
-                      scholarUrl:
-                        p.scholarUrl ||
-                        `https://scholar.google.com/citations?user=${encodeURIComponent(
-                          fac.scholarUserId
-                        )}&hl=en`,
-                    });
-                  }
-                }
-              } catch {
-                // Graceful fallback if one faculty profile is temporarily unreachable
-              } finally {
-                completedFaculty++;
+        // Process faculty sequentially (concurrency = 1) when live Google Scholar scrapes are needed
+        // so AIMD pacing prevents bursts from tripping upstream 429s. Cached profiles resolve in <1ms.
+        for (let i = 0; i < orderedIndices.length; i++) {
+          const idx = orderedIndices[i];
+          const fac = facultyList[idx];
+          const syncedAt = new Date().toISOString();
+          try {
+            let live = await resolveCachedOrLiveScholarProfile(
+              fac.scholarUserId,
+              forceRefresh,
+              profileMaxAgeMs,
+              {
+                facultyName: fac.name,
+                affiliationHint: fac.affiliation || department.universityName,
               }
-            })
-          );
+            );
+            let fellBack = Boolean(live?.usedStaleFallback);
+            if (!live?.profile && results[idx]?.profile) {
+              // Preserve seeded/reconstructed profile rather than dropping an existing faculty member to 0
+              fellBack = true;
+            } else if (live?.profile) {
+              if (live.source !== 'google-scholar-official' || fellBack) {
+                staleFallbackCount++;
+                facultyIsOfficialFresh[idx] = false;
+              } else {
+                facultyIsOfficialFresh[idx] = true;
+                if (
+                  live.wasFreshlyFetched ||
+                  !priorExistingCache ||
+                  seedMeta[idx].cachedAt > (priorExistingCache?.cachedAt || 0) ||
+                  !seedMeta[idx].hadPriorProfile
+                ) {
+                  newlyUpdatedOfficialCount++;
+                }
+              }
+              const p = live.profile;
+              const resolved: ResearcherProfile = {
+                ...p,
+                avatarUrl:
+                  p.avatarUrl ||
+                  `/api/scholar/avatar?userId=${encodeURIComponent(
+                    p.scholarUserId || fac.scholarUserId
+                  )}&name=${encodeURIComponent(p.name || fac.name)}`,
+              };
+              results[idx] = { record: fac, profile: resolved, syncedAt };
+              if (
+                !fellBack &&
+                live.source === 'google-scholar-official' &&
+                (!fac.name || isSameResearcherName(p.name, fac.name))
+              ) {
+                snapshotsToSync.push({
+                  scholarUserId: fac.scholarUserId,
+                  name: p.name || fac.name,
+                  affiliation: p.affiliation || fac.affiliation || '',
+                  avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+                    fac.scholarUserId
+                  )}&name=${encodeURIComponent(p.name || fac.name)}`,
+                  scholarUrl:
+                    p.scholarUrl ||
+                    `https://scholar.google.com/citations?user=${encodeURIComponent(
+                      fac.scholarUserId
+                    )}&hl=en`,
+                });
+              }
+            } else if (results[idx]?.profile) {
+              staleFallbackCount++;
+            }
+          } catch {
+            if (results[idx]?.profile) {
+              staleFallbackCount++;
+            }
+          } finally {
+            completedFaculty++;
+          }
 
           departmentSyncProgress.set(department.departmentId, {
             completedFaculty,
@@ -11667,10 +11842,15 @@ async function buildLiveDepartmentDashboardPayload(
               Date.now(),
           });
 
-          const isFinalChunk = i + concurrency >= orderedIndices.length;
-          // Persist progressive partial snapshot mid-build (marked stale so completion still commits full 24h TTL)
-          // so serverless timeouts or background polling immediately receive loaded faculty without waiting minutes.
-          if (!isFinalChunk && results.some((r) => Boolean(r?.profile))) {
+          const isFinalItem = i + 1 >= orderedIndices.length;
+          // Only write progressive partial snapshots during cold builds (when no healthy prior snapshot exists)
+          // so background refreshes never overwrite a complete cached department with an incomplete partial one.
+          if (
+            !isFinalItem &&
+            !priorExistingCache &&
+            (completedFaculty % 3 === 0 || completedFaculty === 1) &&
+            results.some((r) => Boolean(r?.profile))
+          ) {
             const partialPayload = aggregateDepartmentResearcherProfiles(
               department,
               results,
@@ -11685,39 +11865,28 @@ async function buildLiveDepartmentDashboardPayload(
               Date.now() - 1
             );
           }
-
-          if (!isFinalChunk) {
-            // Stop hammering remaining faculty immediately if Scholar rate-limits both direct and relay fetches
-            if (scholarDirectController.isBlocked() && scholarRelayController.isBlocked()) {
-              for (let j = i + concurrency; j < orderedIndices.length; j++) {
-                if (results[orderedIndices[j]]?.profile) {
-                  staleFallbackCount++;
-                }
-                completedFaculty++;
-              }
-              break;
-            }
-          }
         }
 
         const batchSyncedAt = new Date().toISOString();
-        const existingCache = dailyAnalysisCache.getDepartmentWithStatus(
-          department.departmentId,
-          null,
-          department.ownerUid
-        );
+        const currentLiveCount = results.filter((r) => Boolean(r?.profile)).length;
         const metadataChanged = Boolean(
-          existingCache &&
-            (existingCache.data.department.updatedAt !== department.updatedAt ||
-              existingCache.data.metrics.facultyCount !==
-                results.filter((r) => r?.profile).length)
+          priorExistingCache &&
+            (priorExistingCache.data.department.updatedAt !== department.updatedAt ||
+              priorLiveCount !== currentLiveCount)
         );
-        const allFellBackToStale =
+        const wouldRegressLiveCount = Boolean(
+          priorExistingCache &&
+            currentLiveCount < priorLiveCount &&
+            (priorExistingCache.data.department.faculty?.length ?? 0) === facultyList.length
+        );
+        const allFellBackWithoutProgress =
+          Boolean(priorExistingCache) &&
           isRefreshPass &&
           facultyList.length > 0 &&
-          freshFacultyCount === 0 &&
+          newlyUpdatedOfficialCount === 0 &&
           !metadataChanged;
-        if (allFellBackToStale) {
+
+        if (allFellBackWithoutProgress || wouldRegressLiveCount) {
           const prevBackoff = departmentRetryBackoff.get(department.departmentId) || 0;
           const directBlockedUntil = scholarDirectController.getBlockedUntil();
           const baseBackoff =
@@ -11726,20 +11895,10 @@ async function buildLiveDepartmentDashboardPayload(
               : DEPARTMENT_RETRY_BACKOFF_MS;
           const nextRetryAt = Math.max(prevBackoff, Date.now() + baseBackoff);
           departmentRetryBackoff.set(department.departmentId, nextRetryAt);
-          if (existingCache) {
-            return existingCache.data;
+          if (priorExistingCache) {
+            return priorExistingCache.data;
           }
-          return aggregateDepartmentResearcherProfiles(
-            department,
-            results,
-            null,
-            undefined,
-            authorOrderResolver.getCachedOrders()
-          );
         }
-
-        // Skip blocking colleague graph crawling during the synchronous real-time department fetch;
-        // existing colleague directory mappings are still applied immediately by aggregation.
 
         if (snapshotsToSync.length > 0) {
           void getDepartmentStore()
@@ -11793,7 +11952,11 @@ async function buildLiveDepartmentDashboardPayload(
         aggregated.lastUpdatedAt = batchSyncedAt;
 
         const hasUnavailableFaculty = results.some((r) => !r?.profile);
-        if (hasUnavailableFaculty) {
+        const hasFallbackOrStaleFaculty =
+          staleFallbackCount > 0 || facultyIsOfficialFresh.some((ok) => !ok);
+        const shouldMarkStale = hasUnavailableFaculty || hasFallbackOrStaleFaculty;
+
+        if (shouldMarkStale) {
           const directBlockedUntil = scholarDirectController.getBlockedUntil();
           const baseBackoff =
             directBlockedUntil > Date.now()
@@ -11812,7 +11975,7 @@ async function buildLiveDepartmentDashboardPayload(
         dailyAnalysisCache.setDepartment(
           department.departmentId,
           aggregated,
-          hasUnavailableFaculty ? Date.now() - 1 : undefined
+          shouldMarkStale ? Date.now() - 1 : undefined
         );
 
         return aggregated;
@@ -12349,35 +12512,35 @@ app.post('/api/departments', async (req, res) => {
       scholarUrl?: string;
     }> = new Array(parsedItems.length);
 
-    const chunkSize = 4;
-    for (let i = 0; i < parsedItems.length; i += chunkSize) {
-      const chunk = parsedItems.slice(i, i + chunkSize);
-      await Promise.all(
-        chunk.map(async (entry, offset) => {
-          let resolvedName = entry.name || '';
-          let resolvedAff = entry.affiliation || '';
-          const live = await resolveCachedOrLiveScholarProfile(entry.sid, false);
-          if (live?.profile) {
-            resolvedName = live.profile.name || resolvedName || entry.sid;
-            resolvedAff =
-              live.profile.affiliation ||
-              live.profile.homeUniversity ||
-              resolvedAff;
-          }
-          normalizedFaculty[i + offset] = {
-            scholarUserId: entry.sid,
-            name: resolvedName || entry.sid,
-            designation: entry.designation,
-            affiliation: resolvedAff || undefined,
-            avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
-              entry.sid
-            )}&name=${encodeURIComponent(resolvedName || entry.sid)}`,
-            scholarUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
-              entry.sid
-            )}&hl=en`,
-          };
-        })
-      );
+    // Resolve new faculty sequentially with metadata hints to avoid triggering Google Scholar burst 429s
+    const requestedUniName = String(req.body?.universityName || '').trim();
+    for (let i = 0; i < parsedItems.length; i++) {
+      const entry = parsedItems[i];
+      let resolvedName = entry.name || '';
+      let resolvedAff = entry.affiliation || '';
+      const live = await resolveCachedOrLiveScholarProfile(entry.sid, false, undefined, {
+        facultyName: resolvedName || undefined,
+        affiliationHint: resolvedAff || requestedUniName || undefined,
+      });
+      if (live?.profile) {
+        resolvedName = live.profile.name || resolvedName || entry.sid;
+        resolvedAff =
+          live.profile.affiliation ||
+          live.profile.homeUniversity ||
+          resolvedAff;
+      }
+      normalizedFaculty[i] = {
+        scholarUserId: entry.sid,
+        name: resolvedName || entry.sid,
+        designation: entry.designation,
+        affiliation: resolvedAff || undefined,
+        avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+          entry.sid
+        )}&name=${encodeURIComponent(resolvedName || entry.sid)}`,
+        scholarUrl: `https://scholar.google.com/citations?user=${encodeURIComponent(
+          entry.sid
+        )}&hl=en`,
+      };
     }
 
     const created = await getDepartmentStore().createDepartment({
@@ -12411,7 +12574,29 @@ app.get('/api/departments/:departmentId/sync-status', (req, res) => {
     res.status(400).json({ error: 'Department ID is required.' });
     return;
   }
-  const meta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);
+  let meta = dailyAnalysisCache.getDepartmentWithStatus(departmentId, null);
+  if (meta) {
+    const synced = syncDepartmentPayloadWithCache(meta.data.department, meta, {
+      dailyCache: dailyAnalysisCache,
+      fallbackProfiles: inMemoryFallbackProfiles,
+      fallbackTtlMs: IN_MEMORY_FALLBACK_TTL_MS,
+      verifiedSnapshots: getVerifiedScholarSnapshots(),
+      authorOrders: authorOrderResolver.getCachedOrders(),
+      profileMaxAgeMs: DEPARTMENT_PROFILE_MAX_AGE_MS,
+      viewerUid: null,
+    });
+    if (synced) {
+      meta = {
+        data: synced.payload,
+        cachedAt: synced.cachedAt,
+        expiresAt: synced.expiresAt,
+        isStale: synced.isStale,
+      };
+      if (synced.allFreshOfficial) {
+        departmentRetryBackoff.delete(departmentId);
+      }
+    }
+  }
   const progress = departmentSyncProgress.get(departmentId);
   const isSyncing = Boolean(
     progress ||
@@ -12513,7 +12698,31 @@ app.get('/api/departments/:departmentId', async (req, res) => {
 
     if (!forceRefresh && departmentId) {
       // Only serve immediately when the cached snapshot is fresh (< 24 hours old) and complete
-      const freshCached = dailyAnalysisCache.getDepartment(departmentId, null);
+      let freshCached = dailyAnalysisCache.getDepartment(departmentId, null);
+      if (freshCached) {
+        const syncedFresh = syncDepartmentPayloadWithCache(
+          freshCached.data.department,
+          { ...freshCached, isStale: false },
+          {
+            dailyCache: dailyAnalysisCache,
+            fallbackProfiles: inMemoryFallbackProfiles,
+            fallbackTtlMs: IN_MEMORY_FALLBACK_TTL_MS,
+            verifiedSnapshots: getVerifiedScholarSnapshots(),
+            authorOrders: authorOrderResolver.getCachedOrders(),
+            profileMaxAgeMs: DEPARTMENT_PROFILE_MAX_AGE_MS,
+            viewerUid: null,
+          }
+        );
+        if (syncedFresh) {
+          freshCached = syncedFresh.isStale
+            ? null
+            : {
+                data: syncedFresh.payload,
+                cachedAt: syncedFresh.cachedAt,
+                expiresAt: syncedFresh.expiresAt,
+              };
+        }
+      }
       const hasUnavailableInFresh = Boolean(
         freshCached?.data.facultyAnalytics?.some((f) => f.syncStatus === 'unavailable')
       );
@@ -12531,8 +12740,8 @@ app.get('/api/departments/:departmentId', async (req, res) => {
           DESIGNATED_DEPARTMENT_OWNERS.some(
             (entry) =>
               entry.ownerEmail.toLowerCase() === userEmail &&
-              isSameDepartmentIdentity(entry, freshCached.data.department) &&
-              freshCached.data.department.ownerUid !== sessionUser!.uid
+              isSameDepartmentIdentity(entry, freshCached!.data.department) &&
+              freshCached!.data.department.ownerUid !== sessionUser!.uid
           );
 
         if (!needsDesignatedSync) {
@@ -12569,11 +12778,33 @@ app.get('/api/departments/:departmentId', async (req, res) => {
     }
 
     if (!forceRefresh) {
-      const staleMeta = dailyAnalysisCache.getDepartmentWithStatus(
+      let staleMeta = dailyAnalysisCache.getDepartmentWithStatus(
         departmentId,
         null,
         dept.ownerUid
       );
+      if (staleMeta) {
+        const synced = syncDepartmentPayloadWithCache(dept, staleMeta, {
+          dailyCache: dailyAnalysisCache,
+          fallbackProfiles: inMemoryFallbackProfiles,
+          fallbackTtlMs: IN_MEMORY_FALLBACK_TTL_MS,
+          verifiedSnapshots: getVerifiedScholarSnapshots(),
+          authorOrders: authorOrderResolver.getCachedOrders(),
+          profileMaxAgeMs: DEPARTMENT_PROFILE_MAX_AGE_MS,
+          viewerUid: sessionUser?.uid || null,
+        });
+        if (synced) {
+          staleMeta = {
+            data: synced.payload,
+            cachedAt: synced.cachedAt,
+            expiresAt: synced.expiresAt,
+            isStale: synced.isStale,
+          };
+          if (synced.allFreshOfficial) {
+            departmentRetryBackoff.delete(departmentId);
+          }
+        }
+      }
       const currentFacultyCount = dept.faculty?.length ?? dept.facultyCount;
       const staleFacultyCount =
         staleMeta?.data.department.faculty?.length ??
@@ -12615,8 +12846,8 @@ app.get('/api/departments/:departmentId', async (req, res) => {
         return;
       }
 
-      // Cold department cache fast-path: hydrate immediately from any cached/stale faculty profiles
-      // or bundled verified snapshots so mobile browsers and serverless proxies never time out.
+      // Cold department cache fast-path: hydrate immediately from any cached/stale faculty profiles,
+      // short-lived fallback profiles, or bundled verified snapshots so mobile browsers and proxies never time out.
       const facultyList = dept.faculty || [];
       if (facultyList.length > 0) {
         const verifiedSnapshots = getVerifiedScholarSnapshots();
@@ -12624,10 +12855,12 @@ app.get('/api/departments/:departmentId', async (req, res) => {
         let hydratedCount = 0;
         let hasMissingOrStale = false;
         for (const fac of facultyList) {
-          const cachedFac = dailyAnalysisCache.getStaleProfile(fac.scholarUserId);
+          const cachedFac = dailyAnalysisCache.getStaleProfile(fac.scholarUserId, fac.name);
           if (cachedFac?.data?.profile) {
             hydratedCount++;
-            if (cachedFac.isStale) hasMissingOrStale = true;
+            if (cachedFac.isStale || cachedFac.data.source !== 'google-scholar-official') {
+              hasMissingOrStale = true;
+            }
             hydratedResults.push({
               record: fac,
               profile: cachedFac.data.profile,
@@ -12636,9 +12869,24 @@ app.get('/api/departments/:departmentId', async (req, res) => {
                 : new Date().toISOString(),
             });
           } else {
+            const memFb = inMemoryFallbackProfiles.get(
+              fac.scholarUserId.trim().toLowerCase()
+            );
             const snapRaw = verifiedSnapshots?.[fac.scholarUserId];
             const snapProfile = (snapRaw?.profile || snapRaw) as ResearcherProfile | undefined;
-            if (snapProfile && Array.isArray(snapProfile.publications)) {
+            if (
+              memFb &&
+              Date.now() - memFb.timestamp < IN_MEMORY_FALLBACK_TTL_MS &&
+              memFb.data.profile?.publications?.length > 0
+            ) {
+              hydratedCount++;
+              hasMissingOrStale = true;
+              hydratedResults.push({
+                record: fac,
+                profile: memFb.data.profile,
+                syncedAt: new Date(memFb.timestamp).toISOString(),
+              });
+            } else if (snapProfile && Array.isArray(snapProfile.publications)) {
               hydratedCount++;
               hasMissingOrStale = true;
               hydratedResults.push({
@@ -12792,9 +13040,9 @@ app.patch('/api/departments/:departmentId', async (req, res) => {
       city: req.body?.city,
       website: req.body?.website,
     });
-    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updated, {
       forceRefresh: false,
+      skipDepartmentCache: true,
       viewerUid: sessionUser.uid,
     });
     res.json(dashboard);
@@ -12873,9 +13121,9 @@ app.post('/api/departments/:departmentId/faculty', async (req, res) => {
       }
     );
 
-    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
       forceRefresh: false,
+      skipDepartmentCache: true,
       viewerUid: sessionUser.uid,
     });
     res.status(201).json(dashboard);
@@ -12936,44 +13184,46 @@ app.post('/api/departments/:departmentId/faculty/batch', async (req, res) => {
       scholarUrl?: string;
     }> = new Array(parsedMembers.length);
 
-    const chunkSize = 4;
-    for (let i = 0; i < parsedMembers.length; i += chunkSize) {
-      const chunk = parsedMembers.slice(i, i + chunkSize);
-      await Promise.all(
-        chunk.map(async (entry, offset) => {
-          const live = await resolveCachedOrLiveScholarProfile(entry.sid, false);
-          if (!live?.profile) {
-            throw new DepartmentValidationError(
-              `Could not locate a public Google Scholar profile for ID "${entry.sid}".`
-            );
-          }
-          const p = live.profile;
-          resolvedMembers[i + offset] = {
-            scholarUserId: p.scholarUserId || entry.sid,
-            name: p.name || entry.sid,
-            designation: entry.designation || undefined,
-            affiliation: p.affiliation || p.homeUniversity || '',
-            avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
-              p.scholarUserId || entry.sid
-            )}&name=${encodeURIComponent(p.name || entry.sid)}`,
-            scholarUrl:
-              p.scholarUrl ||
-              `https://scholar.google.com/citations?user=${encodeURIComponent(entry.sid)}&hl=en`,
-          };
-        })
-      );
+    const existingDept = await getDepartmentStore().getDepartment(departmentId);
+    if (!existingDept) {
+      res.status(404).json({ error: 'Department not found.' });
+      return;
+    }
+    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
+
+    for (let i = 0; i < parsedMembers.length; i++) {
+      const entry = parsedMembers[i];
+      const live = await resolveCachedOrLiveScholarProfile(entry.sid, false, undefined, {
+        affiliationHint: existingDept.universityName,
+      });
+      if (!live?.profile) {
+        throw new DepartmentValidationError(
+          `Could not locate a public Google Scholar profile for ID "${entry.sid}".`
+        );
+      }
+      const p = live.profile;
+      resolvedMembers[i] = {
+        scholarUserId: p.scholarUserId || entry.sid,
+        name: p.name || entry.sid,
+        designation: entry.designation || undefined,
+        affiliation: p.affiliation || p.homeUniversity || '',
+        avatarUrl: `/api/scholar/avatar?userId=${encodeURIComponent(
+          p.scholarUserId || entry.sid
+        )}&name=${encodeURIComponent(p.name || entry.sid)}`,
+        scholarUrl:
+          p.scholarUrl ||
+          `https://scholar.google.com/citations?user=${encodeURIComponent(entry.sid)}&hl=en`,
+      };
     }
 
-    const existingDept = await getDepartmentStore().getDepartment(departmentId);
-    await syncDesignatedDepartmentOwnership(existingDept, sessionUser);
     const updatedDept = await getDepartmentStore().addFacultyMembersBatch(
       departmentId,
       sessionUser.uid,
       resolvedMembers
     );
-    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
       forceRefresh: false,
+      skipDepartmentCache: true,
       viewerUid: sessionUser.uid,
     });
     res.status(201).json(dashboard);
@@ -13000,9 +13250,9 @@ app.delete('/api/departments/:departmentId/faculty/:scholarUserId', async (req, 
       sessionUser.uid,
       scholarUserId
     );
-    dailyAnalysisCache.invalidateDepartment(departmentId);
     const dashboard = await buildLiveDepartmentDashboardPayload(updatedDept, {
       forceRefresh: false,
+      skipDepartmentCache: true,
       viewerUid: sessionUser.uid,
     });
     res.json(dashboard);
@@ -13659,6 +13909,7 @@ app.get('/api/scholar/analyze', async (req, res) => {
           let built: { profile: ResearcherProfile; source: string } | null = null;
           let usedStaleFallback = false;
           const lookupId = resolvedId || userId;
+          const lookupIdLower = lookupId.trim().toLowerCase();
           if (isRateLimitedLookup && isValidScholarId(lookupId)) {
             const staleEntry = dailyAnalysisCache.getStaleProfile(lookupId, queryName);
             if (
@@ -13670,6 +13921,19 @@ app.get('/api/scholar/analyze', async (req, res) => {
               built = staleEntry.data;
               usedStaleFallback = true;
               scholarOutcome.status = 'rate_limited';
+            } else {
+              const memFb = inMemoryFallbackProfiles.get(lookupIdLower);
+              if (
+                memFb &&
+                Date.now() - memFb.timestamp < IN_MEMORY_FALLBACK_TTL_MS &&
+                memFb.data.profile?.publications?.length > 0 &&
+                (!queryName ||
+                  isSameResearcherName(memFb.data.profile.name, queryName))
+              ) {
+                built = memFb.data;
+                usedStaleFallback = true;
+                scholarOutcome.status = 'rate_limited';
+              }
             }
           }
           if (!built) {
@@ -13717,13 +13981,23 @@ app.get('/api/scholar/analyze', async (req, res) => {
               data: built,
             });
             if (built.profile.scholarUserId) {
-              profileCache.set(
-                `${built.profile.scholarUserId.toLowerCase()}::`,
-                {
-                  timestamp: Date.now(),
-                  data: built,
-                }
-              );
+              const canonLower = built.profile.scholarUserId.toLowerCase();
+              profileCache.set(`${canonLower}::`, {
+                timestamp: Date.now(),
+                data: built,
+              });
+              inMemoryFallbackProfiles.delete(canonLower);
+            }
+            if (lookupIdLower) {
+              inMemoryFallbackProfiles.delete(lookupIdLower);
+            }
+          } else if ((built.profile.publications || []).length > 0) {
+            const fbKey = (built.profile.scholarUserId || lookupId).trim().toLowerCase();
+            if (fbKey) {
+              inMemoryFallbackProfiles.set(fbKey, {
+                timestamp: Date.now(),
+                data: built,
+              });
             }
           }
           return { ...built, usedStaleFallback: !isFreshOfficial };
