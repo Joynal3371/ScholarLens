@@ -670,9 +670,10 @@ export default function App() {
       if (!cleanId) return;
       const token = ++syncPollTokenRef.current;
       let lastSeenUpdatedAt = initialUpdatedAt;
+      let lastSyncStepAt = 0;
 
       void (async () => {
-        const maxAttempts = 45; // ~3 minutes at 4s intervals
+        const maxAttempts = 150; // ~10 minutes at 4s intervals
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
           await new Promise((resolve) => window.setTimeout(resolve, 4000));
           if (
@@ -742,12 +743,76 @@ export default function App() {
             if (!status.isStale && !status.isSyncing) {
               return;
             }
-            if (
-              !status.isSyncing &&
-              status.nextRetryAt &&
-              status.nextRetryAt > Date.now()
-            ) {
+            const inCooldown = Boolean(
+              status.nextRetryAt && status.nextRetryAt > Date.now()
+            );
+            if (!status.isSyncing && inCooldown) {
               return;
+            }
+            // Serverless / idle-wake continuation: if background sync is not currently running
+            // on the server and GS is healthy, advance one budgeted batch via POST /sync-step.
+            if (
+              status.isStale &&
+              !status.isSyncing &&
+              !status.rateLimited &&
+              !inCooldown &&
+              Date.now() - lastSyncStepAt >= 2000
+            ) {
+              lastSyncStepAt = Date.now();
+              const stepHeaders = await getAuthorizedHeaders(false);
+              const stepRes = await fetch(
+                `/api/departments/${encodeURIComponent(cleanId)}/sync-step`,
+                {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: stepHeaders,
+                }
+              );
+              if (
+                stepRes.ok &&
+                syncPollTokenRef.current === token &&
+                activeDepartmentIdRef.current === cleanId
+              ) {
+                const stepData = (await stepRes.json()) as {
+                  payload?: DepartmentDashboardPayload | null;
+                  lastUpdatedAt?: string | null;
+                  expiresAt?: number | null;
+                  isStale?: boolean;
+                  isSyncing?: boolean;
+                  nextRetryAt?: number | null;
+                  rateLimited?: boolean;
+                };
+                if (
+                  stepData?.payload?.department &&
+                  stepData?.payload?.aggregatedProfile
+                ) {
+                  const stepStale = Boolean(stepData.isStale);
+                  const validStepExpires =
+                    !stepStale &&
+                    typeof stepData.expiresAt === 'number' &&
+                    stepData.expiresAt > Date.now()
+                      ? stepData.expiresAt
+                      : undefined;
+                  if (stepData.payload.lastUpdatedAt) {
+                    lastSeenUpdatedAt = stepData.payload.lastUpdatedAt;
+                  }
+                  applyDepartmentPayload(stepData.payload, {
+                    fromPopState: true,
+                    expiresAt: validStepExpires,
+                    skipClientCacheWrite: stepStale,
+                    preserveViewState: true,
+                  });
+                }
+                if (!stepData.isStale && !stepData.isSyncing) {
+                  return;
+                }
+                if (
+                  stepData.rateLimited ||
+                  (stepData.nextRetryAt && stepData.nextRetryAt > Date.now())
+                ) {
+                  return;
+                }
+              }
             }
           } catch {
             // Ignore transient polling error

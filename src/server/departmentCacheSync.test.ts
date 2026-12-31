@@ -229,3 +229,73 @@ test('syncDepartmentPayloadWithCache syncs newer individual researcher updates a
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+test('syncDepartmentPayloadWithCache detects metric drift even if individual cache timestamp is older than snapshot timestamp', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scholarlens-drift-test-'));
+  const cacheFile = path.join(tmpDir, 'daily.json');
+  let clock = Date.UTC(2026, 6, 2, 12, 0, 0);
+
+  const cache = new DailyAnalysisCache({
+    cacheFilePath: cacheFile,
+    ttlMs: DAILY_CACHE_TTL_MS,
+    now: () => clock,
+    persistDebounceMs: 0,
+  });
+
+  const dept: DepartmentSummary = {
+    departmentId: 'dept_drift_test',
+    departmentName: 'Department of EEE',
+    universityName: 'ULAB',
+    country: 'Bangladesh',
+    city: 'Dhaka',
+    ownerUid: 'owner_2',
+    ownerName: 'Chair',
+    facultyCount: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    faculty: [
+      {
+        scholarUserId: 'fac_one',
+        departmentId: 'dept_drift_test',
+        name: 'Faculty One',
+        sortOrder: 0,
+      },
+    ],
+  };
+
+  // Individual profile is cached at t0 with 500 citations
+  cache.setProfile(
+    {
+      source: 'google-scholar-official',
+      profile: makeResearcherProfile('fac_one', 'Faculty One', 500, 'Clean Energy Control'),
+    },
+    { requestedUserId: 'fac_one', queryName: 'Faculty One' }
+  );
+
+  // Department snapshot is saved later at t1 with older 450 citation count
+  clock += 10_000;
+  const staleSnap = aggregateDepartmentResearcherProfiles(dept, [
+    {
+      record: dept.faculty![0],
+      profile: makeResearcherProfile('fac_one', 'Faculty One', 450, 'Clean Energy Control'),
+      syncedAt: new Date(clock).toISOString(),
+    },
+  ]);
+  cache.setDepartment(dept.departmentId, staleSnap, clock - 1);
+
+  const meta = cache.getDepartmentWithStatus(dept.departmentId, null);
+  assert.ok(meta);
+
+  const synced = syncDepartmentPayloadWithCache(dept, meta, {
+    dailyCache: cache,
+    profileMaxAgeMs: DAILY_CACHE_TTL_MS,
+    now: clock,
+  });
+
+  assert.ok(synced, 'Expected citation drift to trigger resync even when snapshot timestamp is newer');
+  assert.equal(synced.allFreshOfficial, true);
+  assert.equal(synced.isStale, false);
+  assert.equal(synced.payload.metrics.deduplicatedCitations, 500);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});

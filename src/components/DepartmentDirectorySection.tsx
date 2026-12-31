@@ -38,11 +38,14 @@ function prefetchDepartmentsInBackground(list: DepartmentSummary[]): void {
       if (inFlightDepartmentPrefetches.has(id)) continue;
       inFlightDepartmentPrefetches.add(id);
       try {
-        const resp = await fetch(`/api/departments/${encodeURIComponent(id)}`, {
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        });
-        if (!resp.ok) continue;
+        const resp = await fetch(
+          `/api/departments/${encodeURIComponent(id)}?prefetch=1`,
+          {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json' },
+          }
+        );
+        if (!resp.ok || resp.status === 202) continue;
         const cacheStatus = (
           resp.headers.get('X-ScholarLens-Cache') || ''
         ).toUpperCase();

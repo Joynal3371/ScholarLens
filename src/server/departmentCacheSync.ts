@@ -139,11 +139,39 @@ export function syncDepartmentPayloadWithCache(
     );
 
     // Detect if individual cache has newer data than the department snapshot
+    // or if live counts in the standalone official profile diverged from the department row
+    const cachedRowTotalCitations = cachedRow?.totalCitations;
+    const cachedRowPubCount = cachedRow?.publicationCount;
+    const staleOfficialProf =
+      staleProf?.data?.source === 'google-scholar-official'
+        ? staleProf.data.profile
+        : null;
+    const staleOfficialPubs = Array.isArray(staleOfficialProf?.publications)
+      ? staleOfficialProf.publications
+      : [];
+    const staleOfficialPubSum = staleOfficialPubs.reduce(
+      (acc, p) => acc + (p.citations || 0),
+      0
+    );
+    const staleExpectedCitations = staleOfficialProf
+      ? Math.max(
+          staleOfficialProf.officialMetrics?.totalCitations ?? staleOfficialPubSum,
+          staleOfficialPubSum
+        )
+      : undefined;
+    const staleMetricsDiverged = Boolean(
+      staleOfficialProf &&
+        cachedRow &&
+        cachedRow.syncStatus === 'live' &&
+        (staleExpectedCitations !== cachedRowTotalCitations ||
+          staleOfficialPubs.length !== cachedRowPubCount)
+    );
     if (
-      staleProf &&
-      staleProf.cachedAt > existingEntry.cachedAt &&
-      (staleProf.data.source === 'google-scholar-official' ||
-        cachedRow?.syncStatus !== 'live')
+      (staleProf &&
+        staleProf.cachedAt > existingEntry.cachedAt &&
+        (staleProf.data.source === 'google-scholar-official' ||
+          cachedRow?.syncStatus !== 'live')) ||
+      staleMetricsDiverged
     ) {
       needsSync = true;
     }
